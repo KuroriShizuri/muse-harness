@@ -1,6 +1,6 @@
 ---
 name: judge-harness
-description: "Harness penilai akhir (T5) untuk sistem penilaian Orsted: bangun paket validasi secara mekanis dari berkas (tidak pernah diketik ulang), kirim ke backend penilai (Kiro web Opus 5.5 saat ini; CLI Antigravity menyusul), uraikan verdict jadi struktur (VALID/TIDAK VALID + temuan bernomor + putusan konflik + biaya), dan catat setiap run ke log. Trigger: validasi akhir, validasi ulang, penilai akhir, judge, kirim ke Opus, re-validasi."
+description: "Harness penilai akhir (T5) untuk sistem penilaian Orsted: bangun paket validasi secara mekanis dari berkas (tidak pernah diketik ulang), kirim ke backend penilai (Kiro web Opus 5.5), uraikan verdict jadi struktur (VALID/TIDAK VALID + temuan bernomor + putusan konflik + biaya), dan catat setiap run ke log. Trigger: validasi akhir, validasi ulang, penilai akhir, judge, kirim ke Opus, re-validasi."
 ---
 
 # Judge Harness (penilai akhir)
@@ -66,8 +66,9 @@ sudah lolos ketiga gerbang itu.
 | Backend | Status | Cara |
 |---|---|---|
 | `kiro-web` | Aktif (saat ini) | `run_judge.py` mencetak instruksi penempelan (jalur paket, jumlah karakter, sha256) lalu menunggu berkas verdict (`--verdict-file`); runner TIDAK membuka browser dan TIDAK menempel sendiri. Paket ditempel manusia ke Kiro web, model Opus 5.5 ("2x Credit"); bila Opus tidak tersedia, Sonnet 5.5 dan sebutkan itu. Paket ditempel apa adanya, satu pesan. Biaya dicatat dari footer chat + halaman akun (`--cost`). |
-| `antigravity-cli` | Menunggu script user | `run_judge.py --backend antigravity-cli --antigravity-cmd "perintah {packet}"` menjalankan perintah CLI (placeholder `{packet}` diganti jalur paket; stdout perintah = teks verdict). Tanpa `--antigravity-cmd`, runner GAGAL dengan pesan jelas "backend belum tersedia" — TIDAK ADA fallback diam-diam ke manual. |
 | `manual` | Darurat | Sama seperti `kiro-web` (instruksi penempelan + `--verdict-file`), tetapi backend dicatat "manual". Verdict tetap diurai + dicatat lewat `run_judge.py`. |
+
+Backend yang tidak ada di tabel di atas ditolak: CLI gagal dengan `invalid choice`, dan `run_flow` mengangkat `ValueError: backend tidak dikenal` — tidak ada fallback ke backend lain.
 
 **Interface backend (kontrak):** backend menerima satu berkas paket (teks)
 dan mengembalikan: (1) teks verdict lengkap, (2) model yang dipakai,
@@ -240,11 +241,7 @@ CLI). Urutan:
    MENUNGGU verdict sebagai berkas teks — bila `--verdict-file` belum
    diberi, runner berhenti dengan exit **3** (MENUNGGU VERDICT) dan
    TIDAK menulis apa pun ke log. Runner tidak membuka browser dan tidak
-   menempel sendiri. `antigravity-cli`: jalankan `--antigravity-cmd
-   "perintah {packet}"`; stdout perintah dibaca sebagai teks verdict dan
-   disimpan sebagai berkas verdict. Tanpa `--antigravity-cmd`, runner
-   gagal dengan pesan jelas "backend belum tersedia" — bukan fallback
-   diam-diam ke manual.
+   menempel sendiri.
 4. **Urai verdict** (`parse_verdict.py` atas teks verdict) → verdict
    turunan + peringatan → catat ke `runs/runs.jsonl` (lengkap dengan
    `warnings` + `warnings_count`, `packet_sha256`, `rubric_sha256`,
@@ -265,10 +262,10 @@ CLI). Urutan:
    tidak tercemar. **Nama berkas log dicetak di setiap pemanggilan**
    (`run log: <berkas>`) supaya default yang menunjuk log hidup
    langsung terlihat.
-6. **Self-test**: `python3 scripts/run_judge.py --self-test` (124
+6. **Self-test**: `python3 scripts/run_judge.py --self-test` (117
    pemeriksaan — preflight, menunggu-verdict, N=1, N=3 a/b/c/d,
    verifikasi tertarget (konfirmasi/tolak/ambigu/locus/fiktif/
-   kelas-lain), timeout, log, antigravity N=1 + N=3, paket-lama,
+   kelas-lain), log, paket-lama,
    fix2 (skenario wajib, negasi, kutipan, mitigasi, severity
    downgrade, skema log penuh), merge-fix1 (anchor HASIL: di awal
    baris, denylist rujukan hampa, gate bukti tandingan), opusfix1
@@ -279,8 +276,7 @@ CLI). Urutan:
 `--n 3` menerima 3 berkas verdict (`--verdict-file` disebut 3x; bila
 jumlah berkas tidak sama dengan `--n`, runner gagal sebelum menilai).
 Bila `--n` tidak disebut dan 3 berkas verdict diberikan, N=3 aktif
-otomatis. Runner memanggil backend 3x (untuk `antigravity-cli`, CLI
-dijalankan 3x; untuk `kiro-web`/`manual`, 3 berkas verdict dibaca),
+otomatis. Runner membaca 3 berkas verdict (`kiro-web`/`manual`),
 mengurai tiap run, lalu:
 
 - **Satu sesi baru per run (backend kiro-web/manual):** tiga berkas
@@ -288,8 +284,6 @@ mengurai tiap run, lalu:
   terpisah. Bila ketiga paket ditempel di sesi yang sama, run kedua dan
   ketiga melihat jawaban run pertama — kesepakatan 3/3 jadi terlalu
   tinggi dan temuan minoritas yang hanya muncul di satu run hilang.
-  Untuk `antigravity-cli`, tiap pemanggilan CLI sudah merupakan sesi
-  terpisah.
 - **Kesepakatan verdict**: 3/3, 2/3, 1/3 per verdict.
 - **Kesepakatan per klaster**: setiap temuan pemblokir dikunci oleh
   pasangan `(kriteria_id, bukti_ids)` — dua temuan dianggap sama bila
@@ -343,10 +337,7 @@ mengurai tiap run, lalu:
     saran; pengikatan ditentukan gema, bukan urutan. Prompt terfokus
     versi `targeted-v3`.
   - Run ke-4 yang identik BUKAN tiebreaker — tidak pernah dipakai.
-- **Cara verifikasi dijalankan**: `antigravity-cli` otomatis — prompt
-  terfokus ditulis ke `<paket>.targeted-<n>.txt` lalu CLI dipanggil
-  dengan prompt itu sebagai `{packet}`; teks verifikasi disimpan di
-  `<prompt>.verdict.txt`. `kiro-web`/`manual`: runner mencetak
+- **Cara verifikasi dijalankan**: `kiro-web`/`manual`: runner mencetak
   instruksi penempelan prompt terfokus (termasuk `verification_id`
   tiap klaster) lalu berhenti dengan exit 3 — jalankan lagi perintah
   yang sama dengan `--targeted-verdict-file` (urutan yang disarankan =

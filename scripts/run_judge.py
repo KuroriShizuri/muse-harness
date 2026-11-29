@@ -29,12 +29,6 @@ Backend:
   kiro-web        paket ditempel manusia ke Kiro web (runner hanya mencetak
                   instruksi + menunggu berkas verdict).
   manual          sama seperti kiro-web, tetapi backend dicatat "manual".
-  antigravity-cli runner menjalankan perintah CLI bila diberi
-                  --antigravity-cmd "perintah {packet}" (placeholder
-                  {packet} diganti jalur paket; stdout perintah = teks
-                  verdict). Tanpa --antigravity-cmd, runner GAGAL dengan
-                  pesan jelas "backend belum tersedia" — TIDAK ADA
-                  fallback diam-diam ke manual.
 
 Preflight:
   --preflight WAJIB di mode release (default). Bila --preflight tidak
@@ -101,7 +95,6 @@ N=3 (--n 3 + 3x --verdict-file) + verifikasi tertarget (rubrik §12.2 kanonik):
   4. Ada run UNCLEAR (dan tidak ada pemblokir) -> UNCLEAR.
   5. Selain itu (ketiga run VALID, semua 1/3 dibuang) -> VALID.
   Verifikasi tertarget dijalankan lewat alur backend yang sama:
-  antigravity-cli dipanggil otomatis (prompt terfokus sebagai {packet});
   kiro-web/manual mencetak instruksi penempelan prompt terfokus lalu
   menunggu --targeted-verdict-file (urutan yang disarankan = urutan
   klaster yang tercetak; pengikatan akhir memakai VERIFICATION_ID yang
@@ -117,8 +110,8 @@ N=3 (--n 3 + 3x --verdict-file) + verifikasi tertarget (rubrik §12.2 kanonik):
 
 Exit code:
   0 = verdict akhir VALID
-  1 = verdict akhir TIDAK VALID (termasuk gagal preflight dan backend
-      antigravity-cli yang belum tersedia / gagal)
+  1 = verdict akhir TIDAK VALID (termasuk gagal preflight dan kegagalan
+      backend)
   2 = verdict akhir UNCLEAR (judge kontradiksi, tidak bisa diurai,
       verifikasi tertarget atas pemblokir 1/3 berakhir ambigu, atau
       VALID yang dibatasi karena preflight dilewati / paket lama dipakai
@@ -144,7 +137,6 @@ import argparse
 import hashlib
 import json
 import re
-import shlex
 import subprocess
 import sys
 import uuid
@@ -331,40 +323,6 @@ def print_paste_instructions(backend, model, packet_out, packet_chars,
           "perintah yang sama dengan tambahan:")
     print(f"  --verdict-file <berkas-verdict.txt> [--cost <biaya>]")
     print("Runner TIDAK membuka browser dan TIDAK menempel sendiri.")
-
-
-def run_antigravity(cmd_template, packet_out, timeout=600):
-    """Jalankan perintah CLI Antigravity; stdout = teks verdict.
-    Gagal keras (bukan fallback) bila perintah tidak ada / gagal / kosong /
-    kehabisan waktu. F-J13A-4: timeout=600 SUDAH ada sejak v1.3 (klaim
-    manifest lama "tanpa timeout" salah) — yang baru di sini adalah
-    TimeoutExpired diubah jadi RuntimeError berpesan jelas, bukan
-    traceback mentah."""
-    if not cmd_template:
-        raise RuntimeError(
-            "backend antigravity-cli belum tersedia: script user belum "
-            "diterima/diuji di VM. Berikan --antigravity-cmd \"perintah "
-            "{packet}\" (placeholder {packet} diganti jalur paket; stdout "
-            "perintah = teks verdict). TIDAK ADA fallback ke manual.")
-    if "{packet}" not in cmd_template:
-        raise RuntimeError("--antigravity-cmd harus memuat placeholder {packet}")
-    argv = [a.replace("{packet}", str(packet_out))
-            for a in shlex.split(cmd_template)]
-    try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(
-            f"perintah antigravity-cli kehabisan waktu (timeout {timeout} "
-            f"detik) — CLI menggantung atau terlalu lambat; periksa perintah "
-            f"dan coba lagi. Perintah: {cmd_template[:200]}")
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"perintah antigravity-cli gagal (exit {proc.returncode}): "
-            f"{proc.stderr.strip()[:300]}")
-    text = proc.stdout.strip()
-    if not text:
-        raise RuntimeError("perintah antigravity-cli tidak mengeluarkan teks verdict (stdout kosong)")
-    return text
 
 
 def parse_one(verdict_text, packet_text, rubric_hash, criteria_ids):
@@ -1130,7 +1088,7 @@ def _exit_for(verdict):
 
 
 def run_flow(spec_path, preflight_path, backend, model, project, version,
-             packet_out, verdict_files, costs, n, antigravity_cmd,
+             packet_out, verdict_files, costs, n,
              log_path=None, targeted_files=None, targeted_costs=None,
              mode="release", skip_preflight=False, reuse_packet=False):
     """Alur utama. Kembalikan (exit_code, ringkasan_dict).
@@ -1142,6 +1100,10 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     bersama mode='routine' (T-01); hasil terbaik UNCLEAR. reuse_packet:
     pakai ulang berkas --packet-out walau isinya berbeda (T-02); hasil
     terbaik UNCLEAR."""
+    if backend not in ("kiro-web", "manual"):
+        raise ValueError(
+            f"backend tidak dikenal: {backend!r} — backend yang dikenal: "
+            "kiro-web, manual")
     # F-J13A-3: nama berkas log dicetak di SETIAP pemanggilan, supaya
     # default --log yang menunjuk log hidup langsung terlihat (run uji
     # tanpa --log ketahuan sebelum mencemari log).
@@ -1217,28 +1179,17 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                                "(--mode routine --skip-preflight) — hasil "
                                "terbaik UNCLEAR")
 
-    # 3. Backend.
+    # 3. Backend (kiro-web/manual): verdict dibaca dari berkas.
     verdict_texts = []
-    if backend == "antigravity-cli":
-        # N=3: CLI dipanggil n kali (tiap panggilan bisa memberi verdict
-        # berbeda karena temperature) — tiap stdout disimpan terpisah.
-        verdict_files_used = []
-        for i in range(n if n else 1):
-            text = run_antigravity(antigravity_cmd, packet_out)
-            vf = f"{packet_out}.verdict-{i + 1}.txt" if (n or 1) > 1 else f"{packet_out}.verdict.txt"
-            Path(vf).write_text(text, encoding="utf-8")
-            verdict_texts.append(text)
-            verdict_files_used.append(vf)
-    else:
-        if not verdict_files:
-            print_paste_instructions(backend, model, packet_out, packet_chars,
-                                     packet_sha, rubric_name, rubric_hash)
-            return EXIT_MENUNGGU, {"verdict": None, "stage": "menunggu-verdict",
-                                   "packet_sha256": packet_sha,
-                                   "packet_chars": packet_chars}
-        verdict_files_used = verdict_files
-        for vf in verdict_files:
-            verdict_texts.append(Path(vf).read_text(encoding="utf-8"))
+    if not verdict_files:
+        print_paste_instructions(backend, model, packet_out, packet_chars,
+                                 packet_sha, rubric_name, rubric_hash)
+        return EXIT_MENUNGGU, {"verdict": None, "stage": "menunggu-verdict",
+                               "packet_sha256": packet_sha,
+                               "packet_chars": packet_chars}
+    verdict_files_used = verdict_files
+    for vf in verdict_files:
+        verdict_texts.append(Path(vf).read_text(encoding="utf-8"))
     if n is None:
         n = len(verdict_texts)
     if len(verdict_texts) != n:
@@ -1321,71 +1272,47 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
             Path(pf).write_text(prompt, encoding="utf-8")
             prompt_files.append(pf)
             verification_ids.append(vid)
-        if backend == "antigravity-cli":
-            for i, c in enumerate(need):
-                vtext = run_antigravity(antigravity_cmd, prompt_files[i])
-                detail = parse_targeted(vtext, c["findings"][0], packet_text,
-                                        expected_id=verification_ids[i])
-                status, catatan = apply_targeted(
-                    c, detail["hasil"], detail["bukti_tandingan"], mode,
-                    severity_after=detail["severity_after"])
-                if detail["catatan"]:
-                    catatan = f"{catatan} ({detail['catatan']})"
-                targeted[c["key"]] = _targeted_entry(
-                    c, packet_sha, model, n,
-                    criterion=criteria.get(c["kriteria_id"] or ""),
-                    hasil=detail["hasil"], status=status, catatan=catatan,
-                    metode="verifikasi-tertarget",
-                    prompt_file=prompt_files[i],
-                    prompt_sha256=hashlib.sha256(
-                        Path(prompt_files[i]).read_bytes()).hexdigest(),
-                    verification_file=f"{prompt_files[i]}.verdict.txt",
-                    cost=_extract_cost(vtext), detail=detail,
-                    verification_id=verification_ids[i])
-                Path(f"{prompt_files[i]}.verdict.txt").write_text(
-                    vtext, encoding="utf-8")
-        else:
-            tf = list(targeted_files or [])
-            if not tf:
-                print_targeted_instructions(need, prompt_files,
-                                            verification_ids)
-                return EXIT_MENUNGGU, {
-                    "verdict": None, "stage": "menunggu-verifikasi-tertarget",
-                    "packet_sha256": packet_sha, "packet_chars": packet_chars,
-                    "singles": [c["key"] for c in need],
-                    "prompt_files": prompt_files}
-            if len(tf) != len(need):
-                raise ValueError(
-                    f"pemblokir 1/3 yang butuh verifikasi {len(need)} "
-                    f"({', '.join(c['key'] for c in need)}) tapi "
-                    f"--targeted-verdict-file diberikan {len(tf)} — berikan "
-                    f"tepat {len(need)} berkas (urutan yang disarankan = "
-                    f"urutan klaster yang tercetak; pengikatan akhir memakai "
-                    f"VERIFICATION_ID yang digemakan jawaban)")
-            tc = list(targeted_costs or [])
-            if len(tc) > len(tf):
-                raise ValueError(f"--targeted-cost diberikan {len(tc)} kali "
-                                 f"tapi hanya ada {len(tf)} verifikasi")
-            for i, c in enumerate(need):
-                vtext = Path(tf[i]).read_text(encoding="utf-8")
-                detail = parse_targeted(vtext, c["findings"][0], packet_text,
-                                        expected_id=verification_ids[i])
-                status, catatan = apply_targeted(
-                    c, detail["hasil"], detail["bukti_tandingan"], mode,
-                    severity_after=detail["severity_after"])
-                if detail["catatan"]:
-                    catatan = f"{catatan} ({detail['catatan']})"
-                cost = tc[i] if i < len(tc) else _extract_cost(vtext)
-                targeted[c["key"]] = _targeted_entry(
-                    c, packet_sha, model, n,
-                    criterion=criteria.get(c["kriteria_id"] or ""),
-                    hasil=detail["hasil"], status=status, catatan=catatan,
-                    metode="verifikasi-tertarget",
-                    prompt_file=prompt_files[i],
-                    prompt_sha256=hashlib.sha256(
-                        Path(prompt_files[i]).read_bytes()).hexdigest(),
-                    verification_file=str(tf[i]), cost=cost, detail=detail,
-                    verification_id=verification_ids[i])
+        tf = list(targeted_files or [])
+        if not tf:
+            print_targeted_instructions(need, prompt_files,
+                                        verification_ids)
+            return EXIT_MENUNGGU, {
+                "verdict": None, "stage": "menunggu-verifikasi-tertarget",
+                "packet_sha256": packet_sha, "packet_chars": packet_chars,
+                "singles": [c["key"] for c in need],
+                "prompt_files": prompt_files}
+        if len(tf) != len(need):
+            raise ValueError(
+                f"pemblokir 1/3 yang butuh verifikasi {len(need)} "
+                f"({', '.join(c['key'] for c in need)}) tapi "
+                f"--targeted-verdict-file diberikan {len(tf)} — berikan "
+                f"tepat {len(need)} berkas (urutan yang disarankan = "
+                f"urutan klaster yang tercetak; pengikatan akhir memakai "
+                f"VERIFICATION_ID yang digemakan jawaban)")
+        tc = list(targeted_costs or [])
+        if len(tc) > len(tf):
+            raise ValueError(f"--targeted-cost diberikan {len(tc)} kali "
+                             f"tapi hanya ada {len(tf)} verifikasi")
+        for i, c in enumerate(need):
+            vtext = Path(tf[i]).read_text(encoding="utf-8")
+            detail = parse_targeted(vtext, c["findings"][0], packet_text,
+                                    expected_id=verification_ids[i])
+            status, catatan = apply_targeted(
+                c, detail["hasil"], detail["bukti_tandingan"], mode,
+                severity_after=detail["severity_after"])
+            if detail["catatan"]:
+                catatan = f"{catatan} ({detail['catatan']})"
+            cost = tc[i] if i < len(tc) else _extract_cost(vtext)
+            targeted[c["key"]] = _targeted_entry(
+                c, packet_sha, model, n,
+                criterion=criteria.get(c["kriteria_id"] or ""),
+                hasil=detail["hasil"], status=status, catatan=catatan,
+                metode="verifikasi-tertarget",
+                prompt_file=prompt_files[i],
+                prompt_sha256=hashlib.sha256(
+                    Path(prompt_files[i]).read_bytes()).hexdigest(),
+                verification_file=str(tf[i]), cost=cost, detail=detail,
+                verification_id=verification_ids[i])
 
     # 6. Verdict akhir + pencatatan (per-run, lalu ringkasan N=3).
     final, agreement, n3_warnings = n3_decide(parsed_runs, clusters, targeted)
@@ -1595,7 +1522,7 @@ def self_test():
             id seurutan klaster (T-09). Panggilan ini tidak menambah baris
             log (exit 3 tidak mencatat)."""
             code3, s3 = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
-                                 "UJI", "vX", pkt, verdicts, [], 3, None,
+                                 "UJI", "vX", pkt, verdicts, [], 3,
                                  log_path=log)
             assert code3 == 3, "preamble prompt_vids harus exit 3"
             vids = []
@@ -1607,7 +1534,7 @@ def self_test():
 
         # 1. Preflight GAGAL -> TIDAK VALID otomatis, tanpa paket/backend.
         code, _ = run_flow(spec, pf_bad, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [], [], 1, None, log_path=log)
+                           pkt, [], [], 1, log_path=log)
         check("preflight gagal -> exit 1", code == 1)
         check("preflight gagal -> tidak ada paket", not Path(pkt).is_file())
         recs = read_log(log)
@@ -1619,7 +1546,7 @@ def self_test():
 
         # 2. Preflight lolos + kiro-web tanpa verdict -> exit 3, paket tertulis.
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [], [], 1, None, log_path=log)
+                           pkt, [], [], 1, log_path=log)
         check("tanpa verdict -> exit 3", code == 3)
         check("tanpa verdict -> paket tertulis", Path(pkt).is_file())
         check("tanpa verdict -> sha256 tercatat", s.get("packet_sha256") == hashlib.sha256(Path(pkt).read_bytes()).hexdigest())
@@ -1628,7 +1555,7 @@ def self_test():
         # 3. Satu verdict VALID -> exit 0, run tercatat lengkap.
         v1 = write_verdict(d, "v1.txt", valid_txt)
         code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1], [1.46], 1, None, log_path=log)
+                           pkt, [v1], [1.46], 1, log_path=log)
         check("VALID -> exit 0", code == 0)
         recs = read_log(log)
         r = recs[-1]
@@ -1641,7 +1568,7 @@ def self_test():
         # 4. Satu verdict pemblokir -> exit 1, TIDAK VALID.
         vb = write_verdict(d, "vb.txt", blocker_txt)
         code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [vb], [], 1, None, log_path=log)
+                           pkt, [vb], [], 1, log_path=log)
         check("pemblokir -> exit 1", code == 1)
         check("pemblokir -> severity_counts pemblokir=1",
               read_log(log)[-1]["severity_counts"]["pemblokir"] == 1)
@@ -1649,7 +1576,7 @@ def self_test():
         # 5. Judge TIDAK VALID tanpa temuan -> UNCLEAR, exit 2.
         vu = write_verdict(d, "vu.txt", unclear_txt)
         code, _ = run_flow(spec, pf_good, "manual", "manual", "UJI", "vX",
-                           pkt, [vu], [], 1, None, log_path=log)
+                           pkt, [vu], [], 1, log_path=log)
         check("kontradiksi judge -> exit 2 UNCLEAR", code == 2)
         check("kontradiksi -> verdict UNCLEAR di log",
               read_log(log)[-1]["verdict"] == "UNCLEAR")
@@ -1658,7 +1585,7 @@ def self_test():
         #    --preflight -> MENOLAK berjalan (exit 2), tanpa paket/log.
         n6 = len(read_log(log))
         code, s = run_flow(spec, None, "manual", "manual", "UJI", "vX",
-                           pkt, [v1], [], 1, None, log_path=log)
+                           pkt, [v1], [], 1, log_path=log)
         check("T-01 tanpa preflight (release) -> exit 2", code == 2)
         check("T-01 tanpa preflight -> stage preflight-wajib",
               s.get("stage") == "preflight-wajib")
@@ -1666,18 +1593,18 @@ def self_test():
               len(read_log(log)) == n6)
         # --skip-preflight tanpa --mode routine juga ditolak.
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
-                           pkt, [v1], [], 1, None, log_path=log,
+                           pkt, [v1], [], 1, log_path=log,
                            skip_preflight=True)
         check("T-01 skip-preflight tanpa routine -> exit 2", code == 2)
         # --mode routine tanpa --skip-preflight juga ditolak.
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
-                           pkt, [v1], [], 1, None, log_path=log,
+                           pkt, [v1], [], 1, log_path=log,
                            mode="routine")
         check("T-01 routine tanpa skip-preflight -> exit 2", code == 2)
         # --mode routine --skip-preflight: jalan, tapi VALID dibatasi
         # UNCLEAR (N=1: baris run tercatat UNCLEAR).
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
-                           pkt, [v1], [], 1, None, log_path=log,
+                           pkt, [v1], [], 1, log_path=log,
                            mode="routine", skip_preflight=True)
         check("T-01 routine + skip -> VALID dibatasi exit 2 UNCLEAR",
               code == 2)
@@ -1689,13 +1616,13 @@ def self_test():
         # ... tetapi pemblokir tetap TIDAK VALID (batas hanya menahan
         # VALID, bukan menyembunyikan pemblokir).
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
-                           pkt, [vb], [], 1, None, log_path=log,
+                           pkt, [vb], [], 1, log_path=log,
                            mode="routine", skip_preflight=True)
         check("T-01 routine + skip -> pemblokir tetap exit 1", code == 1)
         # --skip-preflight + --preflight bersamaan -> ValueError.
         try:
             run_flow(spec, pf_good, "manual", "manual", "UJI", "vX",
-                     pkt, [v1], [], 1, None, log_path=log,
+                     pkt, [v1], [], 1, log_path=log,
                      skip_preflight=True)
             raise AssertionError("skip + preflight seharusnya gagal")
         except ValueError:
@@ -1704,7 +1631,7 @@ def self_test():
         v2x = write_verdict(d, "v2x.txt", valid_txt)
         v3x = write_verdict(d, "v3x.txt", valid_txt)
         code, s = run_flow(spec, None, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2x, v3x], [], 3, None, log_path=log,
+                           pkt, [v1, v2x, v3x], [], 3, log_path=log,
                            mode="routine", skip_preflight=True)
         check("T-01 routine + skip N=3 -> exit 2 UNCLEAR",
               code == 2 and s.get("verdict") == "UNCLEAR")
@@ -1712,7 +1639,7 @@ def self_test():
         # 7. N=3 (a): 3x VALID -> VALID, kesepakatan 3/3.
         v2, v3 = write_verdict(d, "v2.txt", valid_txt), write_verdict(d, "v3.txt", valid_txt)
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, v3], [], 3, None, log_path=log)
+                           pkt, [v1, v2, v3], [], 3, log_path=log)
         check("N=3 (a) 3xVALID -> exit 0", code == 0)
         check("N=3 (a) kesepakatan verdict 3/3 VALID",
               s["agreement"]["verdict"] == {"VALID": 3, "TIDAK VALID": 0, "UNCLEAR": 0})
@@ -1734,7 +1661,7 @@ def self_test():
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
                            pkt, [write_verdict(d, "m1.txt", minor_txt),
                                  write_verdict(d, "m2.txt", minor_txt), vbm],
-                           [], 3, None, log_path=log)
+                           [], 3, log_path=log)
         check("N=3 (b) tanpa verifikasi -> exit 3", code == 3)
         check("N=3 (b) tanpa verifikasi -> stage menunggu-verifikasi-tertarget",
               s.get("stage") == "menunggu-verifikasi-tertarget")
@@ -1757,7 +1684,7 @@ def self_test():
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
                            pkt, [write_verdict(d, "m1.txt", minor_txt),
                                  write_verdict(d, "m2.txt", minor_txt), vbm],
-                           [], 3, None, log_path=log,
+                           [], 3, log_path=log,
                            targeted_files=[tv_conf])
         check("N=3 (b) DIKONFIRMASI -> exit 1 TIDAK VALID", code == 1)
         check("N=3 (b) kunci klaster memakai bukti",
@@ -1778,7 +1705,7 @@ def self_test():
                                "kutipan: \"konsistensi 42/0\"\nAlasan: angka "
                                "itu benar.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_rej])
         check("N=3 (c) DITOLAK + bukti tandingan -> exit 0 VALID", code == 0)
         check("N=3 (c) targeted status dibuang",
@@ -1788,46 +1715,30 @@ def self_test():
         # 10. N=3 (d): 2 TIDAK VALID pemblokir sama + 1 VALID -> TIDAK VALID.
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
                            pkt, [vbm, write_verdict(d, "vbm2.txt", vb_same), v1],
-                           [], 3, None, log_path=log)
+                           [], 3, log_path=log)
         check("N=3 (d) pemblokir 2/3 -> exit 1 TIDAK VALID", code == 1)
         check("N=3 (d) kesepakatan pemblokir K-TEST-03[EV-01] = 2",
               s["agreement"]["blocker_per_kriteria"] == {"K-TEST-03[EV-01]": 2})
 
-        # 11. antigravity-cli tanpa perintah -> gagal jelas, tanpa fallback.
+        # 11. Backend yang tidak dikenal -> gagal jelas sebagai backend
+        #     tidak dikenal, tanpa fallback (guard menolak semua nama di
+        #     luar kiro-web/manual).
         try:
-            run_flow(spec, pf_good, "antigravity-cli", "antigravity", "UJI", "vX",
-                     pkt, [], [], 1, None, log_path=log)
-            raise AssertionError("antigravity tanpa cmd seharusnya gagal")
-        except RuntimeError as exc:
-            check("antigravity tanpa cmd -> pesan 'belum tersedia'",
-                  "belum tersedia" in str(exc))
-        check("antigravity tanpa cmd -> log tidak bertambah",
+            run_flow(spec, pf_good, "backend-tidak-ada", "Opus 5.5", "UJI", "vX",
+                     pkt, [], [], 1, log_path=log)
+            raise AssertionError("backend tidak dikenal seharusnya gagal")
+        except ValueError as exc:
+            check("backend tidak dikenal -> ValueError 'tidak dikenal'",
+                  "tidak dikenal" in str(exc))
+        check("backend tidak dikenal -> log tidak bertambah",
               read_log(log)[-1]["kind"] == "n3-summary")
 
-        # 12. antigravity-cli dengan perintah -> stdout = verdict, exit 0.
-        cmd = "python3 -c \"import sys; print('Putusan: VALID.')\" {packet}"
-        code, _ = run_flow(spec, pf_good, "antigravity-cli", "antigravity", "UJI", "vX",
-                           pkt, [], [], 1, cmd, log_path=log)
-        check("antigravity dengan cmd -> exit 0", code == 0)
-        check("antigravity -> verdict tersimpan di samping paket",
-              Path(pkt + ".verdict.txt").is_file())
-        check("antigravity -> backend tercatat",
-              read_log(log)[-1]["backend"] == "antigravity-cli")
-
-        # 12b. antigravity-cli dengan --n 3 -> CLI dipanggil 3x, 3 verdict.
-        code, s = run_flow(spec, pf_good, "antigravity-cli", "antigravity", "UJI", "vX",
-                           pkt, [], [], 3, cmd, log_path=log)
-        check("antigravity N=3 -> exit 0", code == 0)
-        check("antigravity N=3 -> 3 berkas verdict tersimpan",
-              all(Path(f"{pkt}.verdict-{i}.txt").is_file() for i in (1, 2, 3)))
-        check("antigravity N=3 -> kesepakatan 3/3 VALID",
-              s["agreement"]["verdict"] == {"VALID": 3, "TIDAK VALID": 0, "UNCLEAR": 0})
         # 13. T-02 (Opus): paket lama BERBEDA -> MENOLAK berjalan (exit 2)
         #     tanpa --reuse-packet; pesan/ringkasan menyebut kedua sha256.
         Path(pkt).write_text("PAKET LAMA — isi berbeda.\n", encoding="utf-8")
         n13 = len(read_log(log))
         code, s = run_flow(spec, pf_good, "manual", "manual", "UJI", "vX",
-                           pkt, [v1], [], 1, None, log_path=log)
+                           pkt, [v1], [], 1, log_path=log)
         check("T-02 paket berbeda tanpa reuse -> exit 2", code == 2)
         check("T-02 paket berbeda -> stage paket-berbeda",
               s.get("stage") == "paket-berbeda")
@@ -1857,7 +1768,7 @@ def self_test():
                           "utf-8")).hexdigest())
         # Dengan --reuse-packet: jalan, tapi VALID dibatasi UNCLEAR.
         code, _ = run_flow(spec, pf_good, "manual", "manual", "UJI", "vX",
-                           pkt, [v1], [], 1, None, log_path=log,
+                           pkt, [v1], [], 1, log_path=log,
                            reuse_packet=True)
         check("T-02 reuse-packet -> VALID dibatasi exit 2 UNCLEAR", code == 2)
         check("T-02 reuse-packet -> verdict UNCLEAR di log",
@@ -1868,7 +1779,7 @@ def self_test():
               Path(pkt).read_text(encoding="utf-8").startswith("PAKET LAMA"))
         # N=3 dengan reuse: ringkasan ikut dibatasi UNCLEAR.
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, v3], [], 3, None, log_path=log,
+                           pkt, [v1, v2, v3], [], 3, log_path=log,
                            reuse_packet=True)
         check("T-02 reuse-packet N=3 -> exit 2 UNCLEAR",
               code == 2 and s.get("verdict") == "UNCLEAR")
@@ -1880,7 +1791,7 @@ def self_test():
         # 14. --n tidak cocok dengan jumlah verdict -> ValueError.
         try:
             run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                     pkt, [v1], [], 3, None, log_path=log)
+                     pkt, [v1], [], 3, log_path=log)
             raise AssertionError("--n 3 dengan 1 verdict seharusnya gagal")
         except ValueError:
             checks.append("--n tidak cocok -> ValueError")
@@ -1893,7 +1804,7 @@ def self_test():
                                          "Alasan: saya rasa "
                                          "temuan ini salah.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_rej_nocounter])
         check("N=3 (e) DITOLAK tanpa bukti tandingan (kritis) -> exit 2 UNCLEAR",
               code == 2)
@@ -1908,7 +1819,7 @@ def self_test():
                                "Fakta yang dibutuhkan tidak "
                                "ada di paket.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_amb])
         check("N=3 (f) AMBIGU (kritis) -> exit 2 UNCLEAR", code == 2)
         check("N=3 (f) targeted status unclear",
@@ -1931,7 +1842,7 @@ def self_test():
                               f"HASIL: DITOLAK\nVERIFICATION_ID: {vidB}\n"
                               "Bukti tandingan: [EV-01]\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [vbm, vbev2, v1], [], 3, None, log_path=log,
+                           pkt, [vbm, vbev2, v1], [], 3, log_path=log,
                            targeted_files=[tv_r1, tv_r2])
         check("N=3 (g) locus: dua kunci berbeda, masing-masing 1",
               s["agreement"]["blocker_per_kriteria"] ==
@@ -1947,7 +1858,7 @@ def self_test():
                   "T1 — [K-TEST-03] [EV-99] Memblokir. Z salah.\n")
         vbfik = write_verdict(d, "vbfik.txt", vb_fik)
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vbfik], [], 3, None, log_path=log)
+                           pkt, [v1, v2, vbfik], [], 3, log_path=log)
         check("N=3 (h) rujukan fiktif -> exit 0 VALID (tanpa verifikasi)",
               code == 0)
         check("N=3 (h) fiktif tercatat",
@@ -1973,29 +1884,19 @@ def self_test():
                                     "Fakta yang dibutuhkan tidak "
                                     "ada di paket.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vbcode], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vbcode], [], 3, log_path=log,
                            targeted_files=[tv_rej_code])
         check("N=3 (i) kelas lain DITOLAK -> exit 0 VALID", code == 0)
         check("N=3 (i) kelas lain tercatat 'lain'",
               s["targeted"][0]["kelas"] == "lain")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vbcode], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vbcode], [], 3, log_path=log,
                            targeted_files=[tv_amb_code])
         check("N=3 (i) kelas lain AMBIGU release -> exit 2 UNCLEAR", code == 2)
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vbcode], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vbcode], [], 3, log_path=log,
                            targeted_files=[tv_amb_code], mode="routine")
         check("N=3 (i) kelas lain AMBIGU routine -> exit 0 VALID", code == 0)
-
-        # 20. Timeout antigravity -> RuntimeError berpesan jelas (F-J13A-4).
-        try:
-            run_antigravity(
-                "python3 -c \"import time; time.sleep(5)\" {packet}",
-                pkt, timeout=0.2)
-            raise AssertionError("timeout seharusnya gagal")
-        except RuntimeError as exc:
-            check("timeout antigravity -> RuntimeError 'kehabisan waktu'",
-                  "kehabisan waktu" in str(exc))
 
         # 21. Nama berkas log dicetak di setiap pemanggilan (F-J13A-3).
         import contextlib
@@ -2003,14 +1904,14 @@ def self_test():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code, _ = run_flow(spec, pf_good, "manual", "manual", "UJI", "vX",
-                               pkt, [v1], [], 1, None, log_path=log)
+                               pkt, [v1], [], 1, log_path=log)
         check("run log dicetak di setiap pemanggilan",
               f"run log: {log}" in buf.getvalue())
 
         # 22. Jumlah berkas verifikasi tertarget tidak cocok -> ValueError.
         try:
             run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                     pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                     pkt, [v1, v2, vb], [], 3, log_path=log,
                      targeted_files=[tv_conf, tv_conf])
             raise AssertionError("2 berkas untuk 1 klaster seharusnya gagal")
         except ValueError:
@@ -2024,7 +1925,7 @@ def self_test():
         tv_bare = write_verdict(d, "tv-bare.txt",
                                 f"HASIL: DIKONFIRMASI\nVERIFICATION_ID: {vid23}\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_bare])
         check("fix2 (23) DIKONFIRMASI tanpa skenario -> exit 2 UNCLEAR", code == 2)
         check("fix2 (23) hasil diturunkan ke AMBIGU",
@@ -2040,7 +1941,7 @@ def self_test():
                                 "yang ada di paket.\n"
                                 f"VERIFICATION_ID: {vid23}\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_neg1])
         check("fix2 (24a) 'tidak DIKONFIRMASI' -> AMBIGU, bukan DIKONFIRMASI",
               code == 2 and s["targeted"][0]["hasil"] == "AMBIGU")
@@ -2048,7 +1949,7 @@ def self_test():
                                 "temuan ini tidak DITOLAK begitu saja.\n"
                                 f"VERIFICATION_ID: {vid23}\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_neg2])
         check("fix2 (24b) 'tidak DITOLAK begitu saja' -> AMBIGU, bukan DITOLAK",
               code == 2 and s["targeted"][0]["hasil"] == "AMBIGU")
@@ -2059,7 +1960,7 @@ def self_test():
                                  f"HASIL: DIKONFIRMASI\nVERIFICATION_ID: {vid23}\n"
                                  "Skenario: x.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_short])
         check("fix2 (25) Skenario: terlalu pendek -> AMBIGU", code == 2
               and s["targeted"][0]["hasil"] == "AMBIGU")
@@ -2071,7 +1972,7 @@ def self_test():
                               "Skenario: input X memicu cacat ini dengan "
                               "langkah yang jelas dan terukur.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_nf])
         check("fix2 (26) KUTIPAN NOT_FOUND + DIKONFIRMASI -> AMBIGU",
               code == 2 and s["targeted"][0]["hasil"] == "AMBIGU"
@@ -2086,7 +1987,7 @@ def self_test():
                                "Skenario: input X memicu cacat ini dengan "
                                "langkah yang jelas dan terukur.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_mit])
         check("fix2 (27) mitigasi MENETRALKAN + DIKONFIRMASI -> AMBIGU",
               code == 2 and s["targeted"][0]["hasil"] == "AMBIGU"
@@ -2104,7 +2005,7 @@ def self_test():
                                 "langkah 1 baca baris golden; hasil "
                                 "teramati salah; kriteria menuntut benar.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_full])
         check("fix2 (28) skenario lengkap -> exit 1 TIDAK VALID", code == 1)
         t = s["targeted"][0]
@@ -2151,7 +2052,7 @@ def self_test():
                                "langkah 1 baca baris golden; hasil "
                                "teramati salah; kriteria menuntut benar.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_dok])
         check("fix2 (29) DIKONFIRMASI + SEVERITY_AFTER DOKUMEN -> exit 0 VALID",
               code == 0)
@@ -2171,7 +2072,7 @@ def self_test():
                                "langkah 1 baca baris golden; hasil "
                                "teramati salah; kriteria menuntut benar.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_min])
         check("fix2 (30) DIKONFIRMASI + SEVERITY_AFTER MINOR -> exit 0 VALID",
               code == 0)
@@ -2191,7 +2092,7 @@ def self_test():
                               "manual.\n"
                               f"VERIFICATION_ID: {vid23}\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_p1])
         check("merge-fix1 (31) P1 mention-negasi HASIL: -> AMBIGU, bukan "
               "DIKONFIRMASI", code == 2
@@ -2211,7 +2112,7 @@ def self_test():
                               "berlaku pada kasus ini.\n"
                               f"VERIFICATION_ID: {vid23}\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_p2])
         check("merge-fix1 (32) P2 mention-negasi DITOLAK + EV-02 -> AMBIGU "
               "(pemblokir kritis TIDAK dibuang)", code == 2
@@ -2251,7 +2152,7 @@ def self_test():
                                   "KUTIPAN: VERBATIM\n"
                                   "Skenario: seperti dijelaskan di atas.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_hollow])
         check("merge-fix1 (34) F-04 breaker rujukan hampa -> AMBIGU",
               code == 2 and s["targeted"][0]["hasil"] == "AMBIGU")
@@ -2264,7 +2165,7 @@ def self_test():
                                 "Skenario: input X memicu cacat ini dengan "
                                 "langkah login lalu kirim.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_conc])
         check("merge-fix1 (35) skenario konkret pendek -> DIKONFIRMASI, "
               "exit 1 TIDAK VALID", code == 1
@@ -2278,7 +2179,7 @@ def self_test():
                                    "KUTIPAN: VERBATIM\n"
                                    "Skenario: lihat di atas untuk detailnya.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_hollow2])
         check("merge-fix1 (36) F-04 varian 'lihat di atas' -> AMBIGU",
               code == 2 and s["targeted"][0]["hasil"] == "AMBIGU")
@@ -2291,7 +2192,7 @@ def self_test():
                                "Skenario: input X memicu cacat ini dengan "
                                "langkah login lalu kirim.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_ind])
         check("merge-fix1 (37) HASIL: berindentasi tetap DIKONFIRMASI",
               code == 1 and s["targeted"][0]["hasil"] == "DIKONFIRMASI")
@@ -2337,7 +2238,7 @@ def self_test():
                               f"HASIL: DIKONFIRMASI\nVERIFICATION_ID: {vid1}\n"
                               "Skenario: input X memicu cacat ini.\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_ok])
         check("T-09 gema benar -> DIKONFIRMASI tetap exit 1", code == 1)
         check("T-09 id tercatat di log = id di prompt",
@@ -2349,7 +2250,7 @@ def self_test():
                                 "HASIL: DITOLAK\nVERIFICATION_ID: "
                                 + "f" * 32 + "\nBukti tandingan: [EV-02]\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [v1, v2, vb], [], 3, None, log_path=log,
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
                            targeted_files=[tv_swap])
         check("T-09 berkas tertukar -> exit 2 UNCLEAR", code == 2)
         check("T-09 berkas tertukar -> hasil AMBIGU + status unclear",
@@ -2365,7 +2266,7 @@ def self_test():
                               f"HASIL: DITOLAK\nVERIFICATION_ID: {vidA}\n"
                               "Bukti tandingan: [EV-01]\n")
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
-                           pkt, [vbm, vbev2, v1], [], 3, None, log_path=log,
+                           pkt, [vbm, vbev2, v1], [], 3, log_path=log,
                            targeted_files=[tv_sA, tv_sB])
         check("T-09 dua berkas tertukar -> exit 2 UNCLEAR", code == 2)
         check("T-09 dua berkas tertukar -> keduanya AMBIGU",
@@ -2373,8 +2274,8 @@ def self_test():
 
     print(f"self-test: OK (run_judge: {len(checks)} pemeriksaan — preflight, "
           f"menunggu-verdict, N=1, N=3 (a/b/c/d), verifikasi tertarget "
-          f"(konfirmasi/tolak/ambigu/locus/fiktif/kelas-lain), timeout, "
-          f"log, antigravity, paket-lama, fix2 (skenario wajib, negasi, "
+          f"(konfirmasi/tolak/ambigu/locus/fiktif/kelas-lain), "
+          f"log, paket-lama, fix2 (skenario wajib, negasi, "
           f"kutipan, mitigasi, severity downgrade, skema log penuh), "
           f"merge-fix1 (HASIL: awal-baris, bukti-tandingan hanya saat "
           f"DITOLAK, rujukan hampa ditolak), opusfix1 (T-01 preflight-wajib, "
@@ -2387,7 +2288,7 @@ def main():
     ap.add_argument("spec", nargs="?", help="berkas spesifikasi JSON (format build_packet.py)")
     ap.add_argument("--preflight", help="berkas JSON masukan preflight.py")
     ap.add_argument("--backend", default="kiro-web",
-                    choices=["kiro-web", "manual", "antigravity-cli"])
+                    choices=["kiro-web", "manual"])
     ap.add_argument("--model", default="unknown")
     ap.add_argument("--project", default="unknown")
     ap.add_argument("--version", default="unknown")
@@ -2399,8 +2300,6 @@ def main():
     ap.add_argument("--n", type=int, choices=[1, 3], default=None,
                     help="jumlah run judge (1 atau 3; bila tidak diberi, "
                          "diambil dari jumlah --verdict-file, default 1)")
-    ap.add_argument("--antigravity-cmd",
-                    help="perintah CLI Antigravity dengan placeholder {packet}")
     ap.add_argument("--targeted-verdict-file", action="append", default=[],
                     help="berkas teks verifikasi tertarget (kiro-web/manual); "
                          "urutan yang disarankan = urutan klaster yang "
@@ -2442,7 +2341,7 @@ def main():
         code, _ = run_flow(args.spec, args.preflight, args.backend, args.model,
                            args.project, args.version, args.packet_out,
                            args.verdict_file, args.cost, n,
-                           args.antigravity_cmd, log_path=args.log,
+                           log_path=args.log,
                            targeted_files=args.targeted_verdict_file,
                            targeted_costs=args.targeted_cost,
                            mode=args.mode,
@@ -2450,9 +2349,8 @@ def main():
                            reuse_packet=args.reuse_packet)
     except (ValueError, RuntimeError, FileNotFoundError,
             subprocess.TimeoutExpired) as exc:
-        # F-J13A-4: TimeoutExpired yang lolos ke sini (bukan dari
-        # run_antigravity yang sudah mengubahnya jadi RuntimeError)
-        # tetap mendapat pesan bersih, bukan traceback mentah.
+        # TimeoutExpired yang lolos ke sini tetap mendapat pesan bersih,
+        # bukan traceback mentah.
         if isinstance(exc, subprocess.TimeoutExpired):
             print(f"run_judge GAGAL: perintah eksternal kehabisan waktu "
                   f"(timeout {exc.timeout} detik): {exc.cmd}", file=sys.stderr)
