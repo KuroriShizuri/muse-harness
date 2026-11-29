@@ -28,7 +28,11 @@ dan Sonnet 5.5 ronde 2, 0,77 kredit): `references/rubrik-judge.md`** —
 mode kegagalan judge + penjagaan, rubrik keparahan 7 dimensi, standar angka
 tes, pohon keputusan kesalahan-vs-keterbatasan, hierarki bukti konflik,
 diff-only vs penuh, kalibrasi (§7, §10), adopsi referensi harness (§9),
-titik leverage (§11). Tiap butir berlabel `[ADA]` (sudah diterapkan) /
+titik leverage (§11). §16 mendistil ronde 7 Opus 5.5 (6,31 kredit):
+kalibrasi ulang ambang drift, konstruksi pool canary, taksonomi error
+exit 2/3, plugin preflight JLPT, harness eksekusi breaker, separasi
+steward holdout, kalibrasi biaya Kiro, smoke CI, dan proof test
+python-lib, serta template turunan v3 (Q7). Tiap butir berlabel `[ADA]` (sudah diterapkan) /
 `[REKOMENDASI]` (saran model, belum diterapkan) / `[SEBAGIAN]` — jangan
 pernah mengklaim rekomendasi sebagai fitur yang sudah ada.
 

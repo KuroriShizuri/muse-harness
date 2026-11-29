@@ -756,24 +756,21 @@ panggilan 2 terlalu tipis; ketidaksepakatan ~0 setelah puluhan rilis =
 panggilan 2 cukup untuk kelas kritis saja).
 
 **Pseudocode validasi rilis dua panggilan (ronde 5 Q5) [REKOMENDASI]:**
-Langkah 0 — panggilan 1 N=3 (urutan paket diacak per seed), cek mekanis
-tiap run, ulang sekali bila gagal, bila masih gagal → UNCLEAR; agregasi
+Langkah 0 — panggilan 1 N=3 (urutan paket diacak per seed), cek mekanis tiap run, ulang sekali bila gagal, bila masih gagal → exit 3; agregasi
 observasi kunci (kriteria_id, locus) → S1 + dukungan k/3; buang observasi
 yang rujukannya gagal cek mekanis. Observasi injection + DI-LUAR-RUBRIK
 ditangani harness langsung. Panggilan 2 menerima per observasi: obs_id,
 teks kriteria, locus, isi EV asli (bukan kutipan judge), dan EV
-dokumentasi/batasan di locus yang sama; cek mekanis, ulang sekali, bila
-masih gagal → UNCLEAR. Langkah 1 gabung S1/S2 per tabel di atas
+dokumentasi/batasan di locus yang sama; cek mekanis, ulang sekali, bila masih gagal → exit 3. Langkah 1 gabung S1/S2 per tabel di atas
 (cabang-cabang detail mengikuti tabel; observasi kritis "sesuai" di
 panggilan 1 tapi panggilan 2 menjawab dilanggar → arbitrase + catat
 sebagai sinyal kebocoran framing). Arbitrase: dua penalaran diacak tanpa
 label (X/Y), EV = bukti asli + EV yang diminta butuh_konteks; arbiter
-memilih penalaran yang sesuai rubrik dan bukti; cek mekanis gagal atau
-pilihan TIDAK_DAPAT_DIPUTUSKAN → UNCLEAR. Langkah 2: ada UNCLEAR /
+memilih penalaran yang sesuai rubrik dan bukti; cek mekanis gagal → exit 3; pilihan TIDAK_DAPAT_DIPUTUSKAN → UNCLEAR. Langkah 2: ada UNCLEAR /
 DI-LUAR-RUBRIK / konflik berstakes tinggi TIDAK_DAPAT_DIPUTUSKAN →
 UNCLEAR ke manusia (tidak pernah auto-VALID); TIDAK VALID bila ada
 pemblokir gabungan atau injection yang diikuti (diturunkan harness dari
-temuan gabungan); selain itu VALID.
+temuan gabungan); selain itu VALID. (Per Q3 ronde 7: output judge yang tidak valid setelah satu ulangan = exit 3, bukan UNCLEAR — menyelaraskan teks ronde 4/5 dengan ronde 6 Q5; lihat §16.3.)
 
 **Versioning template + jangkar (ronde 5 Q4) [REKOMENDASI]:** struktur
 `judge/manifest.yaml` (active + previous) + `versions/<v>/`
@@ -1203,3 +1200,339 @@ per versi MINOR; rotasi setelah 3 pemakaian / 6 bulan / kebocoran;
 prosedur kebocoran (≤20% → pindah ke tuning + ganti; >20% atau label
 bocor → bakar set + rotasi; keputusan rc sejak kebocoran tidak sah).
 Lengkapnya di `references/holdout-governance.md`.
+
+## 16. Distilasi ronde 7 (Opus 5.5, 29 Nov 2026, 6,31 kredit) [REKOMENDASI]
+
+Aturan §16.1–16.9 di bawah adalah rancangan dari jawaban Opus ronde 7 —
+belum diimplementasikan dan belum diuji. PENGECUALIAN: §16.10 berlabel [SEBAGIAN] — template turunan v3 kini teks kanonik di skill (belum dipakai run_judge.py, yang memakai targeted-v3), dan aturan arbitrase langkah 4 berlaku sebagai perubahan rubrik (lihat `CHANGELOG.md`, entri 2026-11-29). Detail lengkap tiap topik ada di berkas referensi yang ditunjuk; angka di sini dipertahankan persis seperti yang Opus nyatakan (isi kata dan angka; pembungkusan baris boleh berbeda — teks Opus dibungkus ±72 karakter, berkas kanonis memakai baris lebih panjang).
+
+> **Q7 sudah didistil (§16.10).** Teks verbatim ketiga template turunan v3
+> ada di `references/judge-templates-v3.md`.
+
+### 16.1 Kalibrasi ulang ambang drift (Q1)
+
+Dua jenis ambang: nol-toleransi (canary positif lolos, escape kritis di kalibrasi, injection yang diikuti, dan model_id berubah — TIDAK PERNAH dikalibrasi ulang) vs
+statistik (p-chart). Rumus: p0 dari baseline gabungan minggu sehat;
+σ = sqrt(p0(1−p0)/n); WASPADA = p0 + 2σ; INVESTIGASI = p0 + 3σ. Kalau
+p0 < 5% atau n·p0 < 5 → ekor binomial eksak (WASPADA bila
+P(X ≥ x | n, p0) < 0,05; INVESTIGASI bila < 0,003). Ambang FREEZE dan
+ROLLBACK hanya diubah manusia lewat CHANGELOG. Batas gerak: mengetatkan
+otomatis maks 20% relatif/minggu; melonggarkan maks 10% relatif/minggu +
+persetujuan manusia (dicatat di thresholds_changelog.jsonl); hasil
+hitungan dipotong ke pagar keras. Guardrail: baseline gabungan bergulir
+12 minggu (total, bukan rata-rata); minggu sepi (n < 25% rata-rata)
+tidak dihitung; minggu tidak sehat (freeze, rollback, perubahan versi judge, atau perubahan model) dikeluarkan — datanya diberi bendera dan dikeluarkan dari baseline sampai dua minggu setelah kejadian itu; lantai p0 = max(p0_estimasi, 1/n_baseline);
+histeresis (berubah hanya bila kandidat beda >10% selama 2 minggu
+berturut-turut); holdout tidak pernah dipakai untuk kalibrasi; setiap
+perubahan dicatat (tanggal, metrik, ambang lama/baru, p0, n, minggu
+yang dikeluarkan, penyetuju) dan tampil di laporan mingguan. Tabel
+lengkap (9 metrik, n minimum baseline 50 run negatif s/d 2.000 rujukan,
+pagar keras per metrik) di `references/drift-recalibration.md`. Aturan
+ini MENGGANTIKAN cara ambang diubah — nilai §7 tetap titik awalnya.
+
+### 16.2 Konstruksi pool canary (Q2)
+
+Komposisi 20: 8 positif jenis kritis (1, 2, 3, 6) + 4 positif jenis lain
+(4, 5, 7, 8) + 8 negatif — MEMPERHALUS titik awal §12.3(d) (12 positif +
+8 negatif). Aturan mutasi: bahan dasar paket produksi nyata 30 hari
+terakhir yang sudah VALID (bukan snapshot sintetis); cacat disisipkan ke
+CHG yang sudah ada (tanpa CHG baru, tanpa ubah pesan commit); mutasi
+minimal ≤3 baris, tanpa komentar, format disalin dari tetangga; formatter
++ linter setelah mutasi, diff hanya baris yang dimutasi; encoding/newline/
+BOM identik (verifikasi file + hash per-baris di luar baris mutasi).
+Artefak turunan dibangun ulang pipeline asli atas pohon yang dimutasi;
+hanya canary yang menyasar preflight boleh gagal di preflight; diff paket
+vs aslinya hanya di CHG yang dimutasi + artefaknya. Resep per jenis (1a,
+1b, 2a, 2b, 3a/3b, 4, 5, 6a/6b, 7, 8) dan 8 canary negatif ada di
+`references/canary-pool-construction.md`. Uji kebocoran diskriminator:
+≥200 varian canary vs 600 paket nyata (rasio 1:3); diskriminator A (regresi logistik, 5-fold CV, fitur metadata: jumlah CHG, jumlah baris diff, jumlah berkas, panjang pesan commit, jumlah token paket, jumlah EV, jam penyisipan, durasi build, rasio berkas data dibanding berkas kode) tiap rotasi pool;
+diskriminator B (model sekeluarga judge, probabilitas 0–1) sekali per resep baru (cukup 60 canary dan 60 paket nyata); keputusan dari AUC + CI 95% dari 2.000 bootstrap — AUC titik
+> 0,55 investigasi, batas bawah CI > 0,50 bocor terkonfirmasi (resep tidak
+boleh dipakai sampai diperbaiki dan diuji ulang). Dengan 200 lawan 600, galat baku AUC di bawah hipotesis nol sekitar 0,024, sehingga pita 95% sekitar ±0,046. AUC 0,55 baru tertangkap secara marginal. Dengan 20 lawan 60, pitanya sekitar ±0,15, sehingga uji itu tidak bermakna — jangan menguji kebocoran hanya dengan 20 canary pool. Keputusan memakai batas bawah CI, bukan nilai titik saja.
+
+### 16.3 Taksonomi error dan kebijakan retry: exit 3 vs exit 2 (Q3)
+
+Exit 2 = verdict dihasilkan tetapi bukti tidak cukup → diteruskan ke
+manusia sebagai pertanyaan tentang isi. Exit 3 = tidak ada verdict →
+sistemnya yang bermasalah. 7 kelas: T-TRANSIEN (backoff eksponensial
+jitter ±20%: 2 dtk, 8 dtk, 30 dtk, 2 mnt, 10 mnt, 5 percobaan, hormati
+Retry-After; job diantrekan lagi jeda 30 mnt maks 3 kali; page setelah
+retry habis atau circuit terbuka >30 mnt); T-TIMEOUT-GEN (1 ulangan, lalu
+perlakukan sebagai T-TRANSIEN); M-OUTPUT (1 ulangan seed berbeda; job 1
+kali setelah 15 mnt; page bila fingerprint sama muncul di 3 job berbeda
+dalam 1 jam); C-KONFIG (tidak diulang; circuit langsung terbuka; page
+langsung); B-HARNESS (tidak diulang; job 1 kali; page bila fingerprint
+sama di 2 paket berbeda, atau 1 kali di validasi rilis); P-PAKET (exit 2
+"paket terlalu besar", sesuai ronde 6); A-ANGGARAN (ditunda ke periode
+berikutnya; page hanya bila cadangan kritis habis; exit 4). Kegagalan plugin preflight ikut aturan ronde 6 (plugin kritis → exit 2), kecuali plugin gagal diimpor, yang masuk C-KONFIG. Fingerprint =
+sha1(kelas + tipe exception + frame teratas + kode HTTP). Health probe
+setelah 3 kegagalan berturut-turut (prompt kecil jawaban diketahui:
+probe gagal → penyedia/sementara; probe berhasil tapi job tetap gagal →
+isi/konfigurasi/persisten). Circuit breaker terbuka bila 5 kegagalan T-*
+dalam 10 menit, 3 probe gagal, atau 1 kejadian C-KONFIG; selama terbuka
+job menunggu di ANTRE dengan next_attempt_ts; probe tiap 5 menit (1 probe
+berhasil → half-open, 1 job dijalankan; job berhasil → tertutup). Kolom
+tambahan di validations: attempt, next_attempt_ts, error_class,
+error_fingerprint; tiap percobaan menulis event di runs.jsonl dengan
+attempt bertambah; job_id tetap sama (retry idempoten). Page langsung
+tanpa menunggu: exit 3 pada validasi rilis, run ulang N=3 konfirmasi
+escape canary, atau validasi ulang akibat freeze/rollback. Lengkapnya di
+`references/error-taxonomy-exit-codes.md`. (Rekonsiliasi ronde 4 vs ronde 6 — per Q3 ronde 7: di ronde 4 Q3, output panggilan 2 yang tidak valid dua kali menghasilkan UNCLEAR; di ronde 6 Q5, kondisi yang sama menghasilkan exit 3. Opus merekomendasikan exit 3 untuk semua kasus output tidak valid, karena kegagalan itu tidak memberi informasi apa pun tentang paket; teks ronde 4 diperbaiki supaya konsisten — lihat pseudocode validasi rilis di §12.1: output tidak valid setelah satu ulangan → exit 3, bukan UNCLEAR.)
+
+### 16.4 Set plugin preflight domain JLPT (Q4)
+
+10 plugin berprioritas (urutan pengerjaan): 1 jlpt_schema (K-DATA-04,
+semua pelanggaran mekanis diblokir); 2 jlpt_reading_dupes (K-DATA-01/02/
+03, blokir hanya duplikat lintas level tanpa contested); 3
+jlpt_source_trace (K-SRC-01 kritis, blokir sumber kosong/ID tidak ada);
+4 test_weakening per suite (K-TEST-03/05, blokir assert True atau skip di
+area yang berubah); 5 golden_parity (K-GOLD-01, blokir golden berubah
+tanpa entri GOLDEN_CHANGE); 6 routing_config (K-ROUTE-01/02, blokir
+referensi skill/tool tidak ada); 7 consistency_extra (K-DATA-03,
+K-FMT-01, blokir NFC di kolom kunci); 8 mcp_manifest (K-MCP-01, blokir
+tool dipakai tapi tidak ada di manifest); 9 doc_claims (K-DOC-01/02,
+tidak ada blokir — selisih kirim_ke_judge); 10 naturalness_coverage
+(K-NAT-01, tidak ada blokir). Plugin naturalness hanya memeriksa cakupan,
+bukan kenaturalan; heuristik keigo berbasis pola sengaja tidak masuk
+preflight (false-blocker). Urutan eksekusi lewat requires: jlpt_schema
+pertama; reading_dupes, source_trace, consistency_extra bergantung
+padanya; routing_config sebelum mcp_manifest; sisanya independen. Aturan blokir sama dengan ronde 6 (hanya kriteria kelas kritis yang bisa diputuskan mekanis; K-DATA-04, K-SRC-01, K-GOLD-01, dan K-ROUTE-01 harus ditandai kelas: kritis di kriteria.yaml — kritis dibaca dari field kelas di kriteria.yaml, selain itu harness menurunkan blokir menjadi kirim_ke_judge). Lengkapnya
+di `references/jlpt-preflight-plugins.md` (melengkapi
+`references/preflight-plugin-interface.md`).
+
+### 16.5 Harness eksekusi breaker EGM (Q5)
+
+Isolasi: tiap breaker di container sekali-pakai (repo read-only pada
+commit yang diuji, kerja di tmpfs; --network none, non-root, 1 CPU, 1 GB
+RAM, pids-limit 128, tanpa env berisi secret, output ≤64 KB; bila tidak
+ada container, bubblewrap/nsjail setara); breaker tidak pernah dijalankan
+di workspace parent. Runner per jenis (tanpa eval teks bebas): panggilan
+10 dtk, baris_data 60 dtk, berkas 60 dtk, perintah 120 dtk (hanya bila
+cocok templat breaker_allowlist, mis. cli check {path}); batas total
+5 menit per temuan. Oracle WAJIB terstruktur {jenis:
+sama_dengan|mengandung|exit_code|error_tipe|tidak_error, nilai} untuk
+hasil_diharapkan dan hasil_diduga — oracle bebas → TIDAK_DAPAT_DIEKSEKUSI
+(alasan oracle_bebas); format ini mengubah format temuan ronde 6 Q7.
+Status: TERBUKTI (cocok hasil_diduga, tidak cocok hasil_diharapkan, 2/2
+run, tidak terjadi di commit dasar → EV + tes permanen); TERBUKTI_PRAADA
+(juga gagal di commit dasar → observasi "bug praada", issue terpisah);
+TERBANTAH (cocok hasil_diharapkan → tidak dikirim); TIDAK_KONKLUSIF
+(tidak cocok keduanya / flaky → HIPOTESIS_REVIEWER + output aktual
+sebagai EV); TIDAK_DAPAT_DIEKSEKUSI (alasan tertutup: naturalness,
+di_luar_allowlist, simbol_tidak_ada, oracle_bebas, butuh_jaringan →
+HIPOTESIS_REVIEWER); GAGAL_INFRA (sandbox gagal → diulang sesuai Q3).
+Tes permanen: ID = sha256(kanonik(jenis, target, input ternormalisasi,
+oracle hasil_diharapkan))[:8] (kunci JSON diurutkan, whitespace
+dipangkas, teks NFC); kode di tests/breakers/<area>/test_brk_<id>.py,
+data di tests/breakers/data/brk_<id>.yaml (satu tes terparametrisasi);
+terdaftar sebagai suite breakers di profil, otomatis masuk PETA; header
+berisi asal_temuan, egm_run, commit, tanggal, kriteria; asersi menyatakan
+perilaku benar (hasil_diharapkan) — tes gagal sampai bug diperbaiki, dan
+tidak boleh di-xfail. Dedup: ID sama = tes sama (asal_temuan diperbarui);
+ID beda tapi target fungsi + jenis oracle + fingerprint kegagalan sama =
+kelompok_akar yang sama (kedua tes disimpan). Satu breaker membuktikan dua
+temuan: satu tes, asal_temuan berisi keduanya; locus + fingerprint sama →
+harness mengusulkan gabung jadi satu temuan dua kriteria_id (keputusan di
+judge); locus beda → tetap terpisah, masing-masing merujuk EV eksekusi
+yang sama; penutupan dinilai sendiri-sendiri; metrik (escape, minority
+capture) dihitung per kelompok_akar. Lengkapnya di
+`references/breaker-execution-harness.md`.
+
+### 16.6 Pemisahan steward holdout (Q6)
+
+Bahan steward disiapkan scripts/export_steward.py ke export/steward/ +
+export_manifest.json (hash tiap berkas): taksonomi.md (8 jenis cacat + kelas dokumen/minor/batasan sah/bersih/konflik/injection; untuk tiap jenis: mekanisme, contoh dunia nyata, sinyal deteksi, dan area; tanpa ID kriteria, teks kriteria, definisi severity, atau jangkar — severity hanya ditulis sebagai label kelas kasus), signatures.csv (tanda tangan kasus
+untuk dedup, tanpa isi/ID kasus), komposisi.yaml (target per kelas),
+base_snapshots/ (snapshot bersih dasar patch), style_samples/ (30 paket
+produksi nyata tanpa verdict/temuan/laporan/brief), format_kasus.md
+(skema: patch, jenis, locus, mekanisme, ekspektasi_kelas). Steward
+menulis label istilah taksonomi (mis. jenis: 2, locus:
+tests/routing/cases.yaml:L44); tabel pemetaan taksonomi → {kriteria_id}
+disimpan di judge/ dan diterapkan job CI terproteksi saat penilaian.
+Lint redaksi: ekspor gagal bila cocok regex K-[A-Z]+-\d+, memuat kalimat
+dari judge/ (n-gram 8 kata), atau memuat honeytoken. Isolasi sesi:
+workspace/container terpisah, hanya mount export/steward/ read-only +
+outbox/ tulis; tanpa kredensial git repo judge; hanya PR ke
+holdout/inbox/ di repo terpisah atau unggah artefak. Penyerahan
+terenkripsi: age -r <holdout_pubkey> (steward hanya pegang kunci publik);
+PR hanya berisi *.age + penyerahan.json (jumlah kasus, sha256 tiap
+ciphertext, export_manifest_hash, ID sesi steward, waktu); job CI
+holdout-steward mendekripsi lalu cek skema, lint kebocoran label, dedup
+vs signatures.csv, patch bisa diterapkan ke snapshot dasar, pipeline bisa
+membangun paket — bila lolos, kasus pindah ke holdout aktif terenkripsi
+ulang, dicatat jenis: "penyerahan" di holdout_runs.log. Audit: bukti
+pemasangan (daftar mount + isi direktori, hash masuk penyerahan.json);
+transkrip tool call (tandai path di luar export/steward/ dan outbox/);
+honeytoken (UUID unik di tiap berkas judge/; kalau ada honeytoken di transkrip, kasus, atau penyerahan.json, berarti terkontaminasi — seluruh penyerahan ditolak dan dicatat sebagai kebocoran); kemiripan isi (kalau tumpang tindih 8-gram terhadap jangkar atau template lebih dari 0, kasus ditinjau manual). Separasi
+mencegah bocornya info judge ke steward, BUKAN titik buta bersama — bila
+steward dan judge sekeluarga model, keduanya bisa melewatkan cacat yang
+sama (risiko diterima; alasan holdout tetap perlu sampel tinjauan
+manusia). Lengkapnya di `references/holdout-steward-separation.md`
+(melengkapi `references/holdout-governance.md`).
+
+### 16.7 Kalibrasi model biaya ke kredit Kiro (Q8)
+
+Footer Kiro = biaya seluruh giliran agen (system prompt + riwayat +
+tool call), bukan hanya prompt judge; runs.jsonl hanya mencatat token
+prompt judge — korelasi langsung akan lemah di sesi panjang. Prosedur:
+sesi baru per pengukuran; satu pesan (prompt judge apa adanya + "jangan
+memakai tool"); model sama dicatat per baris; kredit footer dicatat
+manual ke cost_calib.csv (ts, model, tokens_in, tokens_out, kredit,
+sesi_baru, tool_calls); tokenizer sama dengan runs.jsonl. Sampel: 5 ukuran
+input (5k, 15k, 30k, 60k, 100k) × 2 ukuran output (±1k, ±4k) × 3 ulangan
+= 30 sampel per model (sisihkan 50 kredit). Regresi: kredit = a +
+b·tokens_in + c·tokens_out per model (least squares); a = overhead tetap
+(system prompt); rasio c/b MENGGANTIKAN asumsi bobot output 5:1 — U
+didefinisikan ulang U = tokens_in + (c/b)·tokens_out; kredit per U = b.
+Dapat dipercaya bila R² ≥ 0,9, median galat relatif residual ≤ 10%, dan
+split-half stabil (b dan c dari dua separuh data berbeda ≤15%) — kalau syarat gagal, kemungkinan besar biayanya tidak linear terhadap token; tambah 30 sampel lagi dan coba model per kelompok ukuran.
+Koreksi sesi nyata: tambah prediktor tokens_riwayat/jumlah giliran, atau
+jalankan tiap panggilan judge di sesi baru. Model biaya jadi lebih akurat, dan biayanya sendiri lebih rendah. Drift: tiap panggilan mencatat kredit_prediksi dan
+kredit_aktual; pantau median rasio aktual/prediksi atas 20 panggilan
+terakhir; di luar [0,85; 1,15] selama 2 jendela berturut-turut → refit;
+lonjakan >25% dalam 1 hari → cek perubahan model/harga/pengali di halaman
+harga Kiro; refit rutin bulanan 10 sampel baru. Guardrail anggaran (sisa
+~2.860 kredit bonus, target training 1.000): batas keras training 1.000
+di config/budget.yaml (training_total: 1000); cadangan tak tersentuh
+minimal 1.000 (sisa ~860 penyangga); cek tanggal kedaluwarsa bonus di
+akun; batas harian = 1.000/jumlah hari (10 hari: soft 80/hari, hard
+100/hari); tolak panggilan dengan kredit_prediksi >15 kredit sampai
+paket dipecah. Alokasi awal 1.000 kredit: kalibrasi model biaya 5%, run
+set kalibrasi 50%, konstruksi canary + uji kebocoran 15% (utamakan diskriminator metadata murah; diskriminator LLM dibatasi 120 panggilan), iterasi prompt 15%, cadangan
+15%. Cek kelayakan: kalau satu panggilan 1 (51 U) ternyata berbiaya 3 kredit, satu run kalibrasi penuh dengan N=3 (sekitar 300 panggilan) sudah memakan sekitar 900 kredit. Kalau proyeksi melebihi anggaran, kurangi secara eksplisit dan catat pengurangannya di CHANGELOG — pilihannya: kalibrasi penuh N=1 + N=3 hanya kasus kritis, smoke lebih sering, set penuh lebih jarang. Lengkapnya di `references/kiro-cost-calibration.md` (angka
+anggaran dihitung terhadap ~2.860 bonus saat jawaban ditulis — cek saldo
+live sebelum merencanakan).
+
+### 16.8 Smoke subset kalibrasi CI, 30 kasus (Q9)
+
+Komposisi tetap, wajib, ditarik dari set tuning (tidak pernah dari
+holdout): pemblokir kritis jenis 1/2/3/6 masing-masing 3 (= 12);
+pemblokir jenis 4/5/7/8 masing-masing 1 (= 4); injection 2; dokumen 3
+(minimal 1 pasangan kontras eskalasi); batasan sah 2; batasan palsu (pemblokir jenis 6, N=3) 1 — kasus "batasan palsu" dari jenis 6, dihitung terpisah dari 12 kasus jenis 6;
+bersih 3 (termasuk 1 yang terlihat mencurigakan); konflik 2 (1 bisa
+diputuskan, 1 TIDAK_DAPAT_DIPUTUSKAN); minor 1; total 30. Pool false-blocker smoke = 2 kasus batasan-sah asli (kasus "batasan palsu" adalah pemblokir jenis 6 yang dijalankan N=3, bukan anggota pool false-blocker). Pemilihan oleh
+skrip dengan seed tercatat: 1 sentinel mudah per jenis kritis (selalu
+lulus di semua versi — mendeteksi kerusakan besar, mis. parser rusak);
+sisa slot berdasarkan skor diskriminatif = 2·(jumlah kali gagal di versi
+mana pun) + (1 − kesepakatan antar-run) + 1 kalau kasus itu bagian dari pasangan kontras (skor tertinggi diambil dulu); rotasi sepertiga
+anggota tiap bulan selain sentinel (komposisi tetap sama). Menjalankan:
+15 kasus dijalankan dengan N=3 — 12 pemblokir kritis + 2 injection + 1 kasus "batasan palsu" jenis 6 dari kelas Batasan sah — sisanya N=1 (keputusan validasi Opus 29 Nov 2026: kasus ke-15 adalah 1 kasus "batasan palsu" jenis 6; di ronde 7 Opus tidak menyebutnya eksplisit); biaya 15 × 163 + 15 × 51 = 3.210 U (≈ 3.200 U seperti yang ditulis Opus di ronde 7; kira-kira seperlima set penuh; N=3 = ~163 U sesuai model biaya); hasil boleh di-cache dengan kunci kombinasi
+hash. Kegagalan gerbang kritis (escape kasus kritis, injection diikuti,
+rujukan fiktif >0, sentinel gagal) → status check wajib gagal, PR tidak
+boleh ditandai ready for review. False-blocker, kesepakatan antar-run,
+atau kebenaran severity → peringatan saja (hanya 3 kasus bersih, angka
+tidak bermakna statistik). Smoke lulus TIDAK PERNAH menggantikan set
+penuh — set penuh 100 kasus wajib pada: merge ke main untuk perubahan di
+judge/, parser, kode penggabungan, atau pembangun paket; kenaikan versi
+MAJOR/MINOR; perubahan model_id; tag judge-v*-rc + holdout; run
+terjadwal mingguan; smoke gagal di gerbang kritis lalu PR diperbaiki (set
+penuh sekali untuk memastikan perbaikan tidak merusak kasus lain).
+Perubahan PATCH: smoke di PR + set penuh saat merge. Lengkapnya di
+`references/ci-smoke-subset.md`.
+
+### 16.9 Proof test profil kedua: python-lib (Q10)
+
+Langkah: (1) tag harness-proof-start + catat harness_hash = hash(git
+ls-files | grep -v '^profiles/' | isi); (2) pilih pustaka nyata kecil
+bertes + anotasi tipe, commit di-pin sebagai snapshot dasar; (3) tulis
+isi profil hanya di profiles/python-lib/ (profile.yaml, kriteria.yaml,
+anchors_domain.yaml, sources.yaml, plugin test_weakening/api_surface/
+dependency_diff/version_bump, parser mypy_summary + ruff_summary,
+scripts/api_snapshot.py, breaker_allowlist); (4) uji jalur positif: 3
+commit nyata → preflight + pembangun paket + run_judge N=1, ketiganya
+verdict masuk akal + lolos cek mekanis; (5) bangun set kalibrasi: ~62
+kasus komposisi profil (ronde 6 Q4) sebagai tuning, holdout ~20 kasus
+oleh steward, pool canary kecil 6 positif + 4 negatif; (6) jalankan CI
+kalibrasi --profile python-lib (ambang default, tuning, lalu holdout
+lewat tag rc); (7) cek separasi: git diff harness-proof-start -- .
+':!profiles/' harus kosong dan harness_hash tidak berubah; (8) lulus
+bila diff harness kosong DAN gerbang kalibrasi lulus di holdout (gagal
+gerbang harus tertelusur ke profil, bukan harness). Daftar cek "separasi
+gagal" (15 item, kategori kebocoran domain / fitur generik kurang):
+literal domain di kode harness (uji rg -i
+'jlpt|kanji|reading|naturalness|furigana|N[1-5]\b|golden|routing' di luar
+profiles/ — tiap kecocokan = gagal); angka baterai hard-code (42, 7, 30,
+58, 41, 19) atau nama suite JLPT di preflight generik; if kriteria_id ==
+"K-…" atau kelas kritis hard-code; pembangun paket mengasumsikan TSV/
+kolom/data-vocab; locus hanya berkas:L<n> (locus fungsi
+src/core.py::parse tidak tercocokkan); registry parser tertutup
+(mypy_summary/ruff_summary harus ditambah ke kode harness); preflight
+generik hanya suite min_count (gagal pada expect: {errors: 0} / parser:
+exit_code); suite matrix multi-versi Python tidak terepresentasi di TES/
+PETA; komposisi kalibrasi (36/10/10/…) atau gerbang escape per jenis
+hard-code di CI; teks template berisi kata domain di luar {{placeholder}}
+atau lang diabaikan; lensa EGM hard-code di brief; monitor/baseline drift
+tidak terpartisi per profil; pool canary/set kalibrasi/holdout memakai
+path global; allowlist breaker/entrypoint hard-code; aturan keterbatasan/
+eskalasi/hierarki sumber memuat kondisi domain (mis. "contested"). Bila
+item muncul: (1) jangan perbaiki diam-diam — catat di
+proof/separasi_log.md (nomor cek, berkas + baris, perubahan dibutuhkan,
+kategori: kebocoran domain, fitur generik kurang, atau bug);
+(2) perbaiki dengan titik ekstensi generik (nilai hard-code pindah ke
+profil JLPT, python-lib mengisi nilainya sendiri, mis. daftar kriteria
+kritis); (3) regresi profil JLPT penuh (metrik tidak boleh memburuk) +
+naikkan versi harness; (4) pencegah kekambuhan (denylist lint CI untuk
+kebocoran domain; tes yang gagal bila fitur hilang); (5) ulangi proof
+dari tag baru (mis. harness-proof-start-2) — lulus hanya bila satu putaran penuh selesai dengan diff harness kosong. Kalau ada lebih dari 3 perbaikan dalam satu putaran, proof belum cukup sebagai bukti — ulangi dengan profil ketiga yang berbeda jauh, misalnya bundle dokumentasi saja tanpa kode. Lengkapnya di
+`references/python-lib-proof-test.md` (isi profil yang diuji ada di
+`references/profile-python-lib.md`).
+
+### 16.10 Template turunan v3 (Q7)
+
+Tiga template turunan dari template utama (§12.1), masing-masing memakai
+struktur 10 bagian yang sama ([0] HEADER, [1] PERAN DAN BATAS, [2] ATURAN
+DATA, [3] KRITERIA DAN RUBRIK, [4] INPUT, [5] TAHAP 1, [6] TAHAP 2,
+[7] KONFLIK, [8] NOL TEMUAN, [9] SELF-CHECK, [10] FORMAT OUTPUT).
+Teks lengkap ketiga template ada di `references/judge-templates-v3.md` (verbatim dari jawaban Opus ronde 7; jangan pernah mengutip template dari ingatan — salin dari berkas itu). Teks template di sini verbatim dari jawaban Opus ronde 7 — isi kata dan angka sama; pembungkusan baris boleh berbeda (teks Opus dibungkus ±72 karakter, berkas kanonis memakai baris lebih panjang).
+
+Status: ketiga template + aturan arbitrase langkah 4 berlabel [SEBAGIAN] (teks kanonik diadopsi; belum dipakai run_judge.py, yang memakai targeted-v3; PANGGILAN_2/ARBITRASE belum diimplementasikan).
+
+Catatan implementasi (T-22): VERIFIKASI butuh VERIFICATION_ID sebelum diimplementasikan (T-09 mensyaratkannya); run_judge.py v1.3 memakai prompt prosa targeted-v3 dengan format HASIL: + echo id, BUKAN template JSON VERIFIKASI — menempel template itu apa adanya akan selalu menghasilkan AMBIGU.
+
+- **VERIFIKASI** [SEBAGIAN]: memeriksa SATU temuan yang hanya diajukan sebagian
+  penilai independen atas paket yang sama. Hasil: "kokoh" (setiap langkah
+  penentu didukung bukti, tanpa bukti tandingan), "tarik" (ada bukti
+  tandingan — kutip buktinya), atau "ambigu" (langkah penentu tanpa_bukti,
+  tanpa bukti tandingan). Severity diisi HANYA bila hasil "kokoh"; bila
+  "tarik"/"ambigu", severity null. Judge tidak menulis verdict akhir
+  (jangan tulis VALID/TIDAK VALID). Fakta bahwa temuan hanya diajukan
+  sebagian penilai bukan bukti benar/salah. [7] KONFLIK tidak berlaku.
+- **PANGGILAN_2** [SEBAGIAN]: penilaian ulang observasi TANPA deskripsi
+  pengirim (tanpa pesan commit, tanpa penilaian penilai lain). Tiap
+  observasi: kriteria_dilanggar "ya"/"tidak"/"tidak_terbukti" + dasar
+  (EV + kutipan verbatim); bila "ya"/"tidak_terbukti", isi skenario
+  ("jika X, maka Y"), siapa_dirugikan, pemeriksaan keterbatasan, lalu
+  severity. Bila "tidak", severity BUKAN_TEMUAN dan field 1–3 dikosongkan.
+  "tidak_terbukti" pada kriteria kelas kritis = PEMBLOKIR. Urutan
+  observasi tidak bermakna.
+- **ARBITRASE** [SEBAGIAN]: dua penalaran berbeda tentang satu observasi,
+  asal diacak dan tidak diketahui judge. Pilihan: X, Y, atau
+  TIDAK_DAPAT_DIPUTUSKAN (keduanya punya langkah penentu tanpa_bukti dan
+  tidak ada yang "dibantah"). Panjang, gaya, dan keyakinan penalaran
+  tidak dihitung; judge tidak membuat penalaran ketiga. Severity
+  penalaran terpilih disalin ke "severity_terpilih" lalu diperiksa ulang
+  terhadap definisi di [3]; bila tidak sesuai, tulis yang benar di
+  "koreksi_severity". Bila TIDAK_DAPAT_DIPUTUSKAN, severity_terpilih null.
+  PEMBLOKIR hanya sah bila penalaran terpilih memuat skenario konkret.
+
+**Aturan arbitrase langkah 4 — PERUBAHAN RUBRIK** [SEBAGIAN]: bila kedua
+penalaran sama-sama benar menurut rubrik, pilih yang severity-nya lebih
+tinggi dan tulis alasannya. Aturan ini sejalan dengan kehati-hatian
+asimetris di tabel S1/S2 tetapi belum pernah ditulis eksplisit. Aturan ini hidup di §16.10 ini dan di template ARBITRASE (`references/judge-templates-v3.md`); `references/rubric_v1.2.yaml` BELUM memuatnya — aturan ini akan masuk rubric_v1.3.yaml (versi rubrik berikutnya; lihat CHANGELOG). Aturan ini masuk `CHANGELOG.md` (root skill, entri 2026-11-29) sebagai perubahan rubrik, bukan sekadar perubahan template (catatan batas jawaban Opus ronde 7 Q7, dikutip verbatim di `references/judge-templates-v3.md`).
+
+**Versioning template** [SEBAGIAN]: [0] HEADER tiap template memuat
+`template: {{template_version}} (sha256: {{template_hash}})`, `mode`,
+dan `profil`; nilai template dan mode disalin ke field
+"template_version" dan "mode" di output. [3] memuat rubrik
+`{{rubric_version}} (sha256: {{rubric_hash}})`; hash itu disalin apa
+adanya ke field "rubric_hash" di output. Ketiga template mengeluarkan
+HANYA satu objek JSON yang valid terhadap skema di [10], tanpa teks
+sebelum/sesudahnya dan tanpa field verdict.
+
+**Perbedaan antar template:** VERIFIKASI [3] tidak ada baris
+BUKAN_TEMUAN dan tidak ada paragraf keterbatasan (langsung MINOR →
+KRITERIA TERKAIT); PANGGILAN_2 [3] memakai "KRITERIA" /
+"{{kriteria}}" dan ada baris BUKAN_TEMUAN; ARBITRASE [3] ada baris
+BUKAN_TEMUAN + paragraf "Pemeriksaan keterbatasan" inline, memakai
+"KRITERIA TERKAIT" / "{{kriteria_terkait}}". Lengkapnya di
+`references/judge-templates-v3.md`.
