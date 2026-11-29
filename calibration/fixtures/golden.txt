@@ -1,0 +1,7 @@
+uji-ai-n4: 4 temuan
+uji-n4-n4: 0 temuan
+uji-n1-n1: 3 temuan
+uji-n1-n2: 3 temuan
+kamishibai-n5: 53 temuan
+kamishibai-n4: 19 temuan
+kamishibai-n3: 4 temuan

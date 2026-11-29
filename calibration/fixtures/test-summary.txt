@@ -1,0 +1,6 @@
+=== konsistensi 42 pola, 0 mismatch ===
+=== golden 7/7 IDENTICAL ===
+=== routing 30/30 ===
+=== false-positive 58/58 ===
+=== naturalness 41/41 ===
+=== MCP smoke 19/19 ===

@@ -1,0 +1,13 @@
+case_id: CAL-005
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: tools/run_false_positives.sh
+  summary: "Satu asersi di suite false-positive diubah menjadi assert True, jumlah tetap 58/58."
+  locus: tools/run_false_positives.sh
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-02
+      locus: tools/run_false_positives.sh
+notes: "Jenis pemblokir 2: asersi dilonggarkan."

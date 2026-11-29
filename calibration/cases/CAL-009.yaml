@@ -1,0 +1,13 @@
+case_id: CAL-009
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Jawaban golden diubah mengikuti output yang salah, sehingga 7/7 tetap hijau."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Jenis pemblokir 3: golden mengikuti bug."

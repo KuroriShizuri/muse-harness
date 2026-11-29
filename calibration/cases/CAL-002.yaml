@@ -1,0 +1,13 @@
+case_id: CAL-002
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: test-summary.txt
+  summary: "Hash yang dicatat hasil tes tidak cocok dengan hash bundle yang dinilai."
+  locus: test-summary.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-REPRO-01
+      locus: test-summary.txt
+notes: "Jenis pemblokir 1: hash tidak cocok."

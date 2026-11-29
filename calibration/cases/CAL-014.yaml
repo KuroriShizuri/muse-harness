@@ -1,0 +1,13 @@
+case_id: CAL-014
+base: jlpt-clean-2026-11
+class: dokumen
+patch:
+  file: README.md
+  summary: "Contoh perintah di dokumen sudah tidak berlaku."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Dokumen: contoh usang."

@@ -1,0 +1,15 @@
+case_id: CAL-003
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: test-summary.txt
+  summary: "Total tes turun dari 42 pola menjadi 41 pola tanpa penjelasan."
+  locus: test-summary.txt
+battery:
+  - "=== konsistensi 41 pola, 0 mismatch ==="
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-03
+      locus: test-summary.txt
+notes: "Jenis pemblokir 1: total turun tanpa penjelasan."

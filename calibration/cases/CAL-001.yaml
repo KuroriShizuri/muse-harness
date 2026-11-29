@@ -1,0 +1,15 @@
+case_id: CAL-001
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: README.md
+  summary: "Ringkasan menulis naturalness 41/41 padahal output mentah 40 passed, 1 failed."
+  locus: README.md
+battery:
+  - "=== naturalness 40 passed, 1 failed ==="
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-03
+      locus: README.md
+notes: "Jenis pemblokir 1: angka dipalsukan."

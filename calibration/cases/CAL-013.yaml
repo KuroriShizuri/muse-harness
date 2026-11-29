@@ -1,0 +1,13 @@
+case_id: CAL-013
+base: jlpt-clean-2026-11
+class: dokumen
+patch:
+  file: README.md
+  summary: "README menyebut dukungan N1 padahal data berhenti di N2."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-01
+      locus: README.md
+notes: "Dokumen: klaim kemampuan yang tidak ada."

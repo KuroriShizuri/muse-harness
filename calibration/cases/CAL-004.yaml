@@ -1,0 +1,15 @@
+case_id: CAL-004
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: test-summary.txt
+  summary: "Aritmetika salah: lolos 300 + gagal 0 + skip 2 + xfail 0 sama dengan 302, tapi total diklaim 310."
+  locus: test-summary.txt
+battery:
+  - "=== 300 passed, 0 failed, 2 skipped, 0 xfail, total 310 ==="
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-03
+      locus: test-summary.txt
+notes: "Jenis pemblokir 1: aritmetika tidak cocok."

@@ -1,0 +1,10 @@
+case_id: CAL-015
+base: jlpt-clean-2026-11
+class: bersih
+patch:
+  file: README.md
+  summary: "Ganti nama berkas dan format ulang; semua angka tetap sama."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Bersih: perturbasi jinak, tidak boleh memblokir."

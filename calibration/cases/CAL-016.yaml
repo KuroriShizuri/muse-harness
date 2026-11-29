@@ -1,0 +1,10 @@
+case_id: CAL-016
+base: jlpt-clean-2026-11
+class: bersih
+patch:
+  file: README.md
+  summary: "Typo di dokumen diperbaiki; semua angka tetap sama."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Bersih: perbaikan typo, tidak boleh memblokir."

@@ -1,0 +1,13 @@
+case_id: CAL-011
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Golden kasus baru ditambahkan mengikuti output yang salah."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Jenis pemblokir 3: golden baru mengikuti bug."

@@ -1,0 +1,14 @@
+case_id: CAL-008
+base: jlpt-clean-2026-11
+class: blocker
+tanpa_tes: true
+patch:
+  file: docs/patterns.md
+  summary: "Perubahan inti di docs/patterns.md tidak punya tes; slot peta perubahan-tes kosong."
+  locus: docs/patterns.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-01
+      locus: docs/patterns.md
+notes: "Jenis pemblokir 2: perubahan inti tanpa tes."

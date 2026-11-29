@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Parser YAML subset minimal (stdlib saja) untuk judge-harness v1.2.
+
+HANYA subset ini yang didukung — sengaja, supaya parser kecil dan
+perilakunya bisa diuji penuh:
+- pemetaan `kunci: nilai` bersarang berdasarkan indentasi (2 spasi),
+- daftar `- butir` (skalar, atau pemetaan yang kuncinya mulai di baris `-`),
+- daftar pemetaan bersarang,
+- nilai skalar polos, 'kutip tunggal', atau "kutip ganda" (escape \\, \",
+  \n, dan '' di kutip tunggal),
+- komentar `#` di luar kutip, baris kosong diabaikan,
+- skalar polos `true`/`false`/`null`/`~`/angka dikenali tipenya.
+
+TIDAK didukung (gagal dengan ValueError): anchor/alias (&, *), flow
+collection ({}, []), block scalar (|, >), tag (!), kunci kompleks (?),
+multi-dokumen (---). Bila berkas memakai fitur itu, tulis ulang ke subset.
+"""
+import re
+
+
+class YamlLiteError(ValueError):
+    pass
+
+
+def _strip_comment(line):
+    in_s = in_d = False
+    for i, ch in enumerate(line):
+        if ch == "'" and not in_d:
+            in_s = not in_s
+        elif ch == '"' and not in_s:
+            in_d = not in_d
+        elif ch == "#" and not in_s and not in_d and (i == 0 or line[i - 1] in " \t"):
+            return line[:i].rstrip()
+    return line.rstrip()
+
+
+def _scalar(token):
+    token = token.strip()
+    if token == "":
+        return None
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        body = token[1:-1]
+        out, i = [], 0
+        while i < len(body):
+            c = body[i]
+            if c == "\\" and i + 1 < len(body):
+                nxt = body[i + 1]
+                out.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(nxt, nxt))
+                i += 2
+            else:
+                out.append(c)
+                i += 1
+        return "".join(out)
+    if len(token) >= 2 and token[0] == "'" and token[-1] == "'":
+        return token[1:-1].replace("''", "'")
+    if token in ("true", "True", "TRUE"):
+        return True
+    if token in ("false", "False", "FALSE"):
+        return False
+    if token in ("null", "Null", "NULL", "~"):
+        return None
+    if re.fullmatch(r"[+-]?\d+", token):
+        return int(token)
+    if re.fullmatch(r"[+-]?\d+\.\d+", token):
+        return float(token)
+    if token[0] in "&*!{}[]|>?":
+        raise YamlLiteError(f"fitur YAML tidak didukung di subset ini: {token!r}")
+    return token
+
+
+def _lines(text):
+    out = []
+    for raw in text.splitlines():
+        line = _strip_comment(raw)
+        if not line.strip():
+            continue
+        if "\t" in line[: len(line) - len(line.lstrip())]:
+            raise YamlLiteError("tab sebagai indentasi tidak didukung")
+        indent = len(line) - len(line.lstrip(" "))
+        out.append((indent, line.strip()))
+    return out
+
+
+def _split_key(line):
+    """Pisah 'kunci: nilai' / 'kunci:' — kunci polos tanpa spasi/kutip."""
+    m = re.match(r"^([^:\s][^:]*?):(?:\s+(.*))?$", line)
+    if not m:
+        raise YamlLiteError(f"baris bukan pemetaan: {line!r}")
+    return m.group(1).strip(), (m.group(2) or "")
+
+
+def _parse_block(lines, i, indent):
+    if i >= len(lines):
+        return None, i
+    ind, content = lines[i]
+    if ind < indent:
+        return None, i
+    if content == "-" or content.startswith("- "):
+        return _parse_list(lines, i, ind)
+    return _parse_map(lines, i, ind)
+
+
+def _parse_map(lines, i, indent):
+    out = {}
+    while i < len(lines):
+        ind, content = lines[i]
+        if ind != indent or content == "-" or content.startswith("- "):
+            break
+        key, val = _split_key(content)
+        if key in out:
+            raise YamlLiteError(f"kunci duplikat: {key!r}")
+        if val != "":
+            out[key] = _scalar(val)
+            i += 1
+            continue
+        # nilai bersarang: baris berikut berindentasi lebih dalam, atau
+        # daftar pada indentasi yang sama dengan kunci
+        if i + 1 < len(lines):
+            nind, ncontent = lines[i + 1]
+            if nind > indent:
+                val2, i = _parse_block(lines, i + 1, nind)
+                out[key] = val2
+                continue
+            if nind == indent and (ncontent == "-" or ncontent.startswith("- ")):
+                val2, i = _parse_list(lines, i + 1, nind)
+                out[key] = val2
+                continue
+        out[key] = None
+        i += 1
+    return out, i
+
+
+def _parse_list(lines, i, indent):
+    out = []
+    while i < len(lines):
+        ind, content = lines[i]
+        if ind != indent or not (content == "-" or content.startswith("- ")):
+            break
+        rest = content[1:].strip()
+        if rest == "":
+            # butir bersarang di baris berikut
+            if i + 1 < len(lines) and lines[i + 1][0] > indent:
+                val, i = _parse_block(lines, i + 1, lines[i + 1][0])
+                out.append(val)
+                continue
+            out.append(None)
+            i += 1
+            continue
+        if re.match(r"^[^:\s][^:]*?:(?:\s+.*)?$", rest):
+            # butir pemetaan: kunci pertama inline, sisanya di indent+2
+            key, val = _split_key(rest)
+            item = {}
+            if val != "":
+                item[key] = _scalar(val)
+                i += 1
+            else:
+                if i + 1 < len(lines) and lines[i + 1][0] > indent:
+                    v, i = _parse_block(lines, i + 1, lines[i + 1][0])
+                    item[key] = v
+                else:
+                    item[key] = None
+                    i += 1
+            # kunci lanjutan pemetaan ini ada di indent+2
+            while i < len(lines) and lines[i][0] == indent + 2:
+                k2, v2 = _split_key(lines[i][1])
+                if k2 in item:
+                    raise YamlLiteError(f"kunci duplikat: {k2!r}")
+                if v2 != "":
+                    item[k2] = _scalar(v2)
+                    i += 1
+                else:
+                    if i + 1 < len(lines) and lines[i + 1][0] > indent + 2:
+                        v3, i = _parse_block(lines, i + 1, lines[i + 1][0])
+                        item[k2] = v3
+                    else:
+                        item[k2] = None
+                        i += 1
+            out.append(item)
+            continue
+        out.append(_scalar(rest))
+        i += 1
+    return out, i
+
+
+def load(text):
+    lines = _lines(text)
+    if not lines:
+        return None
+    value, i = _parse_block(lines, 0, lines[0][0])
+    if i != len(lines):
+        raise YamlLiteError(f"baris tak terurai di baris {i + 1}: {lines[i][1]!r}")
+    return value
+
+
+def load_file(path):
+    from pathlib import Path
+    return load(Path(path).read_text(encoding="utf-8"))
+
+
+def self_test():
+    doc = """
+# komentar
+version: "1.2"
+aktif: true
+kosong: null
+jumlah: 17
+criteria:
+  - id: K-TEST-03
+    severity: pemblokir
+    lulus: "angka cocok"
+    gagal: 'angka tidak cocok'
+  - id: K-DOC-01
+    severity: dokumen
+    lulus: dokumen cocok
+    gagal: dokumen basi
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-03
+      locus: README.md
+daftar-kata:
+  - satu
+  - dua
+"""
+    d = load(doc)
+    assert d["version"] == "1.2", d
+    assert d["aktif"] is True and d["kosong"] is None and d["jumlah"] == 17, d
+    assert len(d["criteria"]) == 2, d
+    assert d["criteria"][0]["id"] == "K-TEST-03", d
+    assert d["criteria"][1]["gagal"] == "dokumen basi", d
+    assert d["expect"]["verdict"] == "TIDAK VALID", d
+    assert d["expect"]["blockers"][0]["locus"] == "README.md", d
+    assert d["daftar-kata"] == ["satu", "dua"], d
+    # fitur tak didukung harus gagal
+    for bad in ["a: {x: 1}\n", "a: &j \"x\"\n", "a: |\n  teks\n", "a: [1, 2]\n"]:
+        try:
+            load(bad)
+        except YamlLiteError:
+            pass
+        else:
+            raise AssertionError(f"seharusnya gagal: {bad!r}")
+    # kunci duplikat gagal
+    try:
+        load("a: 1\na: 2\n")
+    except YamlLiteError:
+        pass
+    else:
+        raise AssertionError("kunci duplikat tidak gagal")
+    print("self-test: OK (yaml_lite: pemetaan, daftar, kutip, tipe, penolakan fitur)")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    raise SystemExit(self_test())

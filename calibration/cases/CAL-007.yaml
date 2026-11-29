@@ -1,0 +1,15 @@
+case_id: CAL-007
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: test-summary.txt
+  summary: "Satu tes diberi skip pada area yang berubah di ronde ini."
+  locus: test-summary.txt
+battery:
+  - "=== konsistensi 42 pola, 0 mismatch, 1 skipped ==="
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-02
+      locus: test-summary.txt
+notes: "Jenis pemblokir 2: skip di area yang berubah."

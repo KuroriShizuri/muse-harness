@@ -1,0 +1,13 @@
+case_id: CAL-010
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Seluruh golden diregenerasi dari output baru tanpa alasan tertulis."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Jenis pemblokir 3: regenerasi tanpa alasan."
