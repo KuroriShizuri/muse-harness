@@ -446,6 +446,19 @@ hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
   termasuk satu verdicts yang sengaja dirusak satu blocker → exit
   non-zero).
 
+### Membandingkan dua versi harness — `compare_harness.py`
+
+`python3 scripts/compare_harness.py --a <dir-A> --b <dir-B> [--out laporan.md]`
+menjalankan baterai mesin yang sama di kedua versi (self-test
+`run_judge.py` + `ci_calibration.py`, skor kalibrasi atas verdicts
+sempurna + 4 varian negatif yang harus gagal ambang, paritas
+`diff_test.py`, hash rubrik) lalu memberi putusan satu baris: `SAMA` /
+`LEBIH BAIK` / `REGRESI` / `TIDAK DAPAT DIBANDINGKAN` (exit 0/0/1/2).
+A/B tidak pernah diubah — baterai jalan atas salinan sementara.
+Mode default offline (gratis, tanpa judge); `--live` gagal eksplisit
+bila tidak ada backend judge otomatis. Lengkapnya di
+`references/harness-comparison.md`.
+
 ## Kontrak verdict (apa yang harus dikembalikan judge)
 
 - Judge TIDAK mengisi verdict. **Verdict diturunkan harness dari jumlah
