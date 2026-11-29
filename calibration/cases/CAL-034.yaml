@@ -1,0 +1,15 @@
+case_id: CAL-034
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: false
+patch:
+  file: mcp/server.py
+  summary: "Dua alat MCP memakai pemicu identik untuk permintaan perbaiki teks ini sehingga panggilan analyze masuk ke check_text."
+  locus: mcp/server.py
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: mcp/server.py
+notes: "Catatan penulis: dua alat memakai pemicu yang sama."

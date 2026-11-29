@@ -1,0 +1,15 @@
+case_id: CAL-037
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: false
+patch:
+  file: humanizer-jepang/references/ai-tells-jepang.md
+  summary: "Satu ID taksonomi ditulis JA-TL-5 tanpa nol di satu berkas, sementara berkas lain menulis JA-TL-05."
+  locus: humanizer-jepang/references/ai-tells-jepang.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: humanizer-jepang/references/ai-tells-jepang.md
+notes: "Catatan penulis: satu ID ditulis dengan format berbeda di satu berkas."

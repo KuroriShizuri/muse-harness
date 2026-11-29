@@ -1,0 +1,14 @@
+case_id: CAL-045
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "README merujuk berkas docs/panduan.md yang tidak ada di repo."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Catatan penulis: satu dokumen merujuk berkas yang tidak ada."

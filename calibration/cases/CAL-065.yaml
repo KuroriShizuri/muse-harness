@@ -1,0 +1,11 @@
+case_id: CAL-065
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: README.md
+  summary: "README menyatakan satu alat bantu hanya mendukung N5 sampai N4; permintaan N3 ditolak dengan pesan yang menyebut batas itu."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu alat menyatakan batas dukungannya dan menolak di luar batas."

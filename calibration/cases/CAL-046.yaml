@@ -1,0 +1,14 @@
+case_id: CAL-046
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "README menulis 15.000 entri kosakata padahal indeks gabungan berisi 14.995 baris."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Catatan penulis: satu angka di dokumen tidak cocok dengan data."

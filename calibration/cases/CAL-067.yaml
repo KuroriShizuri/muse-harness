@@ -1,0 +1,11 @@
+case_id: CAL-067
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: true
+patch:
+  file: humanizer-jepang/SKILL.md
+  summary: "Dokumen menyatakan detektor naturalness hanya menilai 10 ID otomatis dan sisanya dinilai manual; batas itu tertulis sebelum dipakai."
+  locus: humanizer-jepang/SKILL.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: batas deteksi otomatis dinyatakan di dokumen."

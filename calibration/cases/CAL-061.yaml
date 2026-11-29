@@ -1,0 +1,11 @@
+case_id: CAL-061
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Satu pola dicatat contested dengan kedua level dari dua sumber tercantum di field flag."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu butir dicatat dengan kedua klasifikasi dari dua sumber."

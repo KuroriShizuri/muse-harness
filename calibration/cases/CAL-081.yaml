@@ -1,0 +1,11 @@
+case_id: CAL-081
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Docstring ditambahkan ke satu fungsi tanpa mengubah kode."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: docstring ditambahkan."

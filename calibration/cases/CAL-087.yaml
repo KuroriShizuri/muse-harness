@@ -1,0 +1,11 @@
+case_id: CAL-087
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: README.md
+  summary: "Satu catatan kaki penjelas ditambahkan di dokumen; isi tidak berubah."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: catatan kaki ditambahkan."

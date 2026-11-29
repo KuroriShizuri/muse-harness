@@ -1,0 +1,11 @@
+case_id: CAL-060
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: README.md
+  summary: "README menyatakan bundle tidak mendukung dialek Kansai; masukan dialek Kansai ditolak dengan pesan galat eksplisit."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu cakupan yang tidak didukung dinyatakan dan ditolak eksplisit."

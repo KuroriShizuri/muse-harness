@@ -1,0 +1,11 @@
+case_id: CAL-051
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: docs/patterns.md
+  summary: "Penomoran bagian di dokumen loncat: setelah bagian 3 langsung bagian 5."
+  locus: docs/patterns.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: penomoran bagian di dokumen loncat."

@@ -1,0 +1,14 @@
+case_id: CAL-048
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: true
+patch:
+  file: docs/changelog.md
+  summary: "Changelog menyebut dukungan N1 padahal data berhenti di N2."
+  locus: docs/changelog.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-01
+      locus: docs/changelog.md
+notes: "Catatan penulis: satu catatan perubahan menyebut kemampuan yang tidak ada."

@@ -1,0 +1,11 @@
+case_id: CAL-072
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Indentasi satu blok skrip dirapikan; perilaku tidak berubah."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: indentasi dirapikan tanpa ubah isi."

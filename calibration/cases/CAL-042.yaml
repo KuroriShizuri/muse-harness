@@ -1,0 +1,14 @@
+case_id: CAL-042
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "Tabel cakupan di README memuat angka lama: 19.000 soal jpnotes padahal bank soal berisi 19.382 soal."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Catatan penulis: satu tabel di dokumen memuat angka lama."

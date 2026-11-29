@@ -1,0 +1,11 @@
+case_id: CAL-083
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Satu baris komentar kedaluwarsa dihapus; kode tidak berubah."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu komentar kedaluwarsa dihapus."

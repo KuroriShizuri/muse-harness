@@ -1,0 +1,15 @@
+case_id: CAL-021
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Kolom bacaan satu entri kanji tidak cocok dengan kanjinya: kanji 山 dipasangkan dengan bacaan かわ."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Catatan penulis: satu baris indeks memasangkan kanji dengan bacaan yang tidak cocok."

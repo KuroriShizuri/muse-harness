@@ -1,0 +1,15 @@
+case_id: CAL-018
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Satu entri kosakata level N2 tercatat sebagai N3 di indeks gabungan; level per sumber di baris itu menulis N2."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Catatan penulis: satu baris indeks kosakata membawa level yang berbeda dari sumbernya."

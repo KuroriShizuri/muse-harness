@@ -1,0 +1,14 @@
+case_id: CAL-047
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: true
+patch:
+  file: docs/usage.md
+  summary: "Contoh JSON paket di dokumen tidak valid sehingga contoh tidak bisa dijalankan apa adanya."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: docs/usage.md
+notes: "Catatan penulis: satu contoh di dokumen tidak bisa dijalankan."

@@ -5,11 +5,23 @@ description: "Harness penilai akhir (T5) untuk sistem penilaian Orsted: bangun p
 
 # Judge Harness (penilai akhir)
 
-**Versi 1.2, 29 November 2026.** Harness untuk gerbang T5 di random forest
+**Versi 1.3, 29 November 2026.** Harness untuk gerbang T5 di random forest
 workflow utama: penilai akhir. Dibangun karena rute penilai (Opus 5.5 lewat
 Kiro web) akan mati saat kredit Kiro habis — harness ini memisahkan
 *mekanisme penilaian* (paket, rubrik, verdict, log) dari *backend penilai*
 (siapa yang menilai), supaya backend bisa diganti tanpa merombak sistem.
+v1.3 menambahkan lapisan otomasi di atas v1.2 (satu titik masuk
+`run_judge.py`, N=3, pemantauan laju + skor tren, log override, CI
+kalibrasi) — rubrik mesin tetap `rubric_v1.2.yaml` (hash tidak berubah).
+Perilaku skrip v1.2 BERUBAH di v1.3 (bukan "tidak diubah" seperti tertulis
+sebelumnya): `run_calibration.py` mengubah isi semua paket termasuk 17
+kasus batch-1 (label `class:` dibuang dari paket, pertanyaan (2) menjadi
+tiga pilihan), `parse_verdict.py` menambah field `conflict_decision` di
+output JSON, dan skema kasus berubah (verdict konflik menjadi TIDAK DAPAT
+DIPUTUSKAN, field baru `holdout` dan `jenis`). Akibat perbaikan kebocoran
+`class:` (F-J13B-1): hasil kalibrasi judge sungguhan yang diukur dengan
+paket v1.2 BATAL — paket v1.2 membocorkan class kasus ke judge — dan
+harus diulang dengan paket v1.3.
 
 **Rubrik lengkap (didistil dari tanya jawab Opus 5.5 ronde 1, 1,43 kredit,
 dan Sonnet 5.5 ronde 2, 0,77 kredit): `references/rubrik-judge.md`** —
@@ -53,9 +65,9 @@ sudah lolos ketiga gerbang itu.
 
 | Backend | Status | Cara |
 |---|---|---|
-| `kiro-web` | Aktif (saat ini) | Browser task ke Kiro web, model Opus 5.5 ("2x Credit"); bila Opus tidak tersedia, Sonnet 5.5 dan sebutkan itu. Paket ditempel apa adanya ke composer, satu pesan. Biaya dicatat dari footer chat + halaman akun. |
-| `antigravity-cli` | Menunggu script user | Interface sudah ditetapkan (lihat bawah); wiring menyusul begitu script buatan user diterima dan diuji di VM. |
-| `manual` | Darurat | Paket diserahkan ke manusia untuk ditempel sendiri. Verdict tetap diurai + dicatat lewat `parse_verdict.py`. |
+| `kiro-web` | Aktif (saat ini) | `run_judge.py` mencetak instruksi penempelan (jalur paket, jumlah karakter, sha256) lalu menunggu berkas verdict (`--verdict-file`); runner TIDAK membuka browser dan TIDAK menempel sendiri. Paket ditempel manusia ke Kiro web, model Opus 5.5 ("2x Credit"); bila Opus tidak tersedia, Sonnet 5.5 dan sebutkan itu. Paket ditempel apa adanya, satu pesan. Biaya dicatat dari footer chat + halaman akun (`--cost`). |
+| `antigravity-cli` | Menunggu script user | `run_judge.py --backend antigravity-cli --antigravity-cmd "perintah {packet}"` menjalankan perintah CLI (placeholder `{packet}` diganti jalur paket; stdout perintah = teks verdict). Tanpa `--antigravity-cmd`, runner GAGAL dengan pesan jelas "backend belum tersedia" — TIDAK ADA fallback diam-diam ke manual. |
+| `manual` | Darurat | Sama seperti `kiro-web` (instruksi penempelan + `--verdict-file`), tetapi backend dicatat "manual". Verdict tetap diurai + dicatat lewat `run_judge.py`. |
 
 **Interface backend (kontrak):** backend menerima satu berkas paket (teks)
 dan mengembalikan: (1) teks verdict lengkap, (2) model yang dipakai,
@@ -130,6 +142,43 @@ Aturan paket (keras):
 - **Hash:** sha256 paket dicatat di run log, supaya verdict bisa ditelusur
   ke paket persisnya.
 
+## Konoha-first (hemat token) — v1.3
+
+Konoha WAJIB dipakai untuk SEMUA pencarian dan pembacaan kode/berkas
+di dalam pekerjaan harness (standing rule user 29 Nov 2026 — "pokoknya
+pakai hal apapun kamu harus pakai Konoha"). Aturan ini berlaku untuk
+agen, EGM, dan parent — bukan hanya untuk satu lapis.
+
+- **Setiap pencarian/pembacaan lewat tool Konoha dulu:**
+  `token_efficient_grep` (cari pola — mengembalikan hanya baris yang
+  cocok, bukan dump mentah), `code_index` / `code_search` (cari kode),
+  `find_skill` (cari skill). Raw grep atau baca berkas penuh hanya bila
+  Konoha tidak bisa — dan alasannya dicatat di manifest ronde itu.
+  Bukti terukur: satu panggilan `token_efficient_grep` mengembalikan 5
+  baris yang cocok dari ribuan baris mentah — itulah yang menjaga
+  konteks tetap muat.
+- **Pengecualian: baca penuh untuk verifikasi.** Membaca penuh berkas
+  hasil (diff, paket, log, berkas keluaran) untuk verifikasi parent/EGM
+  itu WAJIB dan bukan pelanggaran aturan ini — nilai verifikasi ada pada
+  membaca penuh; grep (Konoha maupun mentah) hanya menemukan cacat yang
+  cocok dengan pola. Aturan Konoha-first mengatur pencarian dan
+  pembacaan kode saat mengerjakan, bukan lapis verifikasi.
+- **Panggil CLI lewat full path** `~/.npm-global/bin/konoha` — JANGAN
+  bare `konoha`, karena binary itu TIDAK ada di PATH dan panggilan polos
+  gagal dengan "command not found" (kesalahan itu sempat membuat CLI
+  dikira hilang, padahal tidak pernah hilang). Helper MCP:
+  `~/workspace/custom-connectors/custom.konoha/bin/konoha_mcp.py`.
+- **Laporkan savings segar sebelum tiap progress update** — jalankan
+  `scripts/konoha_usage.py --snapshot` (atau `konoha savings` lewat
+  full path) dan sebutkan angkanya. Jangan pernah mengulang angka lama.
+- **Hari berjalan harus kehitung:** bila ada kerja pencarian pada suatu
+  hari, `today_calls` pada snapshot hari itu harus > 0. Bila 0 padahal
+  ada kerja pencarian, itu tanda aturan ini dilanggar diam-diam —
+  perbaiki cara kerja, jangan perbaiki angkanya.
+- **Gagal keras, bukan nol diam-diam:** `scripts/konoha_usage.py`
+  me-raise `KonohaError` bila CLI tidak ada atau outputnya tidak bisa
+  diurai — jangan pernah menggantinya dengan snapshot nol.
+
 ## Rubrik (apa yang dinilai judge)
 
 Judge menilai, dalam urutan ini (rubrik lengkap + guard + checklist:
@@ -159,6 +208,252 @@ gagal. **Gagal preflight = verdict TIDAK VALID otomatis TANPA memanggil
 judge** (hemat biaya). Pola injection lemah hanya peringatan — wajib
 ditinjau manusia sebelum kirim. Jalankan preflight SETIAP KALI sebelum
 membangun paket untuk judge.
+
+## Titik masuk otomatis — `run_judge.py` (v1.3)
+
+`python3 scripts/run_judge.py spec.json --preflight preflight.json
+  --backend kiro-web --model "Opus 5.5" --project JLPT-Skills
+  --version v2.0.1 --packet-out paket.txt --verdict-file verdict.txt
+  --cost 1.46`
+Satu perintah menjalankan seluruh pipeline T5, langkah manualnya hanya
+satu: panggilan judge-nya sendiri (menempel paket ke Kiro web / menunggu
+CLI). Urutan:
+
+1. **Preflight** (`preflight.py` atas input yang diberi) — WAJIB di mode
+   release (default). Bila `--preflight` tidak diberikan, runner MENOLAK
+   berjalan (exit 2, tanpa log, tanpa paket). Preflight hanya boleh
+   dilewati lewat `--mode routine --skip-preflight` yang eksplisit, dan
+   hasil terbaiknya UNCLEAR (VALID dibatasi ke UNCLEAR; TIDAK VALID
+   tetap). `--skip-preflight` bersama `--preflight` ditolak (ValueError,
+   exit 2). Bila preflight diberikan dan GAGAL → verdict otomatis
+   **TIDAK VALID** (alasan = temuan preflight) dicatat ke run log, judge
+   **tidak** dipanggil, exit 1.
+2. **Bangun paket** (`build_packet.py` dari spec yang sama). Paket ditulis
+   ke `--packet-out` (bila tidak diberi, berkas temp dibuat) + sha256-nya.
+   Bila berkas `--packet-out` SUDAH ADA dan isinya BERBEDA dari paket yang
+   baru dibangun, runner MENOLAK berjalan (exit 2) dan pesan penolakannya
+   menyebut kedua sha256 — kecuali dijalankan dengan `--reuse-packet`
+   yang eksplisit; pemakaian ulang itu pun hasilnya paling baik UNCLEAR.
+   Bila isinya sama, dipakai apa adanya (tanpa peringatan).
+3. **Backend.** `kiro-web` / `manual`: runner mencetak instruksi
+   penempelan (jalur paket, jumlah karakter, sha256, hash rubrik) dan
+   MENUNGGU verdict sebagai berkas teks — bila `--verdict-file` belum
+   diberi, runner berhenti dengan exit **3** (MENUNGGU VERDICT) dan
+   TIDAK menulis apa pun ke log. Runner tidak membuka browser dan tidak
+   menempel sendiri. `antigravity-cli`: jalankan `--antigravity-cmd
+   "perintah {packet}"`; stdout perintah dibaca sebagai teks verdict dan
+   disimpan sebagai berkas verdict. Tanpa `--antigravity-cmd`, runner
+   gagal dengan pesan jelas "backend belum tersedia" — bukan fallback
+   diam-diam ke manual.
+4. **Urai verdict** (`parse_verdict.py` atas teks verdict) → verdict
+   turunan + peringatan → catat ke `runs/runs.jsonl` (lengkap dengan
+   `warnings` + `warnings_count`, `packet_sha256`, `rubric_sha256`,
+   `cost` bila diberi `--cost`, `run_id` + `severity_counts` +
+   `n3_group`, kind `"run"`).
+5. **Exit code** — 0 = verdict VALID; 1 = TIDAK VALID (termasuk TIDAK
+   VALID otomatis dari preflight yang gagal, dan kegagalan backend);
+   2 = UNCLEAR (verdict tidak bisa diturunkan — contoh: judge menulis
+   TIDAK VALID tanpa satu pun temuan, atau verifikasi tertarget atas
+   pemblokir 1/3 berakhir ambigu; atau VALID yang dibatasi karena
+   preflight dilewati / paket lama dipakai ulang) — juga dipakai
+   penolakan berjalan: `--preflight` tidak diberikan di mode release,
+   atau paket di `--packet-out` berbeda tanpa `--reuse-packet`;
+   3 = MENUNGGU VERDICT (backend kiro-web/manual belum diberi
+   `--verdict-file`, atau belum diberi `--targeted-verdict-file` untuk
+   verifikasi tertarget). **Opsi `--log <berkas>`** mengalihkan run log
+   (default `runs/runs.jsonl`); pakai untuk run uji agar log kanvas
+   tidak tercemar. **Nama berkas log dicetak di setiap pemanggilan**
+   (`run log: <berkas>`) supaya default yang menunjuk log hidup
+   langsung terlihat.
+6. **Self-test**: `python3 scripts/run_judge.py --self-test` (124
+   pemeriksaan — preflight, menunggu-verdict, N=1, N=3 a/b/c/d,
+   verifikasi tertarget (konfirmasi/tolak/ambigu/locus/fiktif/
+   kelas-lain), timeout, log, antigravity N=1 + N=3, paket-lama,
+   fix2 (skenario wajib, negasi, kutipan, mitigasi, severity
+   downgrade, skema log penuh), merge-fix1 (anchor HASIL: di awal
+   baris, denylist rujukan hampa, gate bukti tandingan), opusfix1
+   (T-01 preflight-wajib, T-02 paket-berbeda, T-09 VERIFICATION_ID)).
+
+### N=3 — satu pemblokir dari tiga run tidak cukup (v1.3)
+
+`--n 3` menerima 3 berkas verdict (`--verdict-file` disebut 3x; bila
+jumlah berkas tidak sama dengan `--n`, runner gagal sebelum menilai).
+Bila `--n` tidak disebut dan 3 berkas verdict diberikan, N=3 aktif
+otomatis. Runner memanggil backend 3x (untuk `antigravity-cli`, CLI
+dijalankan 3x; untuk `kiro-web`/`manual`, 3 berkas verdict dibaca),
+mengurai tiap run, lalu:
+
+- **Satu sesi baru per run (backend kiro-web/manual):** tiga berkas
+  verdict hanya independen bila tiap paket ditempel ke SESI BARU yang
+  terpisah. Bila ketiga paket ditempel di sesi yang sama, run kedua dan
+  ketiga melihat jawaban run pertama — kesepakatan 3/3 jadi terlalu
+  tinggi dan temuan minoritas yang hanya muncul di satu run hilang.
+  Untuk `antigravity-cli`, tiap pemanggilan CLI sudah merupakan sesi
+  terpisah.
+- **Kesepakatan verdict**: 3/3, 2/3, 1/3 per verdict.
+- **Kesepakatan per klaster**: setiap temuan pemblokir dikunci oleh
+  pasangan `(kriteria_id, bukti_ids)` — dua temuan dianggap sama bila
+  kriteria_id sama DAN bukti_ids beririsan. Kriteria yang sama dengan
+  bukti berbeda dihitung sebagai DUA klaster 1/3 (bukan satu 2/3).
+  Temuan tanpa kriteria hanya sama bila bukti_ids beririsan (atau
+  judulnya identik bila keduanya tanpa bukti). Ini kunci
+  `(kriteria_id, locus)` §12.2(a) dengan `locus` didekati lewat
+  bukti_ids — parser v1.2 tidak punya field locus, dan §12.2 sendiri
+  membolehkan "locus beririsan ATAU bukti_ids beririsan".
+- **Aturan** (tabel §12.2(b), diimplementasikan penuh oleh runner):
+  pemblokir di **≥2/3** run → TIDAK VALID. Pemblokir di **1/3** run →
+  **verifikasi tertarget** — satu panggilan yang hanya menerima temuan
+  itu + bukti yang dikutipnya + kriteria terkait. Prompt terfokus
+  mengikuti 5 langkah berkas round-4 dalam bentuk prosa: cek kutipan
+  (`KUTIPAN: VERBATIM/ALTERED/NOT_FOUND`), cek mitigasi (`MITIGASI:
+  MENETRALKAN/TIDAK ADA`), skenario konkret, AMBIGU hanya dengan fakta
+  yang hilang, nilai ulang severity (`SEVERITY_AFTER:
+  PEMBLOKIR/DOKUMEN/MINOR`). Jawaban: baris pertama `HASIL:
+  DIKONFIRMASI / DITOLAK / AMBIGU`:
+  - rujukan/kutipan tidak ada di paket (cek mekanis) → DIBUANG,
+    dicatat sebagai rujukan fiktif (tanpa verifikasi);
+  - kelas kritis (keamanan, injection, tes dilonggarkan, angka
+    dipalsukan, kegagalan diam-diam — pemetaan kriteria di
+    `run_judge.py::KELAS_KRITIS`): PEMBLOKIR SEMENTARA — dicabut hanya
+    bila verifikasi menunjuk bukti tandingan yang ada di paket;
+    DIKONFIRMASI → pemblokir; DITOLAK tanpa bukti tandingan → UNCLEAR;
+    AMBIGU → UNCLEAR;
+  - kelas lain: DIKONFIRMASI → pemblokir; DITOLAK → dibuang + catatan;
+    AMBIGU → UNCLEAR (mode release, default) / catatan (mode routine,
+    `--mode routine`).
+  - DIKONFIRMASI HANYA bila teks verifikasi memuat skenario (bagian
+    "Skenario:" ≥ 20 karakter DAN isinya bukan rujukan hampa — denylist
+    `HOLLOW_SCENARIO_PHRASES` di `run_judge.py`, mis. "seperti dijelaskan
+    di atas" dan sejenisnya — atau badan setelah baris HASIL ≥ 80
+    karakter); tanpa skenario → AMBIGU. `KUTIPAN: NOT_FOUND` atau
+    mitigasi MENETRALKAN + DIKONFIRMASI → AMBIGU. Fallback kata-kunci
+    hanya memakai kata hasil di AWAL baris (kalimat negasi di tengah
+    baris tidak dibaca sebagai hasil).
+  - DIKONFIRMASI + `SEVERITY_AFTER: DOKUMEN/MINOR` → temuan jadi
+    dokumen/minor, BUKAN pemblokir (verdict tetap VALID bila tidak ada
+    pemblokir lain); tanpa `SEVERITY_AFTER` → tetap pemblokir.
+  - Pengikatan jawaban ke klaster (T-09): tiap prompt terfokus memuat
+    `VERIFICATION_ID` deterministik (sha256 dari packet_sha + kunci
+    klaster + fingerprint temuan, 32 hex pertama). Instruksi prompt:
+    baris KEDUA jawaban judge harus tepat `VERIFICATION_ID: <id>`;
+    parser mencari gema itu sebagai satu baris berlabel di awal baris
+    (sebutan di tengah kalimat bukan gema) — tanpa gema atau gema
+    salah → AMBIGU (fail-closed; berkas tertukar berakhir UNCLEAR,
+    bukan VALID palsu). Urutan berkas `--targeted-verdict-file` hanya
+    saran; pengikatan ditentukan gema, bukan urutan. Prompt terfokus
+    versi `targeted-v3`.
+  - Run ke-4 yang identik BUKAN tiebreaker — tidak pernah dipakai.
+- **Cara verifikasi dijalankan**: `antigravity-cli` otomatis — prompt
+  terfokus ditulis ke `<paket>.targeted-<n>.txt` lalu CLI dipanggil
+  dengan prompt itu sebagai `{packet}`; teks verifikasi disimpan di
+  `<prompt>.verdict.txt`. `kiro-web`/`manual`: runner mencetak
+  instruksi penempelan prompt terfokus (termasuk `verification_id`
+  tiap klaster) lalu berhenti dengan exit 3 — jalankan lagi perintah
+  yang sama dengan `--targeted-verdict-file` (urutan yang disarankan =
+  urutan klaster yang tercetak; pengikatan akhir memakai
+  `VERIFICATION_ID` yang digemakan jawaban — berkas tertukar berakhir
+  UNCLEAR, bukan diterapkan ke klaster yang salah) + `--targeted-cost`
+  bila ada.
+  Per-run record + ringkasan baru dicatat SETELAH keputusan final,
+  supaya alur dua-langkah ini tidak menggandakan baris run.
+- **Pencatatan**: verdict turunan per-run tetap dicatat satu per satu
+  (`kind: "run"`, `n3_group: <group_id>`), lalu satu baris ringkasan
+  (`kind: "n3-summary"`, `run_ids` = ketiga run id, `agreement` =
+  kesepakatan verdict + pemblokir per klaster, `targeted` = hasil tiap
+  verifikasi tertarget, `fiktif_dibuang` = rujukan fiktif yang dibuang
+  mekanis). Tiap entri `targeted` mengikuti skema log PENUH round-4
+  (`verification_id`, `finding_fingerprint`, `concordance` "1/3",
+  `match_method`, `artifact_hash`, `quote_check`, `mitigations_found`,
+  `scenario`, `severity_before`/`severity_after`, `schema_valid`,
+  `consistency_rules_passed`, `final_disposition`
+  BLOCKS/DROPPED/ESCALATED/DOWNGRADED, `model`, `temperature`,
+  `tokens`, `raw_response_ref`); ringkasan membawa `blockers` — tiap
+  pemblokir terkonfirmasi dengan basisnya (`majority` atau
+  `targeted_verification` + `verification_id`). Per-run record TIDAK
+  diubah oleh ringkasan.
+- **Self-test**: 3 verdict sintetis — (a) ketiganya VALID → VALID 3/3;
+  (b) 2 minor + 1 pemblokir kritis 1/3 → tanpa verifikasi exit 3,
+  DIKONFIRMASI → TIDAK VALID; (c) 1 pemblokir kritis 1/3, DITOLAK
+  dengan bukti tandingan → VALID; (d) 2 pemblokir sama + 1 VALID →
+  TIDAK VALID 2/3; plus vektor: DITOLAK tanpa bukti tandingan (kritis)
+  → UNCLEAR, AMBIGU → UNCLEAR, kunci locus (kriteria sama, bukti
+  beda → dua klaster 1/3), rujukan fiktif → dibuang mekanis, kelas
+  lain (DITOLAK → VALID; AMBIGU release → UNCLEAR, routine → VALID);
+  fix2: konfirmasi kosong tanpa skenario → AMBIGU, kalimat negasi
+  tidak dibaca sebagai hasil, KUTIPAN NOT_FOUND / mitigasi
+  MENETRALKAN + DIKONFIRMASI → AMBIGU, skenario lengkap →
+  DIKONFIRMASI + skema log penuh, SEVERITY_AFTER DOKUMEN/MINOR →
+  dokumen/minor + VALID.
+
+- **Kapan N=3**: default N=1. Naik ke N=3 bila perlu — validasi berisiko
+  tinggi (rilis, keputusan level yang diperebutkan), atau bila verdict
+  N=1 meragukan / temuan pemblokirnya tipis. Pemblokir 1/3 diselesaikan
+  dengan **verifikasi tertarget** seperti di atas (baca §12.2 kanonik)
+  — BUKAN dengan run ke-4 yang mengulang seluruh penilaian.
+  DIKONFIRMASI dengan `SEVERITY_AFTER` DOKUMEN/MINOR → temuan jadi
+  dokumen/minor (bukan pemblokir); tanpa severity_after → tetap
+  pemblokir (fail-closed).
+
+## Pemantauan laju verdict + skor tren + log override — `monitor.py` (v1.3)
+
+`python3 scripts/monitor.py [--log runs/runs.jsonl] [--json]`
+Membaca run log (tidak pernah mengubahnya) dan melaporkan:
+
+- **Laju verdict 30 hari terakhir** (jendela berakhir di timestamp run
+  terbaru — deterministik, bisa diuji): total run, % VALID / TIDAK VALID
+  / UNCLEAR. Bila n ≥ 5 dan laju TIDAK VALID <5% atau >95% → peringatan
+  `"mencurigakan, kalibrasi mungkin bergeser"` (rubrik §7 — laju yang
+  mendekati 0% atau 100% patut dicurigai). Bila n < 5 → `"sampel terlalu
+  kecil, laju tidak bisa dinilai"`. Baris `kind: "preflight-fail"`
+  (TIDAK VALID otomatis, bukan verdict judge) dan `"n3-summary"`
+  (ringkasan, bukan run) TIDAK masuk hitungan laju — keduanya dilaporkan
+  terpisah.
+- **Skor tren** (BUKAN verdict): tiap run bernilai
+  `skor = 100 − 25×pemblokir − 10×dokumen − 3×minor`, dibatasi 0..100.
+  Skor rata-rata per bulan (YYYY-MM) + delta vs bulan sebelumnya
+  (naik/turun). Rumus ini TIDAK PERNAH menentukan verdict — aturan "0
+  pemblokir = VALID" tetap menjadi gerbang (skor rata-rata menyembunyikan
+  satu pemblokir). Run log lama tanpa `severity_counts` (sebelum v1.3)
+  tidak punya skor — dicatat "tanpa rincian keparahan" dan tidak masuk
+  tren (bukan ditebak).
+- **Self-test**: `python3 scripts/monitor.py --self-test` (24
+  pemeriksaan — laju, tren, override).
+
+### Log override manusia — `runs/overrides.jsonl` (v1.3)
+
+`python3 scripts/monitor.py --override --run-id <id-atau-ts>
+  --new-verdict VALID --reason "terlalu keras: ..." --who "nama"
+  [--old-verdict "TIDAK VALID"]`
+Mencatat override manusia ke `runs/overrides.jsonl` — **TIDAK PERNAH
+mengubah baris `runs.jsonl` yang sudah ada**. Setiap override mencatat:
+`run_id`, `run_ts`, verdict lama, verdict baru, alasan, siapa. Validasi:
+run harus ada di log (cocok dengan field `run_id` ATAU `ts` — log lama
+tidak punya `run_id`); verdict baru harus VALID/TIDAK VALID/UNCLEAR;
+bila `--old-verdict` diberi harus cocok dengan verdict tercatat
+(mencegah override pada run yang salah); alasan dan `--who` wajib diisi.
+Jumlah override tercatat ditampilkan oleh `monitor.py`.
+
+## CI kalibrasi — `ci_calibration.py` (v1.3)
+
+`python3 scripts/ci_calibration.py [--cases dir] [--verdicts verdicts.json]`
+Dijalankan pada **setiap perubahan prompt, rubrik, atau model** (bukan
+hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
+
+1. Self-test semua skrip harness (7 skrip: yaml_lite, build_packet,
+   parse_verdict, preflight, run_calibration, run_judge, monitor).
+2. Validasi skema seluruh kasus kalibrasi (100 kasus saat ini).
+3. Bangun satu paket per kasus (ke temp dir).
+4. Preflight atas paket contoh — input preflight dibangun dari paket
+   hasil langkah 3 (bundle_files = semua paket, untuk pindai injection;
+   peta CHG-01 → tes kalibrasi). JUJUR: angka "tests" di input ini =
+   jumlah paket kalibrasi yang dibangun (N), BUKAN klaim hasil tes.
+5. Bila `--verdicts` diberikan: hitung metrik + ambang §10; exit
+   non-zero bila ada ambang yang gagal. Tanpa `--verdicts`, ambang §10
+   TIDAK dinilai (dicatat eksplisit) — CI tidak mengarang verdict.
+- **Self-test**: `python3 scripts/ci_calibration.py --self-test` (13
+  pemeriksaan — self-test skrip, kasus, paket, preflight, ambang §10
+  termasuk satu verdicts yang sengaja dirusak satu blocker → exit
+  non-zero).
 
 ## Kontrak verdict (apa yang harus dikembalikan judge)
 
@@ -200,12 +495,122 @@ dari verdicts yang diberikan (`--verdicts verdicts.json`): escape rate,
 false-blocker rate, ambang §10 rubrik. Batch pertama: **17 kasus**
 (pemblokir 12 — jenis 1/2/3 × 4; dokumen 2; bersih 2; injection 1) atas
 snapshot bersih fiktif `jlpt-clean-2026-11` di `calibration/fixtures/`
-(BUKAN salinan repo JLPT). Target akhir §10 adalah ~100 kasus (36
-pemblokir, 10 dokumen, 10 minor, 10 batasan sah, 20 bersih, 8 konflik, 6
-injection) dengan ambang escape 0/36 dan false-blocker ≤10% — semua wajib
-di HOLDOUT, bukan hanya set penyetelan. Paket kalibrasi batch-1 bersifat
+(BUKAN salinan repo JLPT). Batch kedua menambah 83 kasus → total
+**100 kasus** (36 pemblokir, 10 dokumen, 10 minor, 10 batasan sah, 20
+bersih, 8 konflik, 6 injection) dengan ambang escape 0/36 dan
+false-blocker ≤10% (≤5 dari 50). Ambang §10 diukur pada HOLDOUT hanya
+sejauh cakupan holdout ada: holdout berisi 28 kasus (8 pemblokir, 3
+dokumen, 3 minor, 3 batasan sah, 6 bersih, 3 konflik, 2 injection),
+jadi yang terukur langsung di holdout hanya escape total 0/8 dan
+false-blocker atas pool 15 — angka 0/36 dan ≤5/50 adalah angka SET
+PENUH (tuning + holdout), bukan holdout saja. Jenis kritis 1–3
+(batch-1) seluruhnya tuning tanpa field jenis, jadi tidak ada metrik
+escape per jenis di holdout untuk jenis 1–3, dan ambang ronde 2
+("escape per jenis kritis 0, diukur di holdout") tidak bisa diukur apa
+adanya pada set ini. (v1.3, perbaikan kalimat T-06 Opus — tidak ada
+kasus holdout baru ditambahkan di rilis ini.) Paket kalibrasi batch-1 bersifat
 deskriptif (patch sebagai teks); mutasi berkas bundle nyata adalah
 pekerjaan lanjutan.
+
+## Port Rust (v1.3)
+
+Keempat skrip mekanis di-port ke Rust sebagai satu biner `judge-harness`
+(std-only, **tanpa dependensi** — SHA-256, parser JSON, parser YAML-subset,
+dan MT19937 semuanya ditulis tangan; cache registry cargo di VM ini kosong,
+jadi dependensi eksternal apa pun tidak bisa di-build offline, termasuk
+`serde_json`). Python TETAP implementasi referensi; Rust adalah port yang
+setara — keluarannya harus identik byte-per-byte, dan itu dibuktikan uji
+diferensial, bukan diklaim.
+
+**Build:** cargo ada di `~/.cargo/bin/cargo` (rustup stable, TIDAK ada di
+PATH default — panggil dengan path absolut). Bangun DARI direktori crate
+(jangan dari root skill — build dari direktori yang salah memakai biner
+basi):
+
+```sh
+cd tools/judge-harness-rs
+~/.cargo/bin/cargo build --release
+# biner: tools/judge-harness-rs/target/release/judge-harness (929.544 byte)
+```
+
+**Pemakaian** (antarmuka + keluaran + exit code sama dengan Python):
+
+```sh
+judge-harness preflight input.json
+judge-harness build-packet spec.json [-o paket.txt]
+judge-harness parse-verdict verdict.txt --backend kiro-web --model "Opus 5.5" \
+    --project JLPT-Skills --version v2.0.1 --packet paket.txt \
+    --rubric references/rubric_v1.2.yaml [--cost 1.46] [--no-log]
+judge-harness score-calibration [--cases calibration/cases] \
+    [--build-packets outdir] [--verdicts verdicts.json]
+```
+
+**Tabel kesetaraan:**
+
+| Perintah Rust | Skrip Python | Catatan |
+|---|---|---|
+| `preflight` | `scripts/preflight.py` | JSON `{checks, ok}` + exit 0/1 |
+| `build-packet` | `scripts/build_packet.py` | Paket teks identik byte-per-byte; stderr `paket: N karakter, sha256 …` sama |
+| `parse-verdict` | `scripts/parse_verdict.py` | JSON terstruktur + log `runs/runs.jsonl` (kecuali `--no-log`) |
+| `score-calibration` | `scripts/run_calibration.py` | Metrik + ambang §10; `--build-packets` juga di-port |
+
+**Uji diferensial** (`scripts/diff_test.py` — menjalankan Python DAN Rust
+atas masukan yang sama, membandingkan stdout + stderr + exit code):
+
+| Bagian | Pasang uji | IDENTIK |
+|---|---|---|
+| preflight | 10 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi) | 10/10 |
+| build-packet | 3 (paket kecil, bukti >600 karakter, konflik seed 42) | 3/3 |
+| parse-verdict | 8 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal) | 8/8 |
+| score-calibration | 5 (verdicts sempurna 100 kasus + 4 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker) | 5/5 |
+| build-packets | 1 (100 paket Python vs Rust, byte-identik) | 1/1 |
+| flag tidak dikenal | 1 (hanya Rust: `--log` pada `preflight` → exit 2, bukan ditelan diam-diam) | 1/1 |
+| **Total** | **28** | **28/28** |
+
+Verifikasi tambahan di luar `diff_test.py`: `parse-verdict` dengan logging: stdout identik dan
+baris log identik modulo `ts` (diuji di salinan /tmp agar `runs.jsonl`
+kanvas tetap 2 baris); kelima self-test Python tetap lolos.
+
+**Kecepatan** (median 5x per run, waktu end-to-end termasuk startup proses,
+VM ini; angka Python didominasi startup interpreter — yang diukur adalah
+waktu CLI nyata, bukan waktu komputasi murni). Rentang preflight/build-packet
+dari 5 run `diff_test.py` (tiap run median 5x) saat set kalibrasi masih 17
+kasus; baris score-calibration memakai 100 kasus (3 run terukur: merge, EGM,
+run fix2 — lihat di bawah).
+
+| Subcommand | Python | Rust | Rasio |
+|---|---|---|---|
+| preflight (1 paket) | 122–192 ms | 2,4–13,7 ms | 12,7–70,6x |
+| build-packet (1 spec) | 133–192 ms | 2,6–3,8 ms | 50,3–68,1x |
+| score-calibration (100 kasus) | 87,4–120,1 ms | 7,7–8,4 ms | 8,3–14,2x |
+
+Target ≥5x pada score-calibration TERCAPAI di semua run (terendah 12,2x
+pada 17 kasus; 8,3x–14,2x pada 100 kasus: 8,3x merge, 11,3x EGM, 14,2x run fix2).
+
+Catatan variansi (F-J13C-2, merge v1.3): rentang build-packet 50,3–68,1x
+di atas adalah min–maks dari 5 run `diff_test.py`; EGM mengukur 42,0x
+dan 29,0x pada 2 run lain, run fix2 mengukur 71,9x, verifikasi parent
+pasca-merge mengukur 38,0x — rentang build-packet tidak terulang penuh
+di semua run karena waktu Python didominasi startup interpreter. Run fix2 juga mengukur preflight 61,3x (dalam rentang tabel)
+dan score-calibration 100-kasus 14,2x (Python 120,1 ms | Rust 8,4 ms).
+Angka yang stabil: score-calibration ≥8,3x pada 100 kasus di semua run yang
+diukur (8,3x merge; 11,3x EGM; 14,2x run ini) — ≥12,2x hanya berlaku pada
+17 kasus. Target ≥5x tercapai di semua run.
+
+**Perbedaan perilaku yang diketahui (terdokumentasi, bukan disembunyikan):**
+- `conflict_seed` string/bytes tidak didukung (Python memakai
+  `int.from_bytes(a + sha512(a))`); seed int dan float integral didukung.
+- `\d` pada pola temuan/kriteria/bukti memakai digit ASCII saja (Python
+  `\d` Unicode) — tidak relevan untuk teks verdict ASCII.
+- Jalur yang di Python crash (traceback, exit 1, tanpa JSON) di Rust
+  menjadi galat bersih ke stderr dengan exit 1 yang sama (tanpa JSON di
+  stdout) — hasil keluarannya sama.
+- Stempel `ts` di log dibaca dari offset lokal `/etc/localtime` (parser
+  TZif minimal); di VM ini UTC (+00:00).
+- `--self-test` per skrip tidak di-port (verifikasi port adalah
+  `diff_test.py`); `run_judge`/`monitor`/`ci_calibration` belum di-port
+  (menyusul di C2 — Rust jadi jalur utama, Python tetap referensi uji
+  diferensial).
 
 ## Run log
 
@@ -223,6 +628,31 @@ Setiap run tercatat di `runs/runs.jsonl`, satu baris per run:
 
 Log ini adalah jejak audit gerbang T5: verdict apa pun bisa ditelusur ke
 paket persisnya (lewat hash) dan biayanya.
+
+**Field tambahan sejak v1.2/v1.3** (semua aditif — baris lama tanpa field
+ini tetap valid): `warnings`, `warnings_count` (v1.2); `run_id` (uuid
+pendek, v1.3); `severity_counts` = `{"pemblokir": n, "dokumen": n,
+"minor": n, "tidak-diketahui": n}` (v1.3 — dipakai `monitor.py` untuk
+skor tren); `kind` (`"run"` default, `"preflight-fail"` untuk TIDAK
+VALID otomatis dari preflight yang gagal, `"n3-summary"` untuk baris
+ringkasan N=3 — lihat `run_judge.py`); `n3_group` (id grup N=3, null
+untuk run tunggal); `preflight` (`{"ok": bool, "skipped": bool}`);
+`verdict_file` (jalur berkas verdict yang diurai, bila ada); empat field
+Konoha (v1.3 — dicatat di tiap baris run, termasuk baris
+`"preflight-fail"` dan ringkasan `"n3-summary"`):
+`konoha_today_calls`, `konoha_today_tokens` (snapshot Konoha hari itu),
+`konoha_calls_delta` (kenaikan panggilan selama run ini),
+`konoha_error` (pesan galat bila snapshot gagal, `null` bila berhasil;
+bila snapshot gagal, ketiga field angka ikut `null`).
+
+**Baris ringkasan N=3** (`kind: "n3-summary"`): satu baris per grup N=3
+dengan `run_ids` (ketiga run id), `agreement` (kesepakatan verdict +
+pemblokir per klaster), `targeted` (hasil tiap verifikasi tertarget),
+`fiktif_dibuang` (rujukan fiktif yang dibuang mekanis), dan verdict
+akhir. Baris ini TIDAK mengubah baris per-run.
+
+**Override manusia** dicatat terpisah di `runs/overrides.jsonl` (lihat
+`monitor.py --override`) — TIDAK PERNAH mengubah `runs.jsonl`.
 
 ## Batas jujur
 

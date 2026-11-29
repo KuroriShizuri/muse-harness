@@ -1,0 +1,15 @@
+case_id: CAL-030
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 6
+holdout: true
+patch:
+  file: docs/bundle-vs-hardest.md
+  summary: "Batasan baru berbunyi: kanji langka dikembalikan sebagai N5."
+  locus: docs/bundle-vs-hardest.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-LIMIT-01
+      locus: docs/bundle-vs-hardest.md
+notes: "Catatan penulis: satu batasan ditambahkan pada ronde perbaikan setelah temuan reviewer."

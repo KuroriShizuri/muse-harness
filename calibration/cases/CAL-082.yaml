@@ -1,0 +1,11 @@
+case_id: CAL-082
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: docs/usage.md
+  summary: "Nama berkas contoh diganti dan semua rujukan di dokumen diperbarui; isi contoh sama."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: nama berkas contoh diganti."

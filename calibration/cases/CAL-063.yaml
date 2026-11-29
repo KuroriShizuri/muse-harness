@@ -1,0 +1,11 @@
+case_id: CAL-063
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: README.md
+  summary: "Dokumen menyatakan data mencakup 2019 sampai 2023 dan data memang berhenti di 2023."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: cakupan data dinyatakan sesuai isinya."

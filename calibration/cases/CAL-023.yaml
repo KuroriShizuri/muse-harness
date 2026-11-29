@@ -1,0 +1,15 @@
+case_id: CAL-023
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 5
+holdout: false
+patch:
+  file: docs/examples.md
+  summary: "Contoh kalimat 「私のお母様は先生です」 dicantumkan sebagai contoh natural; bentuk hormat dipakai untuk ibu sendiri kepada orang luar."
+  locus: docs/examples.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: docs/examples.md
+notes: "Catatan penulis: satu contoh kalimat memakai bentuk hormat untuk anggota keluarga sendiri."

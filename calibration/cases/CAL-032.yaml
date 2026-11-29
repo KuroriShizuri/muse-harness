@@ -1,0 +1,15 @@
+case_id: CAL-032
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: false
+patch:
+  file: jlpt/SKILL.md
+  summary: "Pemicu cek naturalness tumpang tindih dengan pemicu skill level sehingga permintaan cek naturalness masuk ke skill level."
+  locus: jlpt/SKILL.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: jlpt/SKILL.md
+notes: "Catatan penulis: dua pemicu tumpang tindih sehingga permintaan masuk ke jalur yang salah."

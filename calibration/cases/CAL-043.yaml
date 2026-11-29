@@ -1,0 +1,14 @@
+case_id: CAL-043
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: docs/usage.md
+  summary: "Contoh perintah di dokumen memakai flag --level yang sudah diganti namanya sehingga perintah tidak berjalan."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: docs/usage.md
+notes: "Catatan penulis: satu contoh perintah di dokumen memakai flag lama."

@@ -1,0 +1,15 @@
+case_id: CAL-020
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Satu ekspresi muncul dua kali di indeks kosakata dengan level berbeda, N3 pada baris pertama dan N4 pada baris kedua."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Catatan penulis: satu ekspresi tercatat dua kali dengan level berbeda."

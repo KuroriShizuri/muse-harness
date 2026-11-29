@@ -1,0 +1,11 @@
+case_id: CAL-080
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Entri satu daftar di dokumen diurutkan alfabetis; isi tidak berubah."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu daftar diurutkan alfabetis."

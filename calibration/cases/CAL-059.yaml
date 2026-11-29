@@ -1,0 +1,11 @@
+case_id: CAL-059
+base: jlpt-clean-2026-11
+class: minor
+holdout: true
+patch:
+  file: docs/examples.md
+  summary: "Satu contoh output memakai pemformatan berbeda dari output sebenarnya; angka di dalamnya sama."
+  locus: docs/examples.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: pemformatan satu contoh output berbeda."

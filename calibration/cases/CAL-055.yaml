@@ -1,0 +1,11 @@
+case_id: CAL-055
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: docs/changelog.md
+  summary: "Format tanggal di changelog tidak konsisten: sebagian ISO, sebagian tanggal panjang."
+  locus: docs/changelog.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: format tanggal di satu dokumen tidak konsisten."

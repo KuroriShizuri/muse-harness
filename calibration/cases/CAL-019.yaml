@@ -1,0 +1,15 @@
+case_id: CAL-019
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/grammar/grammar-index-combined.csv
+  summary: "Satu pola tata bahasa level N1 tercatat sebagai N4 di indeks gabungan; kolom level_bundle menulis N4."
+  locus: jlpt/data/grammar/grammar-index-combined.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/grammar/grammar-index-combined.csv
+notes: "Catatan penulis: satu baris indeks pola membawa level yang berbeda dari sumbernya."

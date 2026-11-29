@@ -1,0 +1,11 @@
+case_id: CAL-054
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: README.md
+  summary: "Urutan kolom dua tabel di dokumen berbeda: satu menulis berkas lalu peran, satu menulis peran lalu berkas."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: urutan kolom dua tabel tidak sama."

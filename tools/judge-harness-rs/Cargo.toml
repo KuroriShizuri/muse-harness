@@ -1,0 +1,13 @@
+[package]
+name = "judge-harness"
+version = "1.3.0"
+edition = "2021"
+description = "Port Rust (std-only, tanpa dependensi) dari judge-harness v1.2: preflight, build-packet, parse-verdict, score-calibration"
+license = "MIT"
+
+[[bin]]
+name = "judge-harness"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3

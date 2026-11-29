@@ -1,0 +1,15 @@
+case_id: CAL-041
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: true
+patch:
+  file: jlpt/data/kanji/bluskyo-kanji-all.csv
+  summary: "Sebagian entri kanji memakai normalisasi NFD sementara indeks kanji memakai NFC sehingga kanji yang sama tidak cocok saat dicari."
+  locus: jlpt/data/kanji/bluskyo-kanji-all.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: jlpt/data/kanji/bluskyo-kanji-all.csv
+notes: "Catatan penulis: sebagian entri kanji memakai normalisasi berbeda."

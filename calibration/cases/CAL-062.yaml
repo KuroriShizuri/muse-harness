@@ -1,0 +1,11 @@
+case_id: CAL-062
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Masukan di luar cakupan level yang didukung ditolak dengan galat eksplisit yang menyebut batas cakupan."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: masukan di luar cakupan ditolak dengan galat eksplisit."

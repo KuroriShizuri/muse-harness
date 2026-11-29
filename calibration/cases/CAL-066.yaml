@@ -1,0 +1,11 @@
+case_id: CAL-066
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Masukan romaji tidak didukung dan ditolak dengan pesan galat yang menyebut romaji tidak didukung."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: masukan romaji ditolak dengan galat eksplisit."

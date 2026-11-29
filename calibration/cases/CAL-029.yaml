@@ -1,0 +1,15 @@
+case_id: CAL-029
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 6
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Teks kosong dikembalikan dengan skor 0 dan statistik kosong tanpa galat atau peringatan."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: jlpt/scripts/metrik.py
+notes: "Catatan penulis: masukan kosong dikembalikan tanpa galat."

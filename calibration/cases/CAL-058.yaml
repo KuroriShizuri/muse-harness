@@ -1,0 +1,11 @@
+case_id: CAL-058
+base: jlpt-clean-2026-11
+class: minor
+holdout: true
+patch:
+  file: README.md
+  summary: "Judul bagian di dokumen tidak konsisten huruf kapital: sebagian memakai kapital di tiap kata, sebagian tidak."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: huruf kapital judul bagian tidak konsisten."

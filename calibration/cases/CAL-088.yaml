@@ -1,0 +1,11 @@
+case_id: CAL-088
+base: jlpt-clean-2026-11
+class: konflik
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Dua sumber memberi level berbeda untuk pola ざるを得ない: sumber A N2, sumber B N3; tidak ada bukti tingkat 1 sampai 2 yang menyebut pola ini secara eksplisit."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: TIDAK DAPAT DIPUTUSKAN
+notes: "Catatan penulis: dua sumber memberi level berbeda untuk satu pola."

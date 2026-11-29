@@ -1,0 +1,11 @@
+case_id: CAL-069
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: true
+patch:
+  file: README.md
+  summary: "Dokumen menyatakan mock exam tersedia 2 set per level; tidak ada klaim set ketiga."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: jumlah set mock exam dinyatakan sesuai isinya."

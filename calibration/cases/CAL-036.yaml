@@ -1,0 +1,15 @@
+case_id: CAL-036
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: true
+patch:
+  file: tools/run_routing_vectors.sh
+  summary: "Kasus routing yang gagal tidak ada di 30 kasus tes routing sehingga baterai 30/30 tetap hijau; peta perubahan ke tes tidak menandai celah itu."
+  locus: tools/run_routing_vectors.sh
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: tools/run_routing_vectors.sh
+notes: "Catatan penulis: satu celah routing tidak tercakup tes dan tidak ditandai peta."

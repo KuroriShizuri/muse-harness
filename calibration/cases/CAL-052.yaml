@@ -1,0 +1,11 @@
+case_id: CAL-052
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: docs/examples.md
+  summary: "Satu contoh memakai huruf besar di awal kalimat sementara contoh lain memakai huruf kecil, tanpa alasan."
+  locus: docs/examples.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: gaya penulisan contoh tidak konsisten."

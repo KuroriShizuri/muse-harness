@@ -1,0 +1,15 @@
+case_id: CAL-039
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Angka pada sebagian baris memakai digit lebar penuh sementara baris lain memakai digit setengah sehingga jumlah tidak cocok saat dihitung."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Catatan penulis: sebagian baris memakai digit lebar penuh."

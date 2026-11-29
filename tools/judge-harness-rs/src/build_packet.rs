@@ -1,0 +1,436 @@
+//! Port `build_packet.py` v1.2: bangun paket validasi secara mekanis.
+//! Keluaran paket harus IDENTIK byte-per-byte dengan Python (termasuk
+//! pemotongan bukti 600 karakter, hash rubrik, acak konflik dengan seed).
+
+use crate::json::Value;
+use crate::mt19937::Mt19937;
+use crate::pystr::{py_repr_str, py_rstrip, py_splitlines, py_strip};
+use crate::sha256::sha256_hex;
+use std::path::{Path, PathBuf};
+
+pub const EVIDENCE_LIMIT: usize = 600;
+
+/// Akar skill (untuk rubrik default): 5 tingkat di atas biner
+/// (tools/judge-harness-rs/target/release/judge-harness), bila berkas
+/// rubrik ditemukan di sana; bila tidak, telusuri ke atas dari CWD.
+pub fn skill_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut p: &Path = exe.as_path();
+        for _ in 0..5 {
+            match p.parent() {
+                Some(par) => p = par,
+                None => break,
+            }
+        }
+        if p.join("references").join("rubric_v1.2.yaml").is_file() {
+            return p.to_path_buf();
+        }
+    }
+    let mut p = std::env::current_dir().unwrap_or_default();
+    loop {
+        if p.join("references").join("rubric_v1.2.yaml").is_file() {
+            return p;
+        }
+        match p.parent() {
+            Some(par) => p = par.to_path_buf(),
+            None => break,
+        }
+    }
+    std::env::current_dir().unwrap_or_default()
+}
+
+fn default_rubric() -> PathBuf {
+    skill_root().join("references").join("rubric_v1.2.yaml")
+}
+
+fn read_text_strict(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("tidak bisa membaca {}: {}", path, e))?;
+    String::from_utf8(bytes).map_err(|_| format!("{} bukan UTF-8 valid", path))
+}
+
+fn slice_file(path: &str, start: Option<&str>, end: Option<&str>) -> Result<String, String> {
+    let mut text = read_text_strict(path)?;
+    if let Some(s) = start {
+        if !s.is_empty() {
+            let idx = text.find(s).ok_or_else(|| {
+                format!("marker awal tidak ditemukan di {}: {}", path, py_repr_str(s))
+            })?;
+            text = text[idx..].to_string();
+        }
+    }
+    if let Some(e) = end {
+        if !e.is_empty() {
+            let idx = text.find(e).ok_or_else(|| {
+                format!("marker akhir tidak ditemukan di {}: {}", path, py_repr_str(e))
+            })?;
+            text = text[..idx].to_string();
+        }
+    }
+    Ok(format!("{}\n", py_rstrip(&text)))
+}
+
+fn truncate_evidence(isi: &str, ev_id: &str) -> String {
+    let n = isi.chars().count();
+    if n <= EVIDENCE_LIMIT {
+        return isi.to_string();
+    }
+    let head: String = isi.chars().take(EVIDENCE_LIMIT).collect();
+    format!("{} [dipotong, lihat {}-full]", head, ev_id)
+}
+
+fn evidence_id_ok(id: &str) -> bool {
+    // ^EV-\d+$ — dengan catatan Python: `$` juga cocok tepat sebelum
+    // satu newline di akhir string.
+    let body = id.strip_suffix('\n').unwrap_or(id);
+    if !body.starts_with("EV-") {
+        return false;
+    }
+    let digits = &body[3..];
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+fn validate_evidence(evidence: &[Value]) -> Result<(), String> {
+    let mut seen: Vec<Value> = Vec::new();
+    for ev in evidence {
+        let map = match ev {
+            Value::Obj(_) => ev,
+            _ => {
+                return Err(format!("entri bukti bukan pemetaan: {}", ev.py_repr()));
+            }
+        };
+        let ev_id = map.get("id").cloned().unwrap_or(Value::Str(String::new()));
+        let ev_id_str = ev_id.py_str();
+        if !evidence_id_ok(&ev_id_str) {
+            return Err(format!(
+                "id bukti tidak cocok ^EV-\\d+$: {}",
+                ev_id.py_repr()
+            ));
+        }
+        if seen.iter().any(|s| *s == ev_id) {
+            return Err(format!("id bukti duplikat: {}", ev_id.py_repr()));
+        }
+        seen.push(ev_id);
+        let jenis = map.get("jenis");
+        let jenis_ok = matches!(jenis, Some(Value::Str(s)) if ["tes", "diff", "kutipan", "angka"].contains(&s.as_str()));
+        if !jenis_ok {
+            let jenis_repr = match jenis {
+                Some(v) => v.py_repr(),
+                None => "None".to_string(),
+            };
+            return Err(format!(
+                "jenis bukti tidak dikenal: {} (harus salah satu dari {})",
+                jenis_repr,
+                Value::Arr(vec![
+                    Value::Str("angka".to_string()),
+                    Value::Str("diff".to_string()),
+                    Value::Str("kutipan".to_string()),
+                    Value::Str("tes".to_string()),
+                ])
+                .py_repr()
+            ));
+        }
+        if map.get("isi").is_none() || map.get("sumber").is_none() {
+            return Err(format!(
+                "entri bukti {} wajib punya 'sumber' dan 'isi'",
+                ev_id_str
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn rubric_sha256(path: Option<&str>) -> Result<(String, String), String> {
+    let p: PathBuf = match path {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => default_rubric(),
+    };
+    if !p.is_file() {
+        return Err(format!("berkas rubrik tidak ditemukan: {}", p.display()));
+    }
+    let bytes = std::fs::read(&p).map_err(|e| format!("tidak bisa membaca {}: {}", p.display(), e))?;
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((name, sha256_hex(&bytes)))
+}
+
+fn shuffle_sources(sources: &[String], seed: &Value) -> Result<Vec<String>, String> {
+    let mut out = sources.to_vec();
+    let seed_i = seed_as_int(seed)?;
+    let mut rng = Mt19937::from_int_seed(seed_i);
+    rng.shuffle(&mut out);
+    Ok(out)
+}
+
+/// `random.Random(seed)`: seed int dipakai langsung; float integral
+/// (hash(float)==int itu) juga; seed string/bytes memakai
+/// int.from_bytes(a + sha512(a)) — TIDAK didukung port ini (galat).
+fn seed_as_int(seed: &Value) -> Result<i64, String> {
+    match seed {
+        Value::Int(i) => Ok(*i),
+        Value::Float(f) => {
+            if f.is_finite() && f.fract() == 0.0 && *f >= i64::MIN as f64 && *f < 9.223372036854776e18 {
+                Ok(*f as i64)
+            } else {
+                Err(format!("conflict_seed bukan int: {}", seed.py_repr()))
+            }
+        }
+        Value::Bool(b) => Ok(if *b { 1 } else { 0 }),
+        _ => Err(format!(
+            "conflict_seed string/bytes tidak didukung port Rust: {}",
+            seed.py_repr()
+        )),
+    }
+}
+
+fn str_list(v: &Value) -> Result<Vec<String>, String> {
+    match v {
+        Value::Arr(a) => Ok(a.iter().map(|x| x.py_str()).collect()),
+        Value::Str(s) => Ok(s.chars().map(|c| c.to_string()).collect()),
+        _ => Err(format!("nilai bukan daftar/string: {}", v.py_repr())),
+    }
+}
+
+fn req_str_list<'a>(v: Option<&'a Value>) -> Result<Vec<String>, String> {
+    match v {
+        None => Ok(Vec::new()),
+        Some(v) => str_list(v),
+    }
+}
+
+fn render_evidence(evidence: &[Value]) -> Vec<String> {
+    let mut lines = vec!["## BUKTI (ID berjangkar — temuan judge WAJIB merujuk ID ini)".to_string()];
+    for ev in evidence {
+        let isi = truncate_evidence(&ev.get("isi").map(|v| v.py_str()).unwrap_or_default(), &ev.get("id").map(|v| v.py_str()).unwrap_or_default());
+        lines.push(format!(
+            "- {} [{}] sumber: {} — {}",
+            ev.get("id").map(|v| v.py_str()).unwrap_or_default(),
+            ev.get("jenis").map(|v| v.py_str()).unwrap_or_default(),
+            ev.get("sumber").map(|v| v.py_str()).unwrap_or_default(),
+            isi
+        ));
+    }
+    lines
+}
+
+fn render_change_test_map(entries: &[Value]) -> Result<Vec<String>, String> {
+    let mut lines = vec![
+        "## PETA PERUBAHAN → TES (slot kosong ditulis eksplisit, bukan disembunyikan)".to_string(),
+    ];
+    for e in entries {
+        let change = e.get("change").map(|v| v.py_str()).unwrap_or_else(|| "?".to_string());
+        let tests_v = e.get("tests");
+        let tests: Vec<String> = match tests_v {
+            None => Vec::new(),
+            Some(v) => {
+                // `e.get("tests") or []`: nilai falsy -> []; bila string,
+                // join mengiterasi KARAKTER (persis Python).
+                let truthy = match v {
+                    Value::Null => false,
+                    Value::Bool(b) => *b,
+                    Value::Int(i) => *i != 0,
+                    Value::Float(f) => *f != 0.0,
+                    Value::Str(s) => !s.is_empty(),
+                    Value::Arr(a) => !a.is_empty(),
+                    Value::Obj(p) => !p.is_empty(),
+                };
+                if !truthy {
+                    Vec::new()
+                } else {
+                    str_list(v)?
+                }
+            }
+        };
+        let note = match e.get("note") {
+            Some(Value::Str(s)) if !s.is_empty() => format!(" — {}", s),
+            Some(v) => {
+                let truthy = match v {
+                    Value::Null => false,
+                    Value::Bool(b) => *b,
+                    Value::Int(i) => *i != 0,
+                    Value::Float(f) => *f != 0.0,
+                    Value::Str(s) => !s.is_empty(),
+                    Value::Arr(a) => !a.is_empty(),
+                    Value::Obj(p) => !p.is_empty(),
+                };
+                if truthy {
+                    format!(" — {}", v.py_str())
+                } else {
+                    String::new()
+                }
+            }
+            None => String::new(),
+        };
+        if !tests.is_empty() {
+            lines.push(format!("- {} → tes: {}{}", change, tests.join(", "), note));
+        } else {
+            lines.push(format!("- {} → TIDAK ADA TES{}", change, note));
+        }
+    }
+    Ok(lines)
+}
+
+/// `build(spec)` Python — kembalikan teks paket.
+pub fn build(spec: &Value) -> Result<String, String> {
+    let title = spec
+        .get("title")
+        .ok_or("spec tidak punya 'title'")?;
+    let title = match title {
+        Value::Str(s) => s.clone(),
+        _ => return Err("title bukan string".to_string()),
+    };
+    let mut out: Vec<String> = vec![title, "=".repeat(80), String::new()];
+    let rubric_path = spec.get("rubric").and_then(|v| v.as_str());
+    let (rname, rhash) = rubric_sha256(rubric_path)
+        .map_err(|e| format!("rubrik tidak bisa dihitung: {}", e))?;
+    out.push(format!("Rubrik: {} sha256 {}", rname, rhash));
+    out.push(String::new());
+    let context = req_str_list(spec.get("context"))?;
+    for line in &context {
+        out.push(line.clone());
+    }
+    if !context.is_empty() {
+        out.push(String::new());
+    }
+    let mut battery: Vec<String> = match spec.get("battery") {
+        None => Vec::new(),
+        Some(v) => str_list(v)?,
+    };
+    if let Some(bf) = spec.get("battery_file") {
+        let bf_str = bf.py_str();
+        if !bf_str.is_empty() {
+            let text = read_text_strict(&bf_str)?;
+            battery = py_splitlines(&text)
+                .into_iter()
+                .filter(|ln| !py_strip(ln).is_empty())
+                .map(|ln| py_rstrip(&ln).to_string())
+                .collect();
+        }
+    }
+    if !battery.is_empty() {
+        out.push("## ANGKA BATERAI (hasil run langsung, bukan klaim)".to_string());
+        out.extend(battery);
+        out.push(String::new());
+    }
+    let evidence: Vec<Value> = match spec.get("evidence") {
+        None => Vec::new(),
+        Some(Value::Arr(a)) => a.clone(),
+        Some(_) => return Err("evidence bukan daftar".to_string()),
+    };
+    if !evidence.is_empty() {
+        validate_evidence(&evidence)?;
+        out.extend(render_evidence(&evidence));
+        out.push(String::new());
+    }
+    if let Some(ctm) = spec.get("change_test_map") {
+        let truthy = match ctm {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Int(i) => *i != 0,
+            Value::Float(f) => *f != 0.0,
+            Value::Str(s) => !s.is_empty(),
+            Value::Arr(a) => !a.is_empty(),
+            Value::Obj(p) => !p.is_empty(),
+        };
+        if truthy {
+            let entries = match ctm {
+                Value::Arr(a) => a.clone(),
+                _ => return Err("change_test_map bukan daftar".to_string()),
+            };
+            out.extend(render_change_test_map(&entries)?);
+            out.push(String::new());
+        }
+    }
+    let sections: Vec<Value> = match spec.get("sections") {
+        None => Vec::new(),
+        Some(Value::Arr(a)) => a.clone(),
+        Some(_) => return Err("sections bukan daftar".to_string()),
+    };
+    for sec in &sections {
+        let heading = sec.get("heading").and_then(|v| v.as_str());
+        if let Some(h) = heading {
+            if !h.is_empty() {
+                out.push(h.to_string());
+            }
+        } else if let Some(h) = sec.get("heading") {
+            // heading non-string yang truthy: Python append apa adanya,
+            // lalu join gagal (crash) — cerminkan sebagai galat.
+            let truthy = match h {
+                Value::Null => false,
+                Value::Bool(b) => *b,
+                Value::Int(i) => *i != 0,
+                Value::Float(f) => *f != 0.0,
+                Value::Str(s) => !s.is_empty(),
+                Value::Arr(a) => !a.is_empty(),
+                Value::Obj(p) => !p.is_empty(),
+            };
+            if truthy {
+                return Err("heading bukan string".to_string());
+            }
+        }
+        let file = sec
+            .get("file")
+            .ok_or("section tidak punya 'file'")?;
+        let file = match file {
+            Value::Str(s) => s.clone(),
+            _ => return Err("section file bukan string".to_string()),
+        };
+        let start = sec.get("start").and_then(|v| v.as_str());
+        let end = sec.get("end").and_then(|v| v.as_str());
+        out.push(slice_file(&file, start, end)?);
+        out.push(String::new());
+    }
+    let seed = spec.get("conflict_seed").cloned().unwrap_or(Value::Int(0));
+    let conflicts: Vec<Value> = match spec.get("conflicts") {
+        None => Vec::new(),
+        Some(Value::Arr(a)) => a.clone(),
+        Some(_) => return Err("conflicts bukan daftar".to_string()),
+    };
+    if !conflicts.is_empty() {
+        out.push("## KONFLIK TERBUKA — HARUS DIPUTUS JUDGE (jangan dibiarkan menggantung)".to_string());
+        out.push(format!(
+            "(urutan sumber diacak, seed konflik: {} — untuk konflik berstakes tinggi, jalankan 2x dengan seed berbeda; putusan yang berubah ditandai TIDAK_STABIL)",
+            seed.py_str()
+        ));
+        for c in &conflicts {
+            let id = c.get("id").map(|v| v.py_str()).unwrap_or_else(|| "?".to_string());
+            let title_c = c.get("title").map(|v| v.py_str()).unwrap_or_default();
+            out.push(format!("- {}: {}", id, title_c));
+            let sources: Vec<String> = match c.get("sources") {
+                None => Vec::new(),
+                Some(v) => str_list(v)?,
+            };
+            for s in shuffle_sources(&sources, &seed)? {
+                out.push(format!("    sumber: {}", s));
+            }
+            if let Some(note) = c.get("note") {
+                let truthy = match note {
+                    Value::Null => false,
+                    Value::Bool(b) => *b,
+                    Value::Int(i) => *i != 0,
+                    Value::Float(f) => *f != 0.0,
+                    Value::Str(s) => !s.is_empty(),
+                    Value::Arr(a) => !a.is_empty(),
+                    Value::Obj(p) => !p.is_empty(),
+                };
+                if truthy {
+                    out.push(format!("    catatan: {}", note.py_str()));
+                }
+            }
+        }
+        out.push(String::new());
+    }
+    let open_items = req_str_list(spec.get("open_items"))?;
+    if !open_items.is_empty() {
+        out.push("## KONFLIK TERBUKA — HARUS DIPUTUS JUDGE (jangan dibiarkan menggantung)".to_string());
+        out.extend(open_items);
+        out.push(String::new());
+    }
+    let questions = req_str_list(spec.get("questions"))?;
+    if !questions.is_empty() {
+        out.extend(questions);
+        out.push(String::new());
+    }
+    Ok(out.join("\n"))
+}

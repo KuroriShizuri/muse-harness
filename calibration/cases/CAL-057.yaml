@@ -1,0 +1,11 @@
+case_id: CAL-057
+base: jlpt-clean-2026-11
+class: minor
+holdout: true
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Spasi di sekitar pemisah pada sebagian baris data contoh tidak konsisten; nilai tidak berubah."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: VALID
+notes: "Catatan penulis: spasi pada sebagian baris tidak konsisten."

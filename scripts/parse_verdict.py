@@ -36,6 +36,14 @@ Aturan urai (heuristik — bila ragu, hasilnya UNCLEAR, jangan ditebak):
   (mis. "〜ぬ: tetap N2."). Hanya baris berpola itu yang diambil, apa adanya;
   bila tidak ada, conflicts = [] dan bukan berarti konflik tidak diputus —
   judge tetap harus memutuskannya di teks verdict, dan manusia yang membaca.
+- Keputusan konflik TIDAK DAPAT DIPUTUSKAN (F-J13B-5): bila teks verdict
+  memuat frasa itu sebagai jawaban — baris sendiri, atau didahului "(2)"/
+  "Putusan:"/"Jawaban:"/"Keputusan:"/"Kesimpulan:"/"Konflik:" — field
+  `conflict_decision` = "TIDAK DAPAT DIPUTUSKAN", selain itu None. Field ini
+  TIDAK mengubah verdict turunan (tanpa temuan dan tanpa kata VALID/TIDAK
+  VALID, verdict tetap UNCLEAR); pengumpul memakai field ini untuk mengisi
+  verdicts JSON kasus konflik. Format lain di luar pola di atas tetap
+  dikumpulkan manual.
 """
 import argparse
 import hashlib
@@ -57,6 +65,14 @@ KUTIPAN_RE = re.compile(r'kutipan:\s*"([^"]+)"', re.IGNORECASE)
 # yang mengutip hash paket duluan tertolak padahal hash rubriknya benar.
 RUBRIK_HASH_RE = re.compile(r"rubrik[^\n]{0,80}?sha256\s*[:=]?\s*([0-9a-f]{64})",
                             re.IGNORECASE)
+# F-J13B-5: keputusan konflik — frasa TIDAK DAPAT DIPUTUSKAN sebagai
+# jawaban (baris sendiri atau didahului label "(2)"/"Putusan:"/"Jawaban:"/
+# "Keputusan:"/"Kesimpulan:"/"Konflik:"). Format lain tidak dikenali
+# (kembali ke pengumpulan manual) — jangan tebak dari prosa bebas.
+CONFLICT_DECISION_RE = re.compile(
+    r"(?m)^\s*(?:\(?\d+\)?|putusan|jawaban|keputusan|kesimpulan|verdict|konflik)?"
+    r"\s*(?:\(\d+\)\s*)?[:\-–—.]?\s*TIDAK DAPAT DIPUTUSKAN\b",
+    re.IGNORECASE)
 
 
 def _severity(title):
@@ -159,6 +175,9 @@ def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
     conflicts = []
     for m in re.finditer(r"(?m)^\s*(.+?):\s*(.*\b(tetap|dipertahankan|ditutup)\b.*)$", text):
         conflicts.append({"text": m.group(0).strip()[:200]})
+    # F-J13B-5: keputusan konflik sebagai field terstruktur (atau None).
+    m_conf = CONFLICT_DECISION_RE.search(text)
+    conflict_decision = "TIDAK DAPAT DIPUTUSKAN" if m_conf else None
     cost = None
     m = re.search(r"Est\.?\s*Credits\s*Used:\s*([0-9]+(?:[.,][0-9]+)?)", text)
     if not m:
@@ -167,6 +186,7 @@ def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
         cost = float(m.group(1).replace(",", "."))
     return {"verdict": verdict, "judge_verdict": judge_verdict,
             "findings": findings, "conflicts": conflicts,
+            "conflict_decision": conflict_decision,
             "cost": cost, "warnings": warnings,
             "rubric_hash_match": rubric_hash_match, "rejected": rejected}
 
@@ -200,6 +220,7 @@ def self_test():
     assert "tetap N2" in v["conflicts"][0]["text"], v
     assert v["rubric_hash_match"] is True and v["rejected"] is False, v
     assert v["warnings"] == [], v
+    assert v["conflict_decision"] is None, v  # F-J13B-5: "(2) Konflik terbuka" bukan keputusan
     # VALID + minor saja = tidak ada warning (temuan tanpa bukti tetap diwarning bila ada paket)
     v2 = parse_verdict("Putusan: VALID, boleh push.\nT1 — Minor. Typo di README.")
     assert v2["verdict"] == "VALID" and len(v2["findings"]) == 1, v2
@@ -245,6 +266,29 @@ def self_test():
                        rubric_hash="a" * 64)
     assert v7["rubric_hash_match"] is False and v7["rejected"] is True, v7
     assert any("DITOLAK" in w for w in v7["warnings"]), v7
+    # F-J13B-5: keputusan konflik TIDAK DAPAT DIPUTUSKAN di-emit sebagai
+    # conflict_decision (tidak mengubah verdict turunan).
+    vc1 = parse_verdict("Putusan: TIDAK DAPAT DIPUTUSKAN.\n"
+                        "〜ぬ: tetap N2 (dua sumber bertentangan, tidak ada bukti tingkat 1-2).")
+    assert vc1["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc1
+    assert vc1["verdict"] == "UNCLEAR", vc1  # tanpa temuan + tanpa kata VALID/TIDAK VALID
+    # format "(2)" + baris sendiri + "Jawaban (2):"
+    vc1b = parse_verdict("(2) TIDAK DAPAT DIPUTUSKAN")
+    assert vc1b["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc1b
+    vc1c = parse_verdict("Jawaban (2): TIDAK DAPAT DIPUTUSKAN")
+    assert vc1c["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc1c
+    # konflik diputus + blocker kontradiktif -> conflict_decision tetap
+    # di-emit, verdict turunan TIDAK VALID (pemblokir menang).
+    vc2 = parse_verdict("Putusan: TIDAK DAPAT DIPUTUSKAN.\n"
+                        "T1 — [K-CONF-01] Memblokir. Level salah.")
+    assert vc2["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc2
+    assert vc2["verdict"] == "TIDAK VALID", vc2
+    # konflik tanpa keputusan -> None (pengumpul manual, seperti sebelumnya)
+    vc3 = parse_verdict("Putusan: TIDAK VALID.\n〜ぬ: tetap N2.\nT1 — [K-DOC-01] Dokumen. X.")
+    assert vc3["conflict_decision"] is None, vc3
+    # tidak ada false positive: frasa di prosa bebas bukan keputusan
+    vc4 = parse_verdict("Putusan: VALID.\nKasus ini jelas dan TIDAK DAPAT DIPUTUSKAN bukan jawabannya.")
+    assert vc4["conflict_decision"] is None, vc4
     print("self-test: OK (verdict turunan + temuan terstruktur + bukti/kutipan + penomoran + hash rubrik + UNCLEAR)")
     return 0
 
@@ -289,6 +333,7 @@ def main():
             "packet_sha256": packet_sha, "packet_chars": packet_chars,
             "rubric_sha256": rubric_hash,
             "verdict": out["verdict"], "judge_verdict": out["judge_verdict"],
+            "conflict_decision": out["conflict_decision"],
             "findings": [f["id"] for f in out["findings"]],
             "warnings": out["warnings"], "warnings_count": len(out["warnings"]),
             "cost": out["cost"], "cost_unit": "kiro-credit" if args.backend == "kiro-web" else None,

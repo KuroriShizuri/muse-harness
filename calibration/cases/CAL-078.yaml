@@ -1,0 +1,11 @@
+case_id: CAL-078
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: docs/usage.md
+  summary: "Satu contoh penggunaan yang benar ditambahkan ke dokumen; contoh lama tidak berubah."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu contoh benar ditambahkan."

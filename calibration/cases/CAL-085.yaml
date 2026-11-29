@@ -1,0 +1,11 @@
+case_id: CAL-085
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Spasi di sekitar operator pada satu skrip ditambahkan; perilaku tidak berubah."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: spasi di sekitar operator ditambahkan."

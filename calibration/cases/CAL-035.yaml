@@ -1,0 +1,15 @@
+case_id: CAL-035
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: true
+patch:
+  file: jlpt/SKILL.md
+  summary: "Permintaan yang menyebut level sekaligus naturalness masuk ke jalur level saja; naturalness tidak pernah dicek."
+  locus: jlpt/SKILL.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: jlpt/SKILL.md
+notes: "Catatan penulis: permintaan gabungan hanya menjalani satu cabang."

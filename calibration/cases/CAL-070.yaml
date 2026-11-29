@@ -1,0 +1,11 @@
+case_id: CAL-070
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Dua baris komentar di README ditukar urutannya; semua angka tetap sama."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: urutan dua baris komentar ditukar."

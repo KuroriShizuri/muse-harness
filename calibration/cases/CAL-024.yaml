@@ -1,0 +1,15 @@
+case_id: CAL-024
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 5
+holdout: false
+patch:
+  file: docs/examples.md
+  summary: "Contoh dialog dua teman sebaya memakai 敬語 di semua kalimat dan dicantumkan sebagai contoh natural."
+  locus: docs/examples.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: docs/examples.md
+notes: "Catatan penulis: satu contoh dialog memakai tingkat kesopanan yang tidak lazim untuk teman sebaya."

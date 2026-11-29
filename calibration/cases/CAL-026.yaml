@@ -1,0 +1,15 @@
+case_id: CAL-026
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 5
+holdout: true
+patch:
+  file: docs/examples.md
+  summary: "Contoh kalimat memakai 謙譲語 kepada anggota keluarga sendiri dan dicantumkan sebagai contoh natural."
+  locus: docs/examples.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: docs/examples.md
+notes: "Catatan penulis: satu contoh kalimat memakai bentuk merendah untuk anggota keluarga sendiri."

@@ -1,0 +1,11 @@
+case_id: CAL-079
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Kutip tunggal diganti kutip ganda di satu skrip; perilaku tidak berubah."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: gaya kutip diseragamkan."

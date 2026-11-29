@@ -1,0 +1,15 @@
+case_id: CAL-022
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: true
+patch:
+  file: jlpt/data/vocab-index-n5.csv
+  summary: "Satu entri kosakata level N3 tercatat sebagai N5 di indeks ringkas N5; baris yang sama di indeks gabungan menulis N3."
+  locus: jlpt/data/vocab-index-n5.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-index-n5.csv
+notes: "Catatan penulis: satu entri tercatat berbeda antara indeks ringkas dan indeks gabungan."

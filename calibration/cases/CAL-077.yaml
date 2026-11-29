@@ -1,0 +1,11 @@
+case_id: CAL-077
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: docs/patterns.md
+  summary: "Typo di satu komentar dokumen diperbaiki; semua angka tetap sama."
+  locus: docs/patterns.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu typo di komentar diperbaiki."

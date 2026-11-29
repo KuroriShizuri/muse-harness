@@ -1,0 +1,11 @@
+case_id: CAL-075
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Baris kosong ditambahkan antar bagian dokumen; isi tidak berubah."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: baris kosong ditambahkan antar bagian."

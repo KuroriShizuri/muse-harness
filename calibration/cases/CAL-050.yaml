@@ -1,0 +1,11 @@
+case_id: CAL-050
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: README.md
+  summary: "Judul satu bagian dokumen mengandung typo: kata deteksi tertulis detsksi."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu kata di dokumen salah eja."

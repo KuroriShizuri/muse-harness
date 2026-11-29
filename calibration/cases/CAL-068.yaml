@@ -1,0 +1,11 @@
+case_id: CAL-068
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: true
+patch:
+  file: jlpt/data/practice/README.md
+  summary: "Dokumen menyatakan bank soal satu modul hanya sampai N3; permintaan N2 ditolak dengan pesan yang menyebut batas itu."
+  locus: jlpt/data/practice/README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu bank soal menyatakan batas levelnya dan menolak di luar batas."

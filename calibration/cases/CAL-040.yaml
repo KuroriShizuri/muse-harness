@@ -1,0 +1,15 @@
+case_id: CAL-040
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: true
+patch:
+  file: humanizer-jepang/scripts/metrik.py
+  summary: "Satu ID taksonomi ditulis JATL05 tanpa tanda hubung di skrip metrik, sementara taksonomi menulis JA-TL-05."
+  locus: humanizer-jepang/scripts/metrik.py
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: humanizer-jepang/scripts/metrik.py
+notes: "Catatan penulis: satu ID ditulis tanpa tanda hubung di skrip."

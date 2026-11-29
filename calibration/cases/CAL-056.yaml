@@ -1,0 +1,11 @@
+case_id: CAL-056
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Satu komentar kode menyebut perilaku lama yang sudah diubah; kode di bawahnya sudah benar."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu komentar menyebut perilaku lama."

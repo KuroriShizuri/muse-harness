@@ -1,0 +1,669 @@
+//! Port `parse_verdict.py` v1.2: urai teks verdict jadi JSON terstruktur
+//! (verdict DITURUNKAN dari jumlah pemblokir, bukan dari kata judge),
+//! + pencatatan run ke runs/runs.jsonl.
+//!
+//! Perilaku yang dipertahankan persis: aturan UNCLEAR (judge TIDAK VALID
+//! tanpa pemblokir), urutan peringatan, jangkar hash rubrik ke baris
+//! "rubrik" (F-J12-4), temuan ter-indentasi (F-J12-5), dedup bukti
+//! menjaga urutan kemunculan pertama.
+
+use crate::json::Value;
+use crate::pystr::{py_is_space, py_is_word_char, py_lower, py_repr_str, py_strip, py_upper};
+use crate::regexlite::find_sub_ci;
+use crate::sha256::sha256_hex;
+use crate::yaml;
+use std::path::PathBuf;
+
+fn severity(title: &str) -> &'static str {
+    let low = py_lower(title);
+    if low.contains("pemblokir") || low.contains("memblokir") {
+        "pemblokir"
+    } else if low.contains("dokumen") {
+        "dokumen"
+    } else if low.contains("minor") {
+        "minor"
+    } else {
+        "tidak-diketahui"
+    }
+}
+
+/// `T\d+` + pemisah — F-J12-5: spasi awal baris diizinkan.
+fn parse_finding_line(line: &str) -> Option<(String, String)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() && py_is_space(chars[i]) {
+        i += 1;
+    }
+    let t_start = i;
+    if i >= chars.len() || chars[i] != 'T' {
+        return None;
+    }
+    i += 1;
+    let d_start = i;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == d_start {
+        return None;
+    }
+    let id: String = chars[t_start..i].iter().collect();
+    while i < chars.len() && py_is_space(chars[i]) {
+        i += 1;
+    }
+    if i >= chars.len() || !matches!(chars[i], '\u{2014}' | '\u{2013}' | '-' | '.' | ':') {
+        return None;
+    }
+    i += 1;
+    let rest_chars = &chars[i..];
+    if rest_chars.is_empty() {
+        return None;
+    }
+    let rest: String = rest_chars.iter().collect();
+    let rest = py_strip(&rest).to_string();
+    Some((id, rest))
+}
+
+/// `findall` untuk `\b(K-[A-Z]+-\d+)\b` / `\b(EV-\d+)\b` (non-overlapping,
+/// kiri ke kanan; \d ASCII — divergensi mikroskopis vs Python \d Unicode,
+/// dicatat di manifest).
+fn find_tokens(rest: &str, prefix: &str) -> Vec<String> {
+    let chars: Vec<char> = rest.chars().collect();
+    let p: Vec<char> = prefix.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let mut matched: Option<usize> = None;
+        if i + p.len() <= chars.len()
+            && chars[i..i + p.len()] == p[..]
+            && (i == 0 || !py_is_word_char(chars[i - 1]))
+        {
+            let mut j = i + p.len();
+            if prefix == "K-" {
+                let a_start = j;
+                while j < chars.len() && chars[j].is_ascii_uppercase() {
+                    j += 1;
+                }
+                if j > a_start && j < chars.len() && chars[j] == '-' {
+                    j += 1;
+                    let d_start = j;
+                    while j < chars.len() && chars[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if j > d_start {
+                        matched = Some(j);
+                    }
+                }
+            } else {
+                // EV-
+                let d_start = j;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > d_start {
+                    matched = Some(j);
+                }
+            }
+            if let Some(end) = matched {
+                if end < chars.len() && py_is_word_char(chars[end]) {
+                    matched = None;
+                }
+            }
+        }
+        if let Some(end) = matched {
+            out.push(chars[i..end].iter().collect());
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// `kutipan:\s*"([^"]+)"` (IGNORECASE) pada `rest`.
+fn find_kutipan(rest: &str) -> Option<String> {
+    let chars: Vec<char> = rest.chars().collect();
+    let needle: Vec<char> = "kutipan".chars().collect();
+    let mut i = 0usize;
+    while i + needle.len() <= chars.len() {
+        let mut ok = true;
+        for k in 0..needle.len() {
+            if chars[i + k].to_lowercase().collect::<Vec<char>>()
+                != needle[k].to_lowercase().collect::<Vec<char>>()
+            {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            let mut j = i + needle.len();
+            if j < chars.len() && chars[j] == ':' {
+                j += 1;
+                while j < chars.len() && py_is_space(chars[j]) {
+                    j += 1;
+                }
+                if j < chars.len() && chars[j] == '"' {
+                    let start = j + 1;
+                    let mut k = start;
+                    while k < chars.len() && chars[k] != '"' {
+                        k += 1;
+                    }
+                    if k < chars.len() && k > start {
+                        return Some(chars[start..k].iter().collect());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `rubrik[^\n]{0,80}?sha256\s*[:=]?\s*([0-9a-f]{64})` (IGNORECASE).
+/// Mengembalikan 64 hex pertama yang cocok (F-J12-4).
+fn find_rubrik_hash(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos = 0usize;
+    while pos + 6 <= chars.len() {
+        if find_sub_ci(&chars[pos..].iter().collect::<String>(), "rubrik") == Some(0) {
+            // "rubrik" cocok di pos (case-insensitive).
+            let after = pos + 6;
+            for gap in 0..=80usize {
+                if after + gap > chars.len() {
+                    break;
+                }
+                let gap_chars = &chars[after..after + gap];
+                if gap_chars.contains(&'\n') {
+                    break;
+                }
+                let s_pos = after + gap;
+                if s_pos + 6 <= chars.len()
+                    && chars[s_pos..s_pos + 6]
+                        .iter()
+                        .collect::<String>()
+                        .eq_ignore_ascii_case("sha256")
+                {
+                    let mut j = s_pos + 6;
+                    while j < chars.len() && py_is_space(chars[j]) {
+                        j += 1;
+                    }
+                    if j < chars.len() && (chars[j] == ':' || chars[j] == '=') {
+                        j += 1;
+                    }
+                    while j < chars.len() && py_is_space(chars[j]) {
+                        j += 1;
+                    }
+                    if j + 64 <= chars.len()
+                        && chars[j..j + 64].iter().all(|c| c.is_ascii_hexdigit())
+                    {
+                        return Some(chars[j..j + 64].iter().collect());
+                    }
+                }
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
+fn contains_decision_word(rest: &str) -> bool {
+    let chars: Vec<char> = rest.chars().collect();
+    for word in ["tetap", "dipertahankan", "ditutup"] {
+        let w: Vec<char> = word.chars().collect();
+        let mut i = 0usize;
+        while i + w.len() <= chars.len() {
+            if chars[i..i + w.len()] == w[..]
+                && (i == 0 || !py_is_word_char(chars[i - 1]))
+                && (i + w.len() >= chars.len() || !py_is_word_char(chars[i + w.len()]))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Baris konflik: `^\s*(.+?):\s*(.*\b(tetap|dipertahankan|ditutup)\b.*)$`.
+fn parse_conflict_line(line: &str) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() && py_is_space(chars[i]) {
+        i += 1;
+    }
+    // (.+?) malas: coba tiap ':' dari yang terpendek.
+    for colon in (i + 1)..chars.len() {
+        if chars[colon] != ':' {
+            continue;
+        }
+        let mut j = colon + 1;
+        while j < chars.len() && py_is_space(chars[j]) {
+            j += 1;
+        }
+        let rest: String = chars[j..].iter().collect();
+        if contains_decision_word(&rest) {
+            return Some(py_strip(line).chars().take(200).collect());
+        }
+    }
+    None
+}
+
+/// Keputusan konflik F-J13B-5 (port v1.3) — cerminan regex Python:
+/// `(?m)^\s*(?:\(?\d+\)?|putusan|jawaban|keputusan|kesimpulan|verdict|konflik)?`
+/// `\s*(?:\(\d+\)\s*)?[:\-–—.]?\s*TIDAK DAPAT DIPUTUSKAN\b` (IGNORECASE).
+/// Label/penomoran/pemisah opsional; frasa harus di awal baris (setelah
+/// label) — prosa bebas yang menyebut frasa di tengah kalimat TIDAK
+/// dihitung. Dipakai per baris; True bila satu baris cocok.
+fn line_is_conflict_decision(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+    while i < n && py_is_space(chars[i]) {
+        i += 1;
+    }
+    // Label opsional: \(?\d+\)?  atau kata label.
+    let mut j = i;
+    if j < n && chars[j] == '(' {
+        j += 1;
+    }
+    let ds = j;
+    while j < n && chars[j].is_ascii_digit() {
+        j += 1;
+    }
+    if j > ds {
+        if j < n && chars[j] == ')' {
+            j += 1;
+        }
+        i = j;
+    } else {
+        for w in ["putusan", "jawaban", "keputusan", "kesimpulan", "verdict", "konflik"] {
+            let wc: Vec<char> = w.chars().collect();
+            if i + wc.len() <= n && chars[i..i + wc.len()] == wc[..] {
+                i += wc.len();
+                break;
+            }
+        }
+    }
+    // (?:\(\d+\)\s*)? — penomoran dalam kurung, lengkap dengan ')'.
+    let mut j = i;
+    if j < n && chars[j] == '(' {
+        let mut k = j + 1;
+        while k < n && chars[k].is_ascii_digit() {
+            k += 1;
+        }
+        if k > j + 1 && k < n && chars[k] == ')' {
+            j = k + 1;
+            while j < n && py_is_space(chars[j]) {
+                j += 1;
+            }
+            i = j;
+        }
+    }
+    // [:\-–—.]? — pemisah opsional.
+    if i < n && (chars[i] == ':' || chars[i] == '-' || chars[i] == '–' || chars[i] == '—' || chars[i] == '.') {
+        i += 1;
+    }
+    while i < n && py_is_space(chars[i]) {
+        i += 1;
+    }
+    // Frasa + \b.
+    let phrase: Vec<char> = "tidak dapat diputuskan".chars().collect();
+    if i + phrase.len() > n || chars[i..i + phrase.len()] != phrase[..] {
+        return false;
+    }
+    let end = i + phrase.len();
+    if end < n && py_is_word_char(chars[end]) {
+        return false;
+    }
+    true
+}
+
+fn conflict_decision(text: &str) -> Option<&'static str> {
+    for line in text.split('\n') {
+        if line_is_conflict_decision(line) {
+            return Some("TIDAK DAPAT DIPUTUSKAN");
+        }
+    }
+    None
+}
+
+/// `Est\.?\s*Credits\s*Used:\s*([0-9]+(?:[.,][0-9]+)?)` (case-sensitive),
+/// lalu `([0-9]+(?:[.,][0-9]+)?)\s*kredit` (IGNORECASE).
+fn parse_cost(text: &str) -> Option<f64> {
+    let chars: Vec<char> = text.chars().collect();
+    // Pola 1.
+    let mut i = 0usize;
+    while i + 3 <= chars.len() {
+        if chars[i] == 'E' && chars[i + 1] == 's' && chars[i + 2] == 't' {
+            let mut j = i + 3;
+            if j < chars.len() && chars[j] == '.' {
+                j += 1;
+            }
+            while j < chars.len() && py_is_space(chars[j]) {
+                j += 1;
+            }
+            if j + 7 <= chars.len() && chars[j..j + 7].iter().collect::<String>() == "Credits" {
+                j += 7;
+                while j < chars.len() && py_is_space(chars[j]) {
+                    j += 1;
+                }
+                if j + 5 <= chars.len() && chars[j..j + 5].iter().collect::<String>() == "Used:" {
+                    j += 5;
+                    while j < chars.len() && py_is_space(chars[j]) {
+                        j += 1;
+                    }
+                    if let Some((num, _)) = parse_number_at(&chars, j) {
+                        return num_str_to_float(&num);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    // Pola 2.
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            if let Some((num, end)) = parse_number_at(&chars, i) {
+                let mut j = end;
+                while j < chars.len() && py_is_space(chars[j]) {
+                    j += 1;
+                }
+                if j + 6 <= chars.len()
+                    && chars[j..j + 6].iter().collect::<String>().eq_ignore_ascii_case("kredit")
+                {
+                    return num_str_to_float(&num);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_number_at(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let mut j = start;
+    while j < chars.len() && chars[j].is_ascii_digit() {
+        j += 1;
+    }
+    if j == start {
+        return None;
+    }
+    if j + 1 < chars.len() && (chars[j] == ',' || chars[j] == '.') && chars[j + 1].is_ascii_digit() {
+        j += 1;
+        while j < chars.len() && chars[j].is_ascii_digit() {
+            j += 1;
+        }
+    }
+    Some((chars[start..j].iter().collect(), j))
+}
+
+fn num_str_to_float(num: &str) -> Option<f64> {
+    num.replace(',', ".").parse::<f64>().ok()
+}
+
+fn dedup_keep_order(items: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for it in items {
+        if !out.contains(&it) {
+            out.push(it);
+        }
+    }
+    out
+}
+
+/// `parse_verdict(text, packet_text, rubric_hash, criteria_ids)` Python.
+pub fn parse_verdict(
+    text: &str,
+    packet_text: Option<&str>,
+    rubric_hash: Option<&str>,
+    criteria_ids: Option<&Vec<String>>,
+) -> Value {
+    let upper = py_upper(text);
+    let judge_verdict: Option<&'static str> = if upper.contains("TIDAK VALID") {
+        Some("TIDAK VALID")
+    } else if {
+        // \bVALID\b pada teks upper
+        let chars: Vec<char> = upper.chars().collect();
+        let mut found = false;
+        let mut i = 0usize;
+        while i + 5 <= chars.len() {
+            if chars[i..i + 5].iter().collect::<String>() == "VALID"
+                && (i == 0 || !py_is_word_char(chars[i - 1]))
+                && (i + 5 >= chars.len() || !py_is_word_char(chars[i + 5]))
+            {
+                found = true;
+                break;
+            }
+            i += 1;
+        }
+        found
+    } {
+        Some("VALID")
+    } else {
+        None
+    };
+
+    let mut findings: Vec<Value> = Vec::new();
+    for line in text.split('\n') {
+        if let Some((fid, rest)) = parse_finding_line(line) {
+            let krit = find_tokens(&rest, "K-");
+            let bukti = find_tokens(&rest, "EV-");
+            let kut = find_kutipan(&rest);
+            let title: String = rest.chars().take(200).collect();
+            findings.push(Value::Obj(vec![
+                ("id".to_string(), Value::Str(fid)),
+                ("severity".to_string(), Value::Str(severity(&rest).to_string())),
+                ("title".to_string(), Value::Str(title)),
+                (
+                    "kriteria_id".to_string(),
+                    match krit.first() {
+                        Some(k) => Value::Str(k.clone()),
+                        None => Value::Null,
+                    },
+                ),
+                (
+                    "bukti_ids".to_string(),
+                    Value::Arr(dedup_keep_order(bukti).into_iter().map(Value::Str).collect()),
+                ),
+                (
+                    "kutipan".to_string(),
+                    match kut {
+                        Some(k) => Value::Str(k),
+                        None => Value::Null,
+                    },
+                ),
+            ]));
+        }
+    }
+    // Hapus duplikat id (pakai kemunculan pertama).
+    let mut seen: Vec<String> = Vec::new();
+    let mut uniq: Vec<Value> = Vec::new();
+    for f in findings {
+        let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !seen.contains(&id) {
+            seen.push(id);
+            uniq.push(f);
+        }
+    }
+    findings = uniq;
+
+    let has_blocker = findings
+        .iter()
+        .any(|f| matches!(f.get("severity"), Some(Value::Str(s)) if s == "pemblokir"));
+    let verdict: &'static str = if has_blocker {
+        "TIDAK VALID"
+    } else if judge_verdict == Some("TIDAK VALID") {
+        "UNCLEAR"
+    } else if judge_verdict == Some("VALID") {
+        "VALID"
+    } else if findings.is_empty() {
+        "UNCLEAR"
+    } else {
+        "VALID"
+    };
+
+    let mut warnings: Vec<String> = Vec::new();
+    if verdict == "UNCLEAR" {
+        if judge_verdict == Some("TIDAK VALID") {
+            warnings.push("judge menulis TIDAK VALID tanpa satu pun temuan pemblokir — kontradiksi, periksa manual".to_string());
+        } else {
+            warnings.push("tidak ada kata VALID/TIDAK VALID yang jelas — periksa manual".to_string());
+        }
+    }
+    if let Some(jv) = judge_verdict {
+        if jv != verdict && verdict != "UNCLEAR" {
+            warnings.push(format!(
+                "verdict judge ({}) diabaikan; verdict diturunkan dari temuan: {}",
+                jv, verdict
+            ));
+        }
+    }
+    let expected: Vec<String> = (1..=findings.len()).map(|i| format!("T{}", i)).collect();
+    let actual: Vec<String> = findings
+        .iter()
+        .map(|f| f.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string())
+        .collect();
+    if actual != expected {
+        warnings.push("penomoran temuan tidak berurutan T1..Tn (ada lompat/duplikat) — periksa manual".to_string());
+    }
+    if let Some(ids) = criteria_ids {
+        for f in &findings {
+            if let Some(Value::Str(k)) = f.get("kriteria_id") {
+                if !ids.contains(k) {
+                    warnings.push(format!(
+                        "{} merujuk kriteria tidak dikenal: {}",
+                        f.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+                        k
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(pkt) = packet_text {
+        let known_ev: Vec<String> = find_tokens(pkt, "EV-");
+        for f in &findings {
+            let bukti_ids: Vec<String> = match f.get("bukti_ids") {
+                Some(Value::Arr(a)) => a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
+                _ => Vec::new(),
+            };
+            let fid = f.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if bukti_ids.is_empty() {
+                warnings.push(format!(
+                    "{} tanpa bukti_ids — peringatan keras, wajib ditinjau manusia",
+                    fid
+                ));
+            } else {
+                let bad: Vec<String> = bukti_ids
+                    .iter()
+                    .filter(|b| !known_ev.contains(b))
+                    .cloned()
+                    .collect();
+                if !bad.is_empty() {
+                    warnings.push(format!(
+                        "{} merujuk bukti tidak dikenal: {}",
+                        fid,
+                        bad.join(", ")
+                    ));
+                }
+            }
+            if let Some(Value::Str(kut)) = f.get("kutipan") {
+                if !pkt.contains(kut.as_str()) {
+                    warnings.push(format!("{} kutipan tidak ditemukan verbatim di paket", fid));
+                }
+            }
+        }
+    }
+    let mut rubric_hash_match: Option<bool> = None;
+    let mut rejected = false;
+    if let Some(rh) = rubric_hash {
+        if let Some(m) = find_rubrik_hash(text) {
+            let ok = m.to_lowercase() == rh.to_lowercase();
+            rubric_hash_match = Some(ok);
+            if !ok {
+                rejected = true;
+                warnings.push("hash rubrik tidak cocok — verdict DITOLAK, ulangi dengan rubrik benar".to_string());
+            }
+        }
+    }
+
+    let mut conflicts: Vec<Value> = Vec::new();
+    for line in text.split('\n') {
+        if let Some(t) = parse_conflict_line(line) {
+            conflicts.push(Value::Obj(vec![("text".to_string(), Value::Str(t))]));
+        }
+    }
+    let cost = parse_cost(text);
+    let decision = conflict_decision(text);
+
+    Value::Obj(vec![
+        ("verdict".to_string(), Value::Str(verdict.to_string())),
+        (
+            "judge_verdict".to_string(),
+            match judge_verdict {
+                Some(j) => Value::Str(j.to_string()),
+                None => Value::Null,
+            },
+        ),
+        ("findings".to_string(), Value::Arr(findings)),
+        ("conflicts".to_string(), Value::Arr(conflicts)),
+        (
+            "conflict_decision".to_string(),
+            match decision {
+                Some(d) => Value::Str(d.to_string()),
+                None => Value::Null,
+            },
+        ),
+        (
+            "cost".to_string(),
+            match cost {
+                Some(c) => Value::Float(c),
+                None => Value::Null,
+            },
+        ),
+        (
+            "warnings".to_string(),
+            Value::Arr(warnings.into_iter().map(Value::Str).collect()),
+        ),
+        (
+            "rubric_hash_match".to_string(),
+            match rubric_hash_match {
+                Some(b) => Value::Bool(b),
+                None => Value::Null,
+            },
+        ),
+        ("rejected".to_string(), Value::Bool(rejected)),
+    ])
+}
+
+/// `load_rubric(path)` Python: (sha256 berkas, {id kriteria}).
+pub fn load_rubric(path: &str) -> Result<(String, Vec<String>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("tidak bisa membaca {}: {}", path, e))?;
+    let hash = sha256_hex(&bytes);
+    let text = String::from_utf8(bytes).map_err(|_| format!("{} bukan UTF-8 valid", path))?;
+    let data = yaml::load(&text)?;
+    let criteria = data
+        .get("criteria")
+        .ok_or("rubrik tidak punya 'criteria'")?;
+    let arr = criteria
+        .as_arr()
+        .ok_or("'criteria' bukan daftar")?;
+    let mut ids: Vec<String> = Vec::new();
+    for c in arr {
+        let id = c
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or("entri criteria tanpa 'id'")?;
+        ids.push(id.to_string());
+    }
+    Ok((hash, ids))
+}
+
+/// Path log runs.jsonl (di samping skill root).
+pub fn log_path(skill_root: &std::path::Path) -> PathBuf {
+    skill_root.join("runs").join("runs.jsonl")
+}
+
+pub fn _unused(_s: &str) {
+    let _ = py_repr_str(_s);
+}

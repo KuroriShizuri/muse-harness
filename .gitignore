@@ -1,0 +1,6 @@
+# Artefak build & bytecode — diregenerasi setiap run tes, jangan ikut rilis.
+# (F-02, merge v1.3: target/ + __pycache__ + SKILL.md.orig sempat ada di pohon.)
+target/
+__pycache__/
+*.pyc
+*.orig

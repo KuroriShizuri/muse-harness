@@ -1,0 +1,14 @@
+case_id: CAL-049
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: true
+patch:
+  file: README.md
+  summary: "README menulis perintah menjalankan tes yang sudah tidak ada sehingga perintah gagal."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Catatan penulis: satu perintah di dokumen sudah tidak ada."

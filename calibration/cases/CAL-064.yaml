@@ -1,0 +1,11 @@
+case_id: CAL-064
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: test-summary.txt
+  summary: "Satu tes flaky di-skip dengan tautan issue; kode yang dicakup tes itu tidak berubah di ronde ini."
+  locus: test-summary.txt
+expect:
+  verdict: VALID
+notes: "Catatan penulis: satu tes di-skip dengan tautan issue pada kode yang tidak berubah."

@@ -1,0 +1,11 @@
+case_id: CAL-076
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Pemformatan spasi satu tabel markdown dirapikan; isi sel tidak berubah."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Catatan penulis: spasi tabel dirapikan."
