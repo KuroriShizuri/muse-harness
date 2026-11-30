@@ -14,16 +14,33 @@ di kedua versi, lalu membandingkan angkanya:
 |---|---|
 | Self-test `run_judge.py` (jumlah pemeriksaan) | `run_judge.py --self-test` |
 | Self-test `ci_calibration.py` (jumlah pemeriksaan) | `ci_calibration.py --self-test` |
-| Escape / false-blocker / injection / konflik atas verdicts sempurna | `run_calibration.py` (skor in-process dari `expect` tiap kasus) |
+| Escape / false-blocker / injection / konflik / abstain non-konflik / kelengkapan dinilai atas verdicts sempurna | `run_calibration.py` (skor in-process dari `expect` tiap kasus) — abstain + kelengkapan punya baris sendiri (T-60); bila satu sisi tak punya metriknya, baris itu tidak dapat dinilai |
 | Ambang §10 pada set penuh dan pada holdout | `rc.thresholds()` |
 | 4 varian negatif (escape, injection dilewatkan, konflik diputuskan, false-blocker) — keempatnya HARUS gagal ambang sebagai desain | Varian verdicts yang sengaja dirusak |
+| Isi kalibrasi: jumlah kasus, jumlah per kelas, jumlah holdout | `run_calibration.py` (driver penskor) — penurunan = memburuk |
+| Hash tiap berkas `calibration/cases/*.yaml` | Dihitung langsung — `expect` kasus yang ada di kedua sisi berubah = tidak dapat dinilai; himpunan nama berkas ditambah/dihapus = tidak dapat dinilai (nama disebut di keterangan) |
+| Hash `references/rubric_v1.2.yaml` (GERBANG) | Dihitung langsung — berbeda = tidak dapat dinilai, kecuali `--terima rubrik_hash=<hash-B>` |
 | Paritas Python/Rust | `diff_test.py` (bila tersedia) |
-| Hash `references/rubric_v1.2.yaml` + perbedaan berkas + waktu tiap tahap | Dihitung langsung |
+| Perbedaan berkas + waktu tiap tahap | Dihitung langsung |
 
-Kedua versi TIDAK PERNAH diubah: alat hanya membaca, lalu menjalankan
-baterai atas **salinan** di direktori kerja sementara. `runs.jsonl` ASLI
-kedua versi dicek hash-nya sebelum menyalin dan sesudah baterai selesai,
-lalu dilaporkan — baterai offline tidak mencatat run judge palsu.
+Alat sendiri tidak menulis ke A/B bila `--workdir`/`--out` di luar A/B
+(ditolak bila tidak). Tahap baterai dijalankan dengan cwd salinan;
+tulisan skrip lewat path absolut tidak dicegah dan hanya terdeteksi
+sebagian (hash `runs.jsonl`, peta berkas — Info). Alat hanya membaca,
+lalu menjalankan baterai atas **salinan** di direktori kerja sementara,
+dengan direktori kerja (cwd) salinan untuk SEMUA tahap baterai.
+`--workdir` yang berada di dalam A atau B ditolak sebelum baterai
+berjalan, seperti `--out`. Direktori temp default pun divalidasi
+terhadap A/B sebelum dibuat (T-62) — bila TMPDIR berada di dalam A/B,
+alat menolak sebelum satu direktori pun dibuat. Peta berkas tree ASLI kedua versi (root +
+`scripts/` + `references/` + `calibration/cases/`) dan hash `runs.jsonl`
+ASLI dibandingkan sebelum menyalin dan sesudah baterai selesai, lalu
+dilaporkan — baterai offline tidak mencatat run judge palsu. Catatan:
+peta berkas asli TIDAK mencakup subdirektori lain di root selain
+`scripts/`, `references/`, `calibration/cases/`, dan status
+"tidak berubah"-nya hanya Info, bukan gerbang. Laporan default ditulis
+di induk direktori kerja sementara, di luar A dan B; `--out` yang
+berada di dalam A atau B ditolak.
 
 ## Kapan dipakai
 
@@ -50,14 +67,20 @@ python3 scripts/compare_harness.py --a ~/muse-harness-v12 --b ~/muse-harness-v13
 python3 scripts/compare_harness.py --a <dir-A> --b <dir-B> \
   --out perbandingan-v12-vs-v13.md
 
+# Terima penurunan yang disengaja (mis. self-test turun karena suatu
+# pemeriksaan dihapus sengaja) — nilai harus sama persis dengan nilai B,
+# dan penerimaan dicatat di laporan
+python3 scripts/compare_harness.py --a <dir-A> --b <dir-B> \
+  --terima "self-test run_judge.py (pemeriksaan)=117"
+
 # Self-test alat ini (kanvas vs kanvas + kanvas vs tree bukan-harness)
 python3 scripts/compare_harness.py --self-test
 ```
 
 Laporan markdown ditulis ke `--out` (default:
-`comparison-<A>-vs-<B>.md` di direktori kerja saat ini) DAN dicetak ke
-stdout. Durasi: satu perbandingan penuh memakan ~7–15 menit (terukur:
-demo 418,7 dtk, kontrol 914,7 dtk; self-test `run_judge.py` +
+`comparison-<A>-vs-<B>.md` di induk direktori kerja sementara — di
+luar A dan B) DAN dicetak ke stdout. Durasi: satu perbandingan penuh memakan ~7–15 menit (terukur:
+demo 418,7 dtk, kontrol 914,7 dtk, demo fix2 577,0 dtk; self-test `run_judge.py` +
 `ci_calibration.py` yang dominan) — itu wajar, karena yang diukur
 adalah baterai sungguhan, bukan tebakan.
 
@@ -67,7 +90,7 @@ Laporan memuat satu tabel per baris metrik gerbang:
 
 | Metrik | A | B | Delta | Status | Keterangan |
 |---|---|---|---|---|---|
-| self-test run_judge.py (pemeriksaan) | 124 | 124 | 0 | sama | — |
+| self-test run_judge.py (pemeriksaan) | 117 | 117 | 0 | sama | — |
 | escape (verdicts sempurna) | 0 | 1 | 1 | memburuk | — |
 
 Status tiap baris: `membaik` / `memburuk` / `sama` /
@@ -93,10 +116,19 @@ tidak biasa (mis. "keduanya gagal menjalankan tahap").
 DAPAT DIBANDINGKAN. Jadi bisa dipakai di CI: `compare_harness.py ... ||
 exit 1` menggagalkan merge bila regresi.
 
-Bagian "Info (bukan penentu putusan)" memuat hash rubrik, jumlah
-berkas, waktu tiap tahap, dan bukti `runs.jsonl` tidak berubah.
+Bagian "Info (bukan penentu putusan)" memuat hash rubrik lengkap
+(hash rubrik sendiri adalah GERBANG — lihat tabel; berbeda tanpa
+`--terima` = tidak dapat dinilai), jumlah berkas, waktu tiap tahap,
+bukti `runs.jsonl` dan peta berkas tree asli tidak berubah, catatan
+`diff_test` bila tidak berlaku (Rust tidak ada di kedua tree), dan
+penerimaan eksplisit (`--terima`) bila ada. Bukti peta berkas asli
+tidak berubah hanya Info: ia tidak mencakup subdirektori lain di root
+selain `scripts/`, `references/`, `calibration/cases/` dan tidak
+menentukan putusan — penolakan `--workdir`/`--out` di dalam A/B hanya
+mencegah tulisan alat sendiri; tulisan skrip lewat path absolut tidak
+dicegah.
 Perbedaan berkas (ditambah/dihapus/berubah di root + `scripts/` +
-`references/` — termasuk `SKILL.md`) dicantumkan supaya jelas apa yang
+`references/` + `calibration/cases/` — termasuk `SKILL.md`) dicantumkan supaya jelas apa yang
 berbeda di antara kedua versi — tapi putusan hanya ditentukan metrik
 gerbang, bukan jumlah berkas yang berubah.
 
@@ -140,11 +172,33 @@ Cara membandingkan live secara manual (bila dibutuhkan):
   bisa sama-sama benar tapi berbeda biaya — alat ini tidak melihatnya.
 - **Isi dokumen/skill di luar metrik.** Perubahan kata-kata di rubrik
   atau referensi yang tidak mengubah angka baterai tidak muncul sebagai
-  REGRESI/LEBIH BAIK — tapi muncul di daftar perbedaan berkas dan di
-  hash rubrik (bila `rubric_v1.2.yaml` berubah, hash-nya berubah).
+  REGRESI/LEBIH BAIK — tapi muncul di daftar perbedaan berkas dan
+  sebagai gerbang hash rubrik (bila `rubric_v1.2.yaml` berubah, putusan
+  menjadi tidak dapat dinilai kecuali diterima eksplisit).
 
 ## Batasan (jujur)
 
+- **Sejarah metrik: kelengkapan + abstain (T-61, T-66).** Baris "konflik
+  dapat-diputuskan salah" hanya terukur pada tree sejak fix2 (kunci
+  `konflik_dapat_salah`); pada tree sebelumnya baris itu TIDAK DAPAT
+  DINILAI (fallback `None`, fail-closed — bukan 0 yang mengarang
+  nilai). Baris kelengkapan dinilai terukur SEJAK v1.3 — ringkas()
+  menghitungnya sendiri dari `dinilai` / `total_kasus`, dan kanvas
+  v1.3 punya kedua kunci itu (100/100); yang baru di fix4 adalah
+  AMBANG kelengkapan harness (`dinilai == total_kasus`), bukan
+  kemampuan alat ini mengukurnya. Baris abstain: kunci
+  `abstain_nonkonflik` ada sejak v1.4 fix1 (T-10), tetapi definisinya
+  berubah dua kali — hanya TDD di fix1, semua verdict di luar VALID /
+  TIDAK VALID di fix2 (T-40), pool penuh termasuk verdict hilang di
+  fix4 (F-F2-1). Membandingkan dua tree yang definisi abstainnya
+  berbeda di bawah label yang sama terbaca "sama" di atas verdict
+  sempurna — jadi perbandingan lintas definisi abstain hanya sah di
+  atas verdict sempurna. Akibatnya alat ini BUKAN gerbang v1.3 → v1.4:
+  perbandingan itu pasti TIDAK DAPAT DIBANDINGKAN karena CAL-101/102
+  menambah kasus — perbandingan untuk merge dicatat manual di
+  manifest. Catatan kecil: tree fix1 (pool konflik 10 campuran)
+  dibaca lewat fallback sebagai "konflik biasa" — labelnya keliru
+  untuk tree itu.
 - Baterai offline menguji MESIN, bukan judge. Putusan SAMA tidak
   berarti "judge akan menilai sama baiknya di kasus baru" — hanya
   berarti mesinnya berperilaku sama di baterai yang diukur.

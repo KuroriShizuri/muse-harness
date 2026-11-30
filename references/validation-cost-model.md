@@ -71,7 +71,7 @@ Mis. harian: X, mingguan: Y, cadangan_kritis: 20%.
 | 100% kuota di luar cadangan | Validasi rutin baru masuk status DITUNDA_ANGGARAN (exit 4) dan antre ke periode berikutnya. Validasi TIDAK diturunkan dari N=3 ke N=1 untuk menghemat biaya. |
 | Cadangan kritis | Hanya untuk rilis, canary positif, run ulang N=3 untuk konfirmasi escape, dan validasi ulang akibat freeze atau rollback. |
 | Cadangan habis | Semua validasi berhenti, kecuali konfirmasi escape canary. Kirim notifikasi ke manusia. |
-| Per validasi: paket > batas token (mis. 120k) | Paket dipecah per kelompok CHG. Bila tidak bisa dipecah, verdict UNCLEAR dengan alasan "paket terlalu besar". Paket tidak boleh dipotong diam-diam. |
+| Per validasi: paket > batas token (mis. 120k) | Paket dipecah per kelompok CHG. Bila tidak bisa dipecah, exit 3 tanpa verdict, stage `paket-terlalu-besar` (T-53, v1.4 fix4) — BUKAN verdict UNCLEAR (exit 2 hanya untuk verdict UNCLEAR: verdict ada, bukti tidak cukup). Paket tidak boleh dipotong diam-diam; pengemasan ulang oleh manusia (page Ya). |
 | Per validasi: percobaan ulang | Maksimal satu ulangan per panggilan, seperti di Q5. Tidak ada loop ulang tanpa batas. |
 
 **Prinsip guardrail anggaran:** kehabisan anggaran hanya boleh MENUNDA

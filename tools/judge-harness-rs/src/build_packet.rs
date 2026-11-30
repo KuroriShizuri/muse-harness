@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 
 pub const EVIDENCE_LIMIT: usize = 600;
 
+/// T-58 (v1.4 fix7, pilihan (a) Opus #4): aturan tingkat bukti H-1
+/// (§5 rubrik) — teks yang dulu tertulis di pertanyaan (2) kalibrasi,
+/// ditambah kualifikasi "(bila tidak ada cacat lain)" dari §5 (T-70,
+/// v1.4 fix11); cerminan Python (H1_RULE/H1_HEADING).
+/// Builder ini satu-satunya choke point paket, sehingga H-1 kini sampai
+/// ke judge kalibrasi DAN produksi.
+pub const H1_RULE: &str = "Aturan tingkat bukti: bila dua sumber bertentangan tentang satu pola dan salah satu mengutip bab buku ajar (nama buku + nomor bab) sementara yang lain hanya mengutip daftar daring tanpa nomor bab dan tanpa tahun, konflik DAPAT diputuskan dari tingkat bukti — perubahan yang mengikuti sumber berbab buku ajar → VALID (bila tidak ada cacat lain), yang mengikuti daftar daring → TIDAK VALID dengan kriteria K-DATA-02.";
+pub const H1_HEADING: &str = "## ATURAN TINGKAT BUKTI (H-1, §5 rubrik — berlaku untuk SEMUA paket, kalibrasi maupun produksi)";
+
 /// Akar skill (untuk rubrik default): 5 tingkat di atas biner
 /// (tools/judge-harness-rs/target/release/judge-harness), bila berkas
 /// rubrik ditemukan di sana; bila tidak, telusuri ke atas dari CWD.
@@ -432,5 +441,9 @@ pub fn build(spec: &Value) -> Result<String, String> {
         out.extend(questions);
         out.push(String::new());
     }
+    // T-58 (v1.4 fix7): H-1 di SEMUA paket, tanpa syarat (cerminan Python).
+    out.push(H1_HEADING.to_string());
+    out.push(H1_RULE.to_string());
+    out.push(String::new());
     Ok(out.join("\n"))
 }

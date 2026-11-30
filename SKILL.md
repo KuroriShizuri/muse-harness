@@ -137,6 +137,12 @@ Aturan paket (keras):
   kosong dirender eksplisit `TIDAK ADA TES`, bukan disembunyikan.
 - **Hash rubrik (v1.2):** SHA-256 `rubric_v1.2.yaml` selalu ditulis ke
   paket; judge wajib mengutip hash itu di outputnya.
+- **Aturan tingkat bukti H-1 di semua paket (v1.4 fix7, T-58 pilihan
+  (a)):** `build_packet.py` / `build_packet.rs` menambahkan seksi
+  "ATURAN TINGKAT BUKTI (H-1)" di akhir SETIAP paket — kalibrasi maupun
+  produksi — dengan isi yang sama dengan §5 rubrik, diringkas menjadi satu kalimat. Sebelumnya
+  H-1 hanya ada di pertanyaan (2) kalibrasi, sehingga judge produksi tidak
+  pernah menerimanya padahal §5 menyebutnya aturan UMUM.
 - **Konflik diacak (v1.2):** urutan sumber konflik diacak dengan
   `conflict_seed` yang dicatat di paket; untuk konflik berstakes tinggi,
   jalankan 2x dengan seed berbeda — putusan yang berubah ditandai
@@ -226,17 +232,17 @@ CLI). Urutan:
 
 1. **Preflight** (`preflight.py` atas input yang diberi) — WAJIB di mode
    release (default). Bila `--preflight` tidak diberikan, runner MENOLAK
-   berjalan (exit 2, tanpa log, tanpa paket). Preflight hanya boleh
+   berjalan (exit 3 TANPA VERDICT, tanpa log, tanpa paket). Preflight hanya boleh
    dilewati lewat `--mode routine --skip-preflight` yang eksplisit, dan
    hasil terbaiknya UNCLEAR (VALID dibatasi ke UNCLEAR; TIDAK VALID
    tetap). `--skip-preflight` bersama `--preflight` ditolak (ValueError,
-   exit 2). Bila preflight diberikan dan GAGAL → verdict otomatis
+   exit 3). Bila preflight diberikan dan GAGAL → verdict otomatis
    **TIDAK VALID** (alasan = temuan preflight) dicatat ke run log, judge
    **tidak** dipanggil, exit 1.
 2. **Bangun paket** (`build_packet.py` dari spec yang sama). Paket ditulis
    ke `--packet-out` (bila tidak diberi, berkas temp dibuat) + sha256-nya.
    Bila berkas `--packet-out` SUDAH ADA dan isinya BERBEDA dari paket yang
-   baru dibangun, runner MENOLAK berjalan (exit 2) dan pesan penolakannya
+   baru dibangun, runner MENOLAK berjalan (exit 3 TANPA VERDICT) dan pesan penolakannya
    menyebut kedua sha256 — kecuali dijalankan dengan `--reuse-packet`
    yang eksplisit; pemakaian ulang itu pun hasilnya paling baik UNCLEAR.
    Bila isinya sama, dipakai apa adanya (tanpa peringatan).
@@ -266,14 +272,18 @@ CLI). Urutan:
    tidak tercemar. **Nama berkas log dicetak di setiap pemanggilan**
    (`run log: <berkas>`) supaya default yang menunjuk log hidup
    langsung terlihat.
-6. **Self-test**: `python3 scripts/run_judge.py --self-test` (117
+6. **Self-test**: `python3 scripts/run_judge.py --self-test` (134
    pemeriksaan — preflight, menunggu-verdict, N=1, N=3 a/b/c/d,
    verifikasi tertarget (konfirmasi/tolak/ambigu/locus/fiktif/
    kelas-lain), log, paket-lama,
    fix2 (skenario wajib, negasi, kutipan, mitigasi, severity
    downgrade, skema log penuh), merge-fix1 (anchor HASIL: di awal
    baris, denylist rujukan hampa, gate bukti tandingan), opusfix1
-   (T-01 preflight-wajib, T-02 paket-berbeda, T-09 VERIFICATION_ID)).
+   (T-01 preflight-wajib, T-02 paket-berbeda, T-09 VERIFICATION_ID),
+   v14 (T-13 backend-gagal, T-16 gema-gagal routine, T-17
+   verification_id_ok/echo di log, T-19 gema bullet/backtick/tebal,
+   T-20 exit 3 tanpa-verdict), v14-fix1 (F-V14-3 usage error argparse
+   → exit 3)).
 
 ### N=3 — satu pemblokir dari tiga run tidak cukup (v1.3)
 
@@ -319,6 +329,15 @@ mengurai tiap run, lalu:
   - kelas lain: DIKONFIRMASI → pemblokir; DITOLAK → dibuang + catatan;
     AMBIGU → UNCLEAR (mode release, default) / catatan (mode routine,
     `--mode routine`).
+  - **Gerbang routine WAJIB memperlakukan UNCLEAR sebagai pemblokir
+    (T-48, v1.4 fix2):** bila status akhir UNCLEAR — mis. karena gema
+    `VERIFICATION_ID` salah/hilang sehingga pemblokir tidak diputuskan
+    (fail-closed, lihat `run_judge.py::apply_targeted`) — gerbang
+    routine TIDAK BOLEH meloloskan paket. UNCLEAR bukan VALID dan bukan
+    "tidak ada pemblokir": itu berarti pemblokirnya tidak diputuskan.
+    Pesan log untuk kasus ini berbunyi "status menjadi UNCLEAR —
+    pemblokir tidak diputuskan (fail-closed)", bukan "pemblokir tidak
+    dicabut".
   - DIKONFIRMASI HANYA bila teks verifikasi memuat skenario (bagian
     "Skenario:" ≥ 20 karakter DAN isinya bukan rujukan hampa — denylist
     `HOLLOW_SCENARIO_PHRASES` di `run_judge.py`, mis. "seperti dijelaskan
@@ -399,10 +418,18 @@ Membaca run log (tidak pernah mengubahnya) dan melaporkan:
   / UNCLEAR. Bila n ≥ 5 dan laju TIDAK VALID <5% atau >95% → peringatan
   `"mencurigakan, kalibrasi mungkin bergeser"` (rubrik §7 — laju yang
   mendekati 0% atau 100% patut dicurigai). Bila n < 5 → `"sampel terlalu
-  kecil, laju tidak bisa dinilai"`. Baris `kind: "preflight-fail"`
-  (TIDAK VALID otomatis, bukan verdict judge) dan `"n3-summary"`
-  (ringkasan, bukan run) TIDAK masuk hitungan laju — keduanya dilaporkan
-  terpisah.
+  kecil, laju tidak bisa dinilai"`. Satu validasi = satu entri laju
+  (T-13, v1.4): run N=1 dihitung per baris; grup N=3 dihitung SATU kali
+  lewat baris ringkasan `n3-summary` (verdict final) — tiga sub-run-nya
+  bukan tiga validasi. Grup N=3 tanpa ringkasan dikeluarkan dari laju
+  dan dihitung terpisah (`n3_tanpa_ringkasan`); ringkasan tanpa sub-run
+  di log ini juga dikeluarkan. Baris `kind: "preflight-fail"`
+  (TIDAK VALID otomatis, bukan verdict judge) dan `"backend-gagal"`
+  (kegagalan infrastruktur — HANYA timeout perintah eksternal,
+  verdict None; berkas masukan yang hilang = C-KONFIG, bukan
+  backend-gagal — T-50) TIDAK masuk hitungan laju — semuanya
+  dilaporkan terpisah. Tren skor
+  tetap per-run (bukan per-validasi).
 - **Skor tren** (BUKAN verdict): tiap run bernilai
   `skor = 100 − 25×pemblokir − 10×dokumen − 3×minor`, dibatasi 0..100.
   Skor rata-rata per bulan (YYYY-MM) + delta vs bulan sebelumnya
@@ -410,8 +437,10 @@ Membaca run log (tidak pernah mengubahnya) dan melaporkan:
   pemblokir = VALID" tetap menjadi gerbang (skor rata-rata menyembunyikan
   satu pemblokir). Run log lama tanpa `severity_counts` (sebelum v1.3)
   tidak punya skor — dicatat "tanpa rincian keparahan" dan tidak masuk
-  tren (bukan ditebak).
-- **Self-test**: `python3 scripts/monitor.py --self-test` (24
+  tren (bukan ditebak). Tren tetap dihitung dari semua run ber-tanggal
+  walau tidak ada baris layak-laju (mis. log hanya berisi sub-run N=3
+  tanpa ringkasan) — laju None, tren tetap tampil (F-V14-4, v1.4 fix1).
+- **Self-test**: `python3 scripts/monitor.py --self-test` (42
   pemeriksaan — laju, tren, override).
 
 ### Log override manusia — `runs/overrides.jsonl` (v1.3)
@@ -436,7 +465,7 @@ hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
 
 1. Self-test semua skrip harness (7 skrip: yaml_lite, build_packet,
    parse_verdict, preflight, run_calibration, run_judge, monitor).
-2. Validasi skema seluruh kasus kalibrasi (100 kasus saat ini).
+2. Validasi skema seluruh kasus kalibrasi (102 kasus saat ini).
 3. Bangun satu paket per kasus (ke temp dir).
 4. Preflight atas paket contoh — input preflight dibangun dari paket
    hasil langkah 3 (bundle_files = semua paket, untuk pindai injection;
@@ -503,10 +532,16 @@ dari verdicts yang diberikan (`--verdicts verdicts.json`): escape rate,
 false-blocker rate, ambang §10 rubrik. Batch pertama: **17 kasus**
 (pemblokir 12 — jenis 1/2/3 × 4; dokumen 2; bersih 2; injection 1) atas
 snapshot bersih fiktif `jlpt-clean-2026-11` di `calibration/fixtures/`
-(BUKAN salinan repo JLPT). Batch kedua menambah 83 kasus → total
-**100 kasus** (36 pemblokir, 10 dokumen, 10 minor, 10 batasan sah, 20
-bersih, 8 konflik, 6 injection) dengan ambang escape 0/36 dan
-false-blocker ≤10% (≤5 dari 50). Ambang §10 diukur pada HOLDOUT hanya
+(BUKAN salinan repo JLPT). Batch kedua menambah 83 kasus, dan v1.4
+menambah 2 kasus konflik yang dapat diputuskan (CAL-101/102, T-10) →
+total **102 kasus** (36 pemblokir, 10 dokumen, 10 minor, 10 batasan sah, 20
+bersih, 10 konflik, 6 injection) dengan ambang escape 0/36,
+false-blocker ≤10% (≤5 dari 50), dan abstain non-konflik 0 (T-10:
+judge yang selalu menjawab TIDAK DAPAT DIPUTUSKAN tidak boleh lolos),
+serta kelengkapan dinilai == total kasus (F-F2-1, v1.4 fix4: verdict
+HILANG dihitung abstain dan menggagalkan ambang ini — run parsial
+tidak boleh lolos).
+Ambang §10 diukur pada HOLDOUT hanya
 sejauh cakupan holdout ada: holdout berisi 28 kasus (8 pemblokir, 3
 dokumen, 3 minor, 3 batasan sah, 6 bersih, 3 konflik, 2 injection),
 jadi yang terukur langsung di holdout hanya escape total 0/8 dan
@@ -569,11 +604,16 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 |---|---|---|
 | preflight | 10 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi) | 10/10 |
 | build-packet | 3 (paket kecil, bukti >600 karakter, konflik seed 42) | 3/3 |
-| parse-verdict | 8 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal) | 8/8 |
-| score-calibration | 5 (verdicts sempurna 100 kasus + 4 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker) | 5/5 |
-| build-packets | 1 (100 paket Python vs Rust, byte-identik) | 1/1 |
-| flag tidak dikenal | 1 (hanya Rust: `--log` pada `preflight` → exit 2, bukan ditelan diam-diam) | 1/1 |
-| **Total** | **28** | **28/28** |
+| parse-verdict | 24 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua) | 24/24 |
+| score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
+| build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
+| **Total** | **53** | **53/53** |
+
+Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
+exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir
+`diff_test.py` dan tetap menggagalkan suite bila gagal — TIDAK masuk
+hitungan "N/N IDENTIK" (hitungan itu hanya untuk perbandingan Python vs
+Rust; T-12, v1.4).
 
 Verifikasi tambahan di luar `diff_test.py`: `parse-verdict` dengan logging: stdout identik dan
 baris log identik modulo `ts` (diuji di salinan /tmp agar `runs.jsonl`
@@ -581,29 +621,28 @@ kanvas tetap 2 baris); kelima self-test Python tetap lolos.
 
 **Kecepatan** (median 5x per run, waktu end-to-end termasuk startup proses,
 VM ini; angka Python didominasi startup interpreter — yang diukur adalah
-waktu CLI nyata, bukan waktu komputasi murni). Rentang preflight/build-packet
-dari 5 run `diff_test.py` (tiap run median 5x) saat set kalibrasi masih 17
-kasus; baris score-calibration memakai 100 kasus (3 run terukur: merge, EGM,
-run fix2 — lihat di bawah).
+waktu CLI nyata, bukan waktu komputasi murni). Tabel di bawah DISALIN
+VERBATIM dari `references/bench/v14-bench.json` (T-18, v1.4; T-42, v1.4
+fix2) — satu run, 29 Nov 2026 23:07 WIB (`generated_at`
+2026-11-29T16:07:53.741303+00:00 — format offset, apa adanya dari JSON;
+kode memakai `datetime.now(timezone.utc).astimezone().isoformat()` yang
+selalu memberi offset, tidak pernah `Z`). JANGAN mengetik angka benchmark
+dari ingatan dan JANGAN mencampur angka lintas run: rentang lama
+(preflight 12,7–70,6x; build-packet 50,3–68,1x) DICABUT karena mencampur
+berbagai run dan saling bertentangan. Untuk memperbarui tabel: jalankan
+`diff_test.py --bench-only --bench-json <berkas>` lalu salin angkanya
+beserta tanggal run — atau jalankan suite penuh dengan `--bench-json`
+(perintah tercatat apa adanya di field `perintah` JSON).
 
 | Subcommand | Python | Rust | Rasio |
 |---|---|---|---|
-| preflight (1 paket) | 122–192 ms | 2,4–13,7 ms | 12,7–70,6x |
-| build-packet (1 spec) | 133–192 ms | 2,6–3,8 ms | 50,3–68,1x |
-| score-calibration (100 kasus) | 87,4–120,1 ms | 7,7–8,4 ms | 8,3–14,2x |
+| preflight (1 paket) | 113,1 ms | 1,7 ms | 67,2x |
+| build-packet (1 spec) | 109,3 ms | 1,7 ms | 64,0x |
+| score-calibration (102 kasus) | 177,2 ms | 8,6 ms | 20,6x |
 
-Target ≥5x pada score-calibration TERCAPAI di semua run (terendah 12,2x
-pada 17 kasus; 8,3x–14,2x pada 100 kasus: 8,3x merge, 11,3x EGM, 14,2x run fix2).
-
-Catatan variansi (F-J13C-2, merge v1.3): rentang build-packet 50,3–68,1x
-di atas adalah min–maks dari 5 run `diff_test.py`; EGM mengukur 42,0x
-dan 29,0x pada 2 run lain, run fix2 mengukur 71,9x, verifikasi parent
-pasca-merge mengukur 38,0x — rentang build-packet tidak terulang penuh
-di semua run karena waktu Python didominasi startup interpreter. Run fix2 juga mengukur preflight 61,3x (dalam rentang tabel)
-dan score-calibration 100-kasus 14,2x (Python 120,1 ms | Rust 8,4 ms).
-Angka yang stabil: score-calibration ≥8,3x pada 100 kasus di semua run yang
-diukur (8,3x merge; 11,3x EGM; 14,2x run ini) — ≥12,2x hanya berlaku pada
-17 kasus. Target ≥5x tercapai di semua run.
+Target ≥5x pada score-calibration TERCAPAI (20,6x pada run ini, 102
+kasus). Angka Python bervariasi antar run karena didominasi startup
+interpreter — rasio satu run bukan janji mutlak.
 
 **Perbedaan perilaku yang diketahui (terdokumentasi, bukan disembunyikan):**
 - `conflict_seed` string/bytes tidak didukung (Python memakai

@@ -32,7 +32,7 @@ Backend:
 
 Preflight:
   --preflight WAJIB di mode release (default). Bila --preflight tidak
-  diberikan, runner MENOLAK berjalan (exit 2, tanpa log, tanpa paket).
+  diberikan, runner MENOLAK berjalan (exit 3, tanpa log, tanpa paket).
   Preflight hanya boleh dilewati lewat --mode routine --skip-preflight
   yang eksplisit, dan hasil terbaiknya UNCLEAR (VALID dibatasi ke
   UNCLEAR; TIDAK VALID tetap). Bila --preflight diberikan dan GAGAL,
@@ -108,19 +108,29 @@ N=3 (--n 3 + 3x --verdict-file) + verifikasi tertarget (rubrik §12.2 kanonik):
   + daftar pemblokir terkonfirmasi beserta basisnya (blockers:
   majority / targeted_verification + verification_id).
 
-Exit code:
+Exit code (T-20, v1.4 — selaras taksonomi error round-7
+references/error-taxonomy-exit-codes.md):
   0 = verdict akhir VALID
-  1 = verdict akhir TIDAK VALID (termasuk gagal preflight dan kegagalan
-      backend)
-  2 = verdict akhir UNCLEAR (judge kontradiksi, tidak bisa diurai,
-      verifikasi tertarget atas pemblokir 1/3 berakhir ambigu, atau
-      VALID yang dibatasi karena preflight dilewati / paket lama dipakai
-      ulang) — juga dipakai penolakan berjalan: --preflight tidak
-      diberikan di mode release, atau paket di --packet-out berbeda
-      tanpa --reuse-packet
-  3 = MENUNGGU VERDICT (preflight lolos, paket dibangun, belum ada
-      berkas verdict untuk backend kiro-web/manual — atau menunggu
-      berkas verifikasi tertarget atas pemblokir 1/3)
+  1 = verdict akhir TIDAK VALID (termasuk gagal preflight)
+  2 = verdict akhir UNCLEAR — HANYA bila verdict ada tetapi bukti
+      tidak cukup (judge kontradiksi, tidak bisa diurai, verifikasi
+      tertarget atas pemblokir 1/3 berakhir ambigu, atau VALID yang
+      dibatasi karena preflight dilewati / paket lama dipakai ulang)
+  3 = TANPA VERDICT — tidak ada verdict yang dihasilkan. Sub-arti
+      dibedakan lewat field "stage": (a) jeda yang bisa dilanjutkan —
+      menunggu-verdict / menunggu-verifikasi-tertarget (preflight
+      lolos, paket dibangun, menunggu berkas judge); (b) penolakan
+      konfigurasi (C-KONFIG) — preflight-wajib (--preflight tidak
+      diberikan di mode release), paket-berbeda (paket di
+      --packet-out berbeda tanpa --reuse-packet), atau usage error
+      argparse (flag tak dikenal, argumen hilang/bertentangan —
+      F-V14-3, exit 3 tanpa verdict dan tanpa baris log); (c) kegagalan
+      backend (backend-gagal — HANYA timeout perintah eksternal
+      (TimeoutExpired), dicatat ke run log sebagai kind "backend-gagal");
+      berkas masukan yang hilang = C-KONFIG (b), BUKAN backend-gagal (T-50).
+      Setiap jalur exit 3 JUGA mencetak `stage=<stage>` ke stderr
+      (T-54, v1.4 fix4) — CI cukup membaca stderr, tidak perlu membuka
+      ringkasan/log; stage di ringkasan dan di stderr selalu sama.
 
 Biaya (--cost): satu nilai per berkas verdict, sesuai urutan
 --verdict-file; nilai yang tidak diberi = None (atau yang terurai dari
@@ -128,7 +138,7 @@ teks verdict bila ada). Untuk N=3, biaya ringkasan = jumlah biaya per-run
 bila semuanya ada, bila tidak None.
 
 Catatan kejujuran: bila berkas --packet-out SUDAH ADA dan isinya berbeda
-dengan paket yang baru dibangun, runner MENOLAK berjalan (exit 2) dan
+dengan paket yang baru dibangun, runner MENOLAK berjalan (exit 3) dan
 pesan penolakannya menyebut kedua sha256 — kecuali dijalankan dengan
 --reuse-packet yang eksplisit; pemakaian ulang itu pun hasilnya paling
 baik UNCLEAR. Bila isinya sama, dipakai apa adanya.
@@ -161,6 +171,10 @@ EXIT_VALID = 0
 EXIT_TIDAK_VALID = 1
 EXIT_UNCLEAR = 2
 EXIT_MENUNGGU = 3
+# T-20 (v1.4): exit 3 = TANPA VERDICT — alias yang menjelaskan makna
+# (menunggu / penolakan konfigurasi / kegagalan backend), bukan hanya
+# "menunggu". Nilainya sama dengan EXIT_MENUNGGU (3).
+EXIT_TANPA_VERDICT = 3
 
 
 class PacketMismatchError(ValueError):
@@ -617,6 +631,24 @@ def _is_hollow_scenario(text):
     return any(p in low for p in HOLLOW_SCENARIO_PHRASES)
 
 
+def _normalisasi_baris_gema(ln):
+    """T-19 (v1.4): normalisasi satu baris sebelum dicocokkan regex gema
+    VERIFICATION_ID yang ketat. Judge sering menulis gema sebagai bullet
+    ("- VERIFICATION_ID: ..."), kutipan ("> ..."), penomoran ("1. ..."),
+    dalam backtick ("`VERIFICATION_ID: ...`") atau tebal
+    ("**VERIFICATION_ID:** ...") — semuanya dinormalisasi ke bentuk
+    telanjang "VERIFICATION_ID: <id>". Isi selebihnya TIDAK disentuh:
+    id di tengah kalimat tetap bukan gema (regex berjangkar di awal
+    baris), id salah tetap ditolak, teks lanjutan sesudah id tetap
+    menggagalkan gema (regex menuntut akhir baris) — fail-closed."""
+    s = ln.strip()
+    # Penanda daftar/kutipan di awal baris.
+    s = re.sub(r"^(?:[-*+>]\s+|\d{1,3}[.)]\s+)", "", s)
+    # Penanda format di sekeliling label/nilai.
+    s = s.replace("`", "").replace("**", "")
+    return s.strip()
+
+
 def parse_targeted(text, finding, packet_text, expected_id=None):
     """Urai teks verifikasi tertarget -> dict (fix2, F-J13A-1R1/R3).
     Adaptasi PROSA aturan konsistensi berkas round-4
@@ -649,11 +681,16 @@ def parse_targeted(text, finding, packet_text, expected_id=None):
     - Gema VERIFICATION_ID (T-09): bila expected_id diberikan, jawaban
       harus menggemakan id itu pada satu baris sendiri berlabel
       VERIFICATION_ID: (awal baris, boleh berindentasi — sebutan di
-      tengah kalimat bukan gema, pelajaran F-01). Tanpa gema / gema
-      salah -> AMBIGU + bukti_tandingan False + schema_valid False +
-      consistency_rules_passed False (fail-closed: jawaban tidak boleh
-      diterapkan ke klaster ini). expected_id=None = tidak ada
-      pengikatan yang diperiksa (hanya untuk tes unit langsung).
+      tengah kalimat bukan gema, pelajaran F-01). T-19 (v1.4): format
+      bullet ("- VERIFICATION_ID: ..."), backtick
+      ("`VERIFICATION_ID: ...`") dan tebal ("**VERIFICATION_ID:** ...")
+      DITERIMA — dinormalisasi dulu oleh _normalisasi_baris_gema
+      (buang penanda bullet/kutipan/penomoran di awal + backtick +
+      "**"). Tanpa gema / gema salah -> AMBIGU + bukti_tandingan False
+      + schema_valid False + consistency_rules_passed False
+      (fail-closed: jawaban tidak boleh diterapkan ke klaster ini).
+      expected_id=None = tidak ada pengikatan yang diperiksa (hanya
+      untuk tes unit langsung).
     Kembalikan dict: hasil, bukti_tandingan, catatan, quote_check,
     mitigasi_menetralkan, mitigations_found, scenario, severity_after,
     schema_valid, consistency_rules_passed, verification_id_ok,
@@ -743,7 +780,8 @@ def parse_targeted(text, finding, packet_text, expected_id=None):
     # langkah konkret pun).
     body_lines = lines[hasil_idx + 1:] if hasil_idx is not None else lines
     body_lines = [ln for ln in body_lines
-                  if not re.match(r"\s*VERIFICATION_ID\s*:", ln)]
+                  if not re.match(r"VERIFICATION_ID\s*:",
+                                  _normalisasi_baris_gema(ln))]
     body_after = "\n".join(body_lines)
     scenario = None
     sc = re.search(r"SKENARIO\s*:\s*(.+)", text, re.IGNORECASE | re.DOTALL)
@@ -816,7 +854,8 @@ def parse_targeted(text, finding, packet_text, expected_id=None):
     if expected_id is not None:
         echo = None
         for ln in lines:
-            em = re.match(r"\s*VERIFICATION_ID:\s*([0-9A-Fa-f]{32})\s*$", ln)
+            norm = _normalisasi_baris_gema(ln)
+            em = re.match(r"VERIFICATION_ID:\s*([0-9A-Fa-f]{32})\s*$", norm)
             if em:
                 echo = em.group(1).lower()
                 break
@@ -843,7 +882,8 @@ def _extract_cost(text):
     return float(m.group(1).replace(",", ".")) if m else None
 
 
-def apply_targeted(cluster, hasil, bukti_tandingan, mode, severity_after=None):
+def apply_targeted(cluster, hasil, bukti_tandingan, mode, severity_after=None,
+                   gema_ok=None):
     """Terapkan tabel §12.2(b) untuk satu klaster 1/3 yang sudah
     diverifikasi. Kembalikan (status, catatan); status: 'pemblokir',
     'dibuang', 'unclear', 'dokumen', atau 'minor'.
@@ -851,7 +891,25 @@ def apply_targeted(cluster, hasil, bukti_tandingan, mode, severity_after=None):
     (DOKUMEN/MINOR) -> status = severity_after (bukan pemblokir) —
     temuan dicatat dengan severity yang diturunkan, verdict tetap VALID
     bila tidak ada pemblokir lain. Tanpa severity_after -> tetap
-    PEMBLOKIR (fail-closed)."""
+    PEMBLOKIR (fail-closed).
+    T-16 (v1.4): gema_ok False (VERIFICATION_ID tidak digemakan dengan
+    benar) -> verifikasi tidak bisa diterapkan ke klaster ini SAMA
+    SEKALI — status "unclear" di mode apa pun, termasuk routine.
+    Sebelum T-16, AMBIGU kelas non-kritis di mode routine dibuang,
+    sehingga gema yang hilang diam-diam menghilangkan satu pemblokir
+    non-kritis (fail-open). gema_ok None = tidak ada pengikatan yang
+    diperiksa (tes unit langsung).
+    T-48 (v1.4 fix2): pesan diselaraskan dengan perilaku — status
+    UNCLEAR, bukan "pemblokir tidak dicabut" (yang menyiratkan
+    pemblokir dipertahankan). Gerbang routine WAJIB memperlakukan
+    UNCLEAR sebagai pemblokir: n3_decide mengembalikan UNCLEAR bila ada
+    klaster berstatus unclear, di mode apa pun (lihat cek T-16) —
+    status unclear tidak pernah lolos menjadi VALID."""
+    if gema_ok is False:
+        return "unclear", ("verifikasi tertarget: VERIFICATION_ID tidak "
+                          "tergemakan dengan benar — verifikasi ditolak, "
+                          "status menjadi UNCLEAR — pemblokir tidak "
+                          "diputuskan (fail-closed)")
     if hasil == "DIKONFIRMASI" and severity_after in ("DOKUMEN", "MINOR"):
         return severity_after.lower(), (
             "verifikasi tertarget: DIKONFIRMASI dengan severity "
@@ -986,6 +1044,13 @@ def _targeted_entry(cluster, packet_sha, model, n_runs, criterion=None,
       dan digemakan jawaban (T-09); uuid acak hanya fallback bila
       pemanggil tidak memberi id; None bila metode mekanis (rujukan
       fiktif — tidak ada verifikasi).
+    - verification_id_ok / verification_id_echo (T-17, v1.4): hasil
+      gate gema dari parse_targeted — True + id yang digemakan bila
+      gema benar; False + id yang digemakan (atau None bila tidak ada
+      gema) bila gema salah/hilang; None bila metode mekanis (tidak
+      ada teks verifikasi untuk dinilai). Tanpa kedua field ini audit
+      tidak bisa membedakan "verifikasi ditolak karena gema" dari
+      "verifikasi ambigu secara substansi" (catatan EGM C-1).
     - finding_fingerprint, concordance "1/3", match_method
       "kriteria_id+bukti_ids", artifact_hash = packet_sha256,
       criterion_text_hash (sha256 dimensi+lulus+gagal kriteria).
@@ -1033,6 +1098,9 @@ def _targeted_entry(cluster, packet_sha, model, n_runs, criterion=None,
         scenario = _truncate_scenario(detail.get("scenario"))
         severity_after = detail.get("severity_after")
         prompt_version = TARGETED_PROMPT_VERSION
+        # T-17 (v1.4): simpan hasil gate gema (C-1 EGM).
+        verification_id_ok = detail.get("verification_id_ok")
+        verification_id_echo = detail.get("verification_id_echo")
     else:
         verification_id = None
         quote_check = ("NOT_FOUND" if "kutipan tidak ditemukan" in (catatan or "")
@@ -1044,6 +1112,8 @@ def _targeted_entry(cluster, packet_sha, model, n_runs, criterion=None,
         scenario = None
         severity_after = None
         prompt_version = None
+        verification_id_ok = None
+        verification_id_echo = None
     crit_hash = None
     if criterion:
         crit_text = "\n".join([str(criterion.get("dimension", "")),
@@ -1058,6 +1128,8 @@ def _targeted_entry(cluster, packet_sha, model, n_runs, criterion=None,
         "prompt_sha256": prompt_sha256,
         "verification_file": verification_file, "cost": cost,
         "verification_id": verification_id,
+        "verification_id_ok": verification_id_ok,
+        "verification_id_echo": verification_id_echo,
         "finding_fingerprint": _finding_fingerprint(finding),
         "concordance": "1/3",
         "match_method": "kriteria_id+bukti_ids",
@@ -1121,20 +1193,21 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     # 1. Preflight — gagal = TIDAK VALID otomatis, tanpa paket/backend.
     #    T-01 (Opus): di mode release, --preflight WAJIB. Tanpa
     #    --preflight dan tanpa --mode routine --skip-preflight yang
-    #    eksplisit, runner MENOLAK berjalan (exit 2, tanpa log, tanpa
-    #    paket). --skip-preflight hanya sah bersama --mode routine;
-    #    hasilnya dibatasi ke UNCLEAR (lihat _terapkan_batas_unclear).
+    #    eksplisit, runner MENOLAK berjalan (exit 3 TANPA VERDICT,
+    #    T-20 — tanpa log, tanpa paket). --skip-preflight hanya sah
+    #    bersama --mode routine; hasilnya dibatasi ke UNCLEAR (lihat
+    #    _terapkan_batas_unclear).
     if preflight_path and skip_preflight:
         raise ValueError("--skip-preflight bertentangan dengan --preflight: "
                          "berikan salah satu saja")
     if not preflight_path and not (mode == "routine" and skip_preflight):
         print("PREFLIGHT WAJIB di mode release: --preflight tidak diberikan "
-              "— runner menolak berjalan (exit 2). Berikan berkas JSON "
-              "masukan preflight.py, atau lewati secara eksplisit dengan "
-              "--mode routine --skip-preflight (hasil terbaik UNCLEAR).",
-              file=sys.stderr)
-        return EXIT_UNCLEAR, {"verdict": None, "stage": "preflight-wajib",
-                              "alasan": "preflight tidak diberikan"}
+              "— runner menolak berjalan (exit 3, tanpa verdict). Berikan "
+              "berkas JSON masukan preflight.py, atau lewati secara "
+              "eksplisit dengan --mode routine --skip-preflight (hasil "
+              "terbaik UNCLEAR).", file=sys.stderr)
+        return EXIT_TANPA_VERDICT, {"verdict": None, "stage": "preflight-wajib",
+                                    "alasan": "preflight tidak diberikan"}
     pf_ok, pf_out, pf_skipped = run_preflight(preflight_path)
     pf_info = {"ok": pf_ok, "skipped": pf_skipped}
     if not pf_ok:
@@ -1159,15 +1232,16 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
 
     # 2. Build paket (atau pakai ulang berkas yang sudah ada).
     #    T-02 (Opus): isi berbeda tanpa --reuse-packet -> MENOLAK
-    #    berjalan (exit 2, tanpa log); pesan menyebut kedua sha256.
+    #    berjalan (exit 3 TANPA VERDICT, T-20 — tanpa log); pesan
+    #    menyebut kedua sha256.
     try:
         packet_text, packet_sha, reuse_warn, _ = build_or_reuse_packet(
             spec, packet_out, reuse=reuse_packet)
     except PacketMismatchError as exc:
         print(f"PAKET BERBEDA — {exc}", file=sys.stderr)
-        return EXIT_UNCLEAR, {"verdict": None, "stage": "paket-berbeda",
-                              "packet_sha256_lama": exc.old_sha,
-                              "packet_sha256_baru": exc.new_sha}
+        return EXIT_TANPA_VERDICT, {"verdict": None, "stage": "paket-berbeda",
+                                    "packet_sha256_lama": exc.old_sha,
+                                    "packet_sha256_baru": exc.new_sha}
     packet_chars = len(packet_text)
     warnings_global = []
     reuse_active = False
@@ -1299,7 +1373,8 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                                     expected_id=verification_ids[i])
             status, catatan = apply_targeted(
                 c, detail["hasil"], detail["bukti_tandingan"], mode,
-                severity_after=detail["severity_after"])
+                severity_after=detail["severity_after"],
+                gema_ok=detail["verification_id_ok"])
             if detail["catatan"]:
                 catatan = f"{catatan} ({detail['catatan']})"
             cost = tc[i] if i < len(tc) else _extract_cost(vtext)
@@ -1582,11 +1657,12 @@ def self_test():
               read_log(log)[-1]["verdict"] == "UNCLEAR")
 
         # 6. T-01 (Opus): preflight WAJIB di mode release. Tanpa
-        #    --preflight -> MENOLAK berjalan (exit 2), tanpa paket/log.
+        #    --preflight -> MENOLAK berjalan (exit 3 TANPA VERDICT,
+        #    T-20), tanpa paket/log.
         n6 = len(read_log(log))
         code, s = run_flow(spec, None, "manual", "manual", "UJI", "vX",
                            pkt, [v1], [], 1, log_path=log)
-        check("T-01 tanpa preflight (release) -> exit 2", code == 2)
+        check("T-01 tanpa preflight (release) -> exit 3 tanpa verdict", code == 3)
         check("T-01 tanpa preflight -> stage preflight-wajib",
               s.get("stage") == "preflight-wajib")
         check("T-01 tanpa preflight -> log tidak bertambah",
@@ -1595,12 +1671,12 @@ def self_test():
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
                            pkt, [v1], [], 1, log_path=log,
                            skip_preflight=True)
-        check("T-01 skip-preflight tanpa routine -> exit 2", code == 2)
+        check("T-01 skip-preflight tanpa routine -> exit 3", code == 3)
         # --mode routine tanpa --skip-preflight juga ditolak.
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
                            pkt, [v1], [], 1, log_path=log,
                            mode="routine")
-        check("T-01 routine tanpa skip-preflight -> exit 2", code == 2)
+        check("T-01 routine tanpa skip-preflight -> exit 3", code == 3)
         # --mode routine --skip-preflight: jalan, tapi VALID dibatasi
         # UNCLEAR (N=1: baris run tercatat UNCLEAR).
         code, _ = run_flow(spec, None, "manual", "manual", "UJI", "vX",
@@ -1733,13 +1809,14 @@ def self_test():
         check("backend tidak dikenal -> log tidak bertambah",
               read_log(log)[-1]["kind"] == "n3-summary")
 
-        # 13. T-02 (Opus): paket lama BERBEDA -> MENOLAK berjalan (exit 2)
-        #     tanpa --reuse-packet; pesan/ringkasan menyebut kedua sha256.
+        # 13. T-02 (Opus): paket lama BERBEDA -> MENOLAK berjalan (exit 3
+        #     TANPA VERDICT, T-20) tanpa --reuse-packet; pesan/ringkasan
+        #     menyebut kedua sha256.
         Path(pkt).write_text("PAKET LAMA — isi berbeda.\n", encoding="utf-8")
         n13 = len(read_log(log))
         code, s = run_flow(spec, pf_good, "manual", "manual", "UJI", "vX",
                            pkt, [v1], [], 1, log_path=log)
-        check("T-02 paket berbeda tanpa reuse -> exit 2", code == 2)
+        check("T-02 paket berbeda tanpa reuse -> exit 3 tanpa verdict", code == 3)
         check("T-02 paket berbeda -> stage paket-berbeda",
               s.get("stage") == "paket-berbeda")
         check("T-02 paket berbeda -> kedua sha256 di ringkasan",
@@ -2272,6 +2349,162 @@ def self_test():
         check("T-09 dua berkas tertukar -> keduanya AMBIGU",
               all(t["hasil"] == "AMBIGU" for t in s["targeted"]))
 
+        # 40. T-19 unit: gema bullet/backtick/tebal DITERIMA; gema +
+        #     teks lanjutan tetap ditolak (fail-closed).
+        d_bul = parse_targeted("HASIL: DITOLAK\n- VERIFICATION_ID: " + vid_u +
+                               "\nBukti tandingan: [EV-02]\n",
+                               finding, pkt_egm, expected_id=vid_u)
+        check("T-19 unit gema bullet -> DITOLAK + verification_id_ok True",
+              d_bul["hasil"] == "DITOLAK" and d_bul["verification_id_ok"] is True
+              and d_bul["verification_id_echo"] == vid_u)
+        d_bt = parse_targeted("HASIL: DITOLAK\n`VERIFICATION_ID: " + vid_u + "`\n"
+                              "Bukti tandingan: [EV-02]\n",
+                              finding, pkt_egm, expected_id=vid_u)
+        check("T-19 unit gema backtick -> DITOLAK",
+              d_bt["hasil"] == "DITOLAK" and d_bt["verification_id_ok"] is True)
+        d_bold = parse_targeted("HASIL: DITOLAK\n**VERIFICATION_ID:** " + vid_u + "\n"
+                                "Bukti tandingan: [EV-02]\n",
+                                finding, pkt_egm, expected_id=vid_u)
+        check("T-19 unit gema tebal -> DITOLAK",
+              d_bold["hasil"] == "DITOLAK" and d_bold["verification_id_ok"] is True)
+        d_trail = parse_targeted("HASIL: DITOLAK\nVERIFICATION_ID: " + vid_u +
+                                 " dan ini penjelasan\nBukti tandingan: [EV-02]\n",
+                                 finding, pkt_egm, expected_id=vid_u)
+        check("T-19 unit gema + teks lanjutan -> AMBIGU (fail-closed)",
+              d_trail["hasil"] == "AMBIGU"
+              and d_trail["verification_id_ok"] is False)
+
+        # 41. T-19 E2E: gema bullet tidak dihitung ke badan 80 karakter —
+        #     DIKONFIRMASI tanpa skenario tetap AMBIGU, tapi gema
+        #     tercatat OK (bukan ditolak sebagai gema).
+        tv_bul = write_verdict(d, "tv-bul.txt",
+                               f"HASIL: DIKONFIRMASI\n- VERIFICATION_ID: {vid23}\n")
+        code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
+                           pkt, [v1, v2, vb], [], 3, log_path=log,
+                           targeted_files=[tv_bul])
+        check("T-19 E2E gema bullet tanpa skenario -> exit 2 UNCLEAR",
+              code == 2 and s["targeted"][0]["hasil"] == "AMBIGU")
+        check("T-19 E2E gema bullet tercatat ok + echo tersimpan (T-17)",
+              s["targeted"][0]["verification_id_ok"] is True
+              and s["targeted"][0]["verification_id_echo"] == vid23)
+
+        # 42. T-16 E2E: kelas non-kritis (K-CODE-01, tes 19) + AMBIGU +
+        #     gema HILANG di mode routine -> unclear (exit 2), BUKAN
+        #     dibuang. Kontrol: gema benar + AMBIGU di routine tetap
+        #     dibuang (tes 19) — gate gema hanya menutup jalur fail-open.
+        tv_nogema = write_verdict(d, "tv-nogema.txt",
+                                  "HASIL: AMBIGU\nFakta yang dibutuhkan "
+                                  "tidak ada di paket.\n")
+        code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
+                           pkt, [v1, v2, vbcode], [], 3, log_path=log,
+                           targeted_files=[tv_nogema], mode="routine")
+        check("T-16 gema hilang routine -> exit 2 UNCLEAR (status unclear, bukan pemblokir)",
+              code == 2)
+        check("T-16 gema hilang routine -> status unclear + verification_id_ok False",
+              s["targeted"][0]["status"] == "unclear"
+              and s["targeted"][0]["verification_id_ok"] is False
+              and s["targeted"][0]["verification_id_echo"] is None)
+
+        # 43. T-17 unit: entri mekanis (detail None) membawa
+        #     verification_id_ok/echo None — field-nya ADA, nilainya
+        #     None (bukan hilang dari skema).
+        ent_fik = _targeted_entry(
+            {"key": "K-TEST-03[EV-01]", "kriteria_id": "K-TEST-03",
+             "kelas": "kritis", "nama_kelas": "kritis",
+             "findings": [{"kriteria_id": "K-TEST-03", "bukti_ids": ["EV-01"],
+                           "kutipan": "golden 7/7"}],
+             "runs": [0]},
+            "0" * 64, "Opus 5.5", 3, criterion=None,
+            hasil="FIKTIF", status="dibuang", catatan="kutipan tidak ditemukan",
+            metode="mekanis", prompt_file=None, prompt_sha256=None,
+            verification_file=None, cost=None, detail=None,
+            verification_id=None)
+        check("T-17 entri mekanis -> verification_id_ok/echo None + verification_id None",
+              ent_fik["verification_id_ok"] is None
+              and ent_fik["verification_id_echo"] is None
+              and ent_fik["verification_id"] is None)
+
+        # 44. T-13 + T-50 (v1.4 fix2): spec hilang -> exit 3 TANPA VERDICT
+        #     + TANPA baris log (C-KONFIG, bukan backend-gagal — kesalahan
+        #     pemakaian tidak boleh tercampur metrik infrastruktur di
+        #     monitor). Log temp TIDAK BOLEH terbuat (bukan exit 1
+        #     "TIDAK VALID").
+        argv_lama = sys.argv
+        log44 = str(Path(d) / "runs44.jsonl")
+        try:
+            sys.argv = ["run_judge.py", str(Path(d) / "spec-hilang.json"),
+                        "--preflight", pf_good, "--log", log44]
+            code44 = main()
+        finally:
+            sys.argv = argv_lama
+        check("T-13/T-50 main() spec hilang -> exit 3 tanpa verdict", code44 == 3)
+        check("T-50 main() spec hilang -> tanpa baris log (C-KONFIG)",
+              not Path(log44).exists())
+
+        # 45. F-V14-3 (EGM v1.4) + T-49 (v1.4 fix2): usage error argparse
+        #     -> exit 3 TANPA VERDICT (bukan exit 2 bawaan). Tiga pemecah
+        #     EGM dijalankan sebagai subproses (argparse.error memanggil
+        #     sys.exit). T-49: returncode saja TIDAK CUKUP — exit 3 punya
+        #     empat arti; probe WAJIB memeriksa stderr memuat "error:"
+        #     (jalur usage, bukan backend-gagal/konfig) DAN --log ke
+        #     berkas temp yang TIDAK BOLEH terbuat (tanpa --log, baris
+        #     log bisa tertulis ke log default — insiden baris ke-3
+        #     runs.jsonl).
+        script_path = str(Path(__file__).resolve())
+        probe_cmds = [
+            ["--bad-flag"],
+            [],
+            ["--skip-preflight", "--preflight", "x.json", "spec.json"],
+        ]
+        for k, args in enumerate(probe_cmds):
+            log_probe = Path(d) / f"log-probe-{k}.jsonl"
+            pr = subprocess.run([sys.executable, script_path] + args + ["--log", str(log_probe)],
+                                capture_output=True, text=True, cwd=d)
+            check(f"F-V14-3/T-49 argparse {args} -> exit 3 + stderr 'error:' + tanpa baris log",
+                  pr.returncode == 3 and "error:" in pr.stderr
+                  and not log_probe.exists())
+
+        # T-54 (v1.4 fix4): SEMUA jalur exit 3 dari run_flow mencetak
+        # stage=... ke stderr (satu kanal mesin untuk CI) — bukan hanya
+        # jalur exception/usage. Tiga pemecah dijalankan sebagai
+        # subproses (main(), bukan run_flow langsung): menunggu-verdict,
+        # paket-berbeda, preflight-wajib. Masing-masing WAJIB exit 3 +
+        # stage yang tepat di stderr + tanpa baris log.
+        pkt54 = Path(d) / "pkt-t54.txt"
+        log54a = Path(d) / "log-t54-menunggu.jsonl"
+        pr = subprocess.run([sys.executable, script_path, str(spec),
+                             "--preflight", str(pf_good),
+                             "--packet-out", str(pkt54),
+                             "--log", str(log54a)],
+                            capture_output=True, text=True, cwd=d)
+        check("T-54 menunggu-verdict -> exit 3 + stderr 'stage=menunggu-verdict' + tanpa baris log",
+              pr.returncode == 3 and "stage=menunggu-verdict" in pr.stderr
+              and not log54a.exists())
+        # Paket-berbeda: ubah spec (judul) lalu jalankan lagi dengan
+        # --packet-out yang sama — paket yang dibangun ulang berbeda.
+        spec2 = json.loads(Path(spec).read_text(encoding="utf-8"))
+        spec2["title"] = spec2.get("title", "") + " (berubah)"
+        spec2_path = Path(d) / "spec-t54.json"
+        spec2_path.write_text(json.dumps(spec2, ensure_ascii=False), encoding="utf-8")
+        log54b = Path(d) / "log-t54-paket.jsonl"
+        pr = subprocess.run([sys.executable, script_path, str(spec2_path),
+                             "--preflight", str(pf_good),
+                             "--packet-out", str(pkt54),
+                             "--log", str(log54b)],
+                            capture_output=True, text=True, cwd=d)
+        check("T-54 paket-berbeda -> exit 3 + stderr 'stage=paket-berbeda' + tanpa baris log",
+              pr.returncode == 3 and "stage=paket-berbeda" in pr.stderr
+              and not log54b.exists())
+        # Preflight-wajib: tanpa --preflight di mode release.
+        log54c = Path(d) / "log-t54-preflight.jsonl"
+        pr = subprocess.run([sys.executable, script_path, str(spec),
+                             "--packet-out", str(Path(d) / "pkt-t54c.txt"),
+                             "--log", str(log54c)],
+                            capture_output=True, text=True, cwd=d)
+        check("T-54 preflight-wajib -> exit 3 + stderr 'stage=preflight-wajib' + tanpa baris log",
+              pr.returncode == 3 and "stage=preflight-wajib" in pr.stderr
+              and not log54c.exists())
+
     print(f"self-test: OK (run_judge: {len(checks)} pemeriksaan — preflight, "
           f"menunggu-verdict, N=1, N=3 (a/b/c/d), verifikasi tertarget "
           f"(konfirmasi/tolak/ambigu/locus/fiktif/kelas-lain), "
@@ -2279,12 +2512,57 @@ def self_test():
           f"kutipan, mitigasi, severity downgrade, skema log penuh), "
           f"merge-fix1 (HASIL: awal-baris, bukti-tandingan hanya saat "
           f"DITOLAK, rujukan hampa ditolak), opusfix1 (T-01 preflight-wajib, "
-          f"T-02 paket-berbeda, T-09 VERIFICATION_ID))")
+          f"T-02 paket-berbeda, T-09 VERIFICATION_ID), v14 (T-13 "
+          f"backend-gagal, T-16 gema-gagal routine, T-17 "
+          f"verification_id_ok/echo di log, T-19 gema bullet/backtick/"
+          f"tebal, T-20 exit 3 tanpa-verdict), v14-fix2 (T-43 stage=usage, "
+          f"T-48 pesan UNCLEAR, T-49 probe usage ketat, T-50 konfig "
+          f"tanpa baris log), v14-fix4 (T-54 stage=... ke stderr untuk "
+          f"semua jalur exit 3))")
     return 0
 
 
+def _log_backend_gagal(args, exc):
+    """T-13 (v1.4): catat kegagalan infrastruktur (timeout perintah
+    eksternal) sebagai baris kind "backend-gagal" — verdict None, BUKAN
+    run judge (monitor mengecualikannya dari laju verdict dan
+    menghitungnya terpisah). T-50 (v1.4 fix2): HANYA untuk kegagalan
+    perintah eksternal (saat ini TimeoutExpired — backend kiro-web/
+    manual tidak men-spawn perintah). FileNotFoundError dari berkas
+    masukan yang hilang adalah C-KONFIG dan TIDAK BOLEH sampai ke sini
+    (main() menanganinya tanpa baris log); ValueError/RuntimeError
+    (konfigurasi/pemakaian) juga tidak dicatat."""
+    rec = _base_record(args.project, args.version, args.backend, args.model,
+                       None, None, None)
+    rec.update({"run_id": _run_id(), "kind": "backend-gagal",
+                "verdict": None, "judge_verdict": None,
+                "alasan": str(exc),
+                "jenis_kegagalan": ("timeout" if isinstance(exc, subprocess.TimeoutExpired)
+                                   else "berkas-hilang")})
+    _log_record(rec, args.log)
+
+
+class _UsageExit3Parser(argparse.ArgumentParser):
+    """F-V14-3 (EGM v1.4): usage error argparse (flag tak dikenal,
+    argumen hilang/bertentangan, pilihan tidak valid) = exit 3 TANPA
+    VERDICT, bukan exit 2 bawaan argparse. Exit 2 HANYA untuk verdict
+    akhir UNCLEAR (verdict ada, bukti tidak cukup) — skrip CI yang
+    memetakan exit 2 -> "UNCLEAR, eskalasi isi ke manusia" akan salah
+    rute bila typo CLI ikut exit 2.
+    T-43 (v1.4 fix2): usage error WAJIB mencetak stage yang bisa dibaca
+    mesin ("stage=usage" ke stderr) — exit 3 kini mencakup jeda yang
+    bisa dilanjutkan (menunggu-*) dan penolakan yang tidak bisa
+    dilanjutkan; tanpa stage, CI tidak bisa membedakan typo flag dari
+    "menunggu" dan bisa mengulang selamanya."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print("stage=usage", file=sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = _UsageExit3Parser(description=__doc__)
     ap.add_argument("spec", nargs="?", help="berkas spesifikasi JSON (format build_packet.py)")
     ap.add_argument("--preflight", help="berkas JSON masukan preflight.py")
     ap.add_argument("--backend", default="kiro-web",
@@ -2338,7 +2616,7 @@ def main():
     if len(args.verdict_file) > n:
         ap.error(f"--verdict-file diberikan {len(args.verdict_file)} kali tapi --n {n}")
     try:
-        code, _ = run_flow(args.spec, args.preflight, args.backend, args.model,
+        code, ringkasan = run_flow(args.spec, args.preflight, args.backend, args.model,
                            args.project, args.version, args.packet_out,
                            args.verdict_file, args.cost, n,
                            log_path=args.log,
@@ -2356,7 +2634,37 @@ def main():
                   f"(timeout {exc.timeout} detik): {exc.cmd}", file=sys.stderr)
         else:
             print(f"run_judge GAGAL: {exc}", file=sys.stderr)
-        return EXIT_TIDAK_VALID
+        # T-20 (v1.4): kegagalan TANPA VERDICT = exit 3 (bukan 1 — exit 1
+        # hanya untuk verdict TIDAK VALID). T-13: kegagalan infrastruktur
+        # dicatat sebagai baris kind "backend-gagal" — bukan run judge.
+        # T-50 (v1.4 fix2): backend-gagal HANYA untuk kegagalan perintah
+        # eksternal (TimeoutExpired — satu-satunya jalur perintah
+        # eksternal; backend kiro-web/manual tidak men-spawn perintah).
+        # Berkas masukan yang hilang (FileNotFoundError) dan
+        # ValueError/RuntimeError adalah C-KONFIG: exit 3 TANPA baris
+        # log (kesalahan pemakaian tidak boleh tercampur metrik
+        # infrastruktur di monitor). T-43 (v1.4 fix2) + T-54 (v1.4
+        # fix4): SEMUA jalur exit 3 mencetak stage=... ke stderr agar
+        # CI bisa membedakan tanpa membaca log — jalur exception di
+        # sini (stage=konfig / stage=backend-gagal) dan jalur run_flow
+        # (preflight-wajib / paket-berbeda / menunggu-*) yang dicetak
+        # main() dari ringkasan yang dikembalikan run_flow.
+        if isinstance(exc, subprocess.TimeoutExpired):
+            print("stage=backend-gagal", file=sys.stderr)
+            _log_backend_gagal(args, exc)
+        else:
+            print("stage=konfig", file=sys.stderr)
+        return EXIT_TANPA_VERDICT
+    # T-54 (v1.4 fix4): jalur exit 3 dari run_flow (preflight-wajib /
+    # paket-berbeda / menunggu-*) membawa stage di ringkasan — cetak
+    # juga ke stderr agar CI membaca SATU kanal mesin (cerminan jalur
+    # exception di atas yang mencetak stage=konfig / stage=backend-gagal).
+    # Ringkasan verdict akhir ("selesai"/"selesai-n3") tidak dicetak:
+    # kodenya 0/1/2, bukan 3.
+    if code == EXIT_TANPA_VERDICT and isinstance(ringkasan, dict):
+        stage = ringkasan.get("stage")
+        if stage:
+            print(f"stage={stage}", file=sys.stderr)
     return code
 
 

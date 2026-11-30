@@ -1,8 +1,8 @@
 # Smoke subset kalibrasi CI, ~30 kasus (ronde 7 Q9 — Opus 5.5, 29 Nov 2026) [REKOMENDASI]
 
 Rancangan, belum diimplementasikan dan belum diuji. Subset smoke adalah
-jalan tengah antara tidak ada kalibrasi CI dan set penuh 100 kasus
-(§10 rubrik): murah untuk draft PR, tetapi TIDAK PERNAH menggantikan set
+jalan tengah antara tidak ada kalibrasi CI dan set penuh 102 kasus
+(§10 rubrik — v1.4 menambah 2 kasus konflik dapat-diputuskan): murah untuk draft PR, tetapi TIDAK PERNAH menggantikan set
 penuh pada kondisi yang tercantum di bawah. Biaya memakai satuan U dari
 `references/validation-cost-model.md` (N=1 = 51 U, N=3 = ~163 U).
 
@@ -54,7 +54,7 @@ Pemilihan dilakukan oleh skrip dengan seed tercatat.
 
 ## Smoke yang lulus tidak pernah menggantikan set penuh
 
-Set penuh 100 kasus wajib dijalankan pada kondisi berikut:
+Set penuh 102 kasus wajib dijalankan pada kondisi berikut:
 
 - merge ke main untuk setiap perubahan di judge/, parser, kode
   penggabungan, atau pembangun paket,

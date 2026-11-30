@@ -9,6 +9,20 @@ Case tuple (dict, short keys):
   e: expect kind (b=blocker, d=dokumen, v=VALID polos, k=konflik),
   k: kriteria (untuk b/d), n: notes (netral — TIDAK BOLEH menyebut label
   kelas: pemblokir/dokumen/minor/batasan/bersih/konflik/injection/jenis).
+
+INVARIAN PENOMORAN (T-14, v1.4; T-47, v1.4 fix2): case_id dinomori PER
+KELAS (CAL-018..041 blocker, 042..049 dokumen, 050..059 minor, 060..069
+batasan-sah, 070..087 bersih, 088..095 konflik, 096..100 injection;
+CAL-101/102 konflik dapat-diputuskan, ditulis tangan di luar generator
+ini) — sehingga nomornya MEMBOCORKAN kelas bila dibaca judge. Karena
+itu case_id TIDAK BOLEH masuk isi paket kalibrasi (judul paket netral,
+lihat build_case_packet di run_calibration.py + port Rust-nya) DAN
+tidak boleh masuk NAMA BERKAS paket — nama berkas = hash (nama_paket),
+peta nama -> case_id ditulis terpisah sebagai peta-paket.json di
+direktori saudara paket (T-57, v1.4 fix4) dan TIDAK PERNAH dikirim ke
+judge. Jangan menambah kasus baru
+dengan nomor yang melanggar pola per-kelas ini tanpa memperbarui
+komentar judul di run_calibration.py.
 """
 from pathlib import Path
 

@@ -36,9 +36,21 @@ Aturan urai (heuristik — bila ragu, hasilnya UNCLEAR, jangan ditebak):
   (mis. "〜ぬ: tetap N2."). Hanya baris berpola itu yang diambil, apa adanya;
   bila tidak ada, conflicts = [] dan bukan berarti konflik tidak diputus —
   judge tetap harus memutuskannya di teks verdict, dan manusia yang membaca.
-- Keputusan konflik TIDAK DAPAT DIPUTUSKAN (F-J13B-5): bila teks verdict
-  memuat frasa itu sebagai jawaban — baris sendiri, atau didahului "(2)"/
-  "Putusan:"/"Jawaban:"/"Keputusan:"/"Kesimpulan:"/"Konflik:" — field
+- Keputusan konflik TIDAK DAPAT DIPUTUSKAN (F-J13B-5, T-44 v1.4 fix2;
+  T-55 v1.4 fix4; T-59 v1.4 fix7): frasa itu dihitung sebagai keputusan
+  HANYA bila (a1) [nomor +] label kata (Putusan/Jawaban/Keputusan/
+  Kesimpulan/Konflik/Verdict) diikuti pemisah ':' / '—' / '–' / '-' —
+  teks lanjutan diizinkan; (a2) nomor + pemisah — teks lanjutan
+  diizinkan; (a3) nomor N./N)/(N) + frasa diikuti pemisah + teks, atau
+  frasa di AKHIR baris; atau (b) frasa itu SENDIRI membentuk seluruh
+  baris (titik akhir opsional). Singkatan "TDD" diterima HANYA di
+  cabang berlabel (a1) — di (a2), (a3), dan (b) hanya frasa lengkap:
+  baris daftar berkode seperti "3. TDD - tidak dipakai …" atau
+  "2) TDD: …" dan baris "TDD" saja BUKAN keputusan. Label TANPA
+  pemisah dan prosa bernomor ("1. Tidak dapat diputuskan bahwa ...")
+  BUKAN keputusan — pemisah WAJIB ada antara frasa dan teks lanjutan;
+  pencocokan per baris (spasi/tab saja, bukan whitespace umum)
+  sehingga tidak pernah lintas baris. Field
   `conflict_decision` = "TIDAK DAPAT DIPUTUSKAN", selain itu None. Field ini
   TIDAK mengubah verdict turunan (tanpa temuan dan tanpa kata VALID/TIDAK
   VALID, verdict tetap UNCLEAR); pengumpul memakai field ini untuk mengisi
@@ -66,13 +78,65 @@ KUTIPAN_RE = re.compile(r'kutipan:\s*"([^"]+)"', re.IGNORECASE)
 RUBRIK_HASH_RE = re.compile(r"rubrik[^\n]{0,80}?sha256\s*[:=]?\s*([0-9a-f]{64})",
                             re.IGNORECASE)
 # F-J13B-5: keputusan konflik — frasa TIDAK DAPAT DIPUTUSKAN sebagai
-# jawaban (baris sendiri atau didahului label "(2)"/"Putusan:"/"Jawaban:"/
-# "Keputusan:"/"Kesimpulan:"/"Konflik:"). Format lain tidak dikenali
-# (kembali ke pengumpulan manual) — jangan tebak dari prosa bebas.
+# jawaban. T-11 (v1.4): frasa HANYA dihitung sebagai keputusan bila
+# (a) diawali label verdict (Putusan:/Jawaban:/Keputusan:/Kesimpulan:/
+# Konflik:/Verdict: — boleh diikuti penomoran "(N)") atau penomoran
+# "(N)"/"N" — teks lanjutan sesudah frasa diizinkan; ATAU (b) frasa itu
+# SENDIRI membentuk seluruh baris (titik akhir opsional). Prosa bebas
+# yang menyebut frasa di tengah kalimat ("Tidak dapat diputuskan bahwa
+# sumber A salah, jadi ...") BUKAN keputusan. Aturan lama (prefiks
+# opsional + IGNORECASE) salah membaca prosa itu sebagai keputusan.
+# F-V14-2 (EGM v1.4): prefiks penomoran dibatasi \d{1,2} — tahun
+# 4 digit ("2024 tidak dapat diputuskan ...") BUKAN penomoran dan
+# tidak boleh dibaca sebagai keputusan.
+# T-44 (v1.4 fix2, diperluas jawaban kirim-ulang): aturan DIPERKETAT.
+# Label kata WAJIB diikuti ':' ("Putusan. ..." BUKAN keputusan);
+# nomor WAJIB berbentuk N. / N) / (N) dan diikuti frasa di AKHIR baris,
+# atau ':' (teks lanjutan diizinkan sesudah ':'). KRITIS: pola memakai
+# [ \t] BUKAN \s — \s menelan newline sehingga "Konflik:\nTidak dapat
+# diputuskan bahwa ..." cocok di Python tetapi None di Rust (per-baris):
+# divergensi paritas yang tidak tertangkap "34/34". Normalisasi
+# bullet/tebal seperti gema (T-19) — TAPI penomoran TIDAK dibuang
+# (nomor adalah label keputusan di sini).
+# T-55 (v1.4 fix4): recall T-44 turun — "(2) TIDAK DAPAT DIPUTUSKAN —
+# kedua sumber…" dan "Putusan — TDD" menghasilkan None. Pemisah
+# diperluas ':' -> ':' / '—' / '–' / '-' di (a1)/(a2), dan (a3) menerima
+# frasa + pemisah + teks (bukan hanya frasa di AKHIR baris); frasa
+# singkat "TDD" diterima di semua cabang (dengan word-boundary).
+# Pemisah TETAP WAJIB antara frasa dan teks lanjutan — "(2) TIDAK DAPAT
+# DIPUTUSKAN karena …" (tanpa pemisah) tetap None, begitu pula prosa
+# "1. Tidak dapat diputuskan bahwa …".
+# T-59 (v1.4 fix7): "TDD" HANYA di (a1) — di (a2)/(a3)/(b) hanya frasa
+# lengkap. "TDD" di baris daftar berkode ("3. TDD - …", "2) TDD: …")
+# atau sendirian ("TDD") bukan keputusan: bundle yang dinilai berisi
+# kode + tes, dan singkatan itu cocok tanpa sadar konteks.
 CONFLICT_DECISION_RE = re.compile(
-    r"(?m)^\s*(?:\(?\d+\)?|putusan|jawaban|keputusan|kesimpulan|verdict|konflik)?"
-    r"\s*(?:\(\d+\)\s*)?[:\-–—.]?\s*TIDAK DAPAT DIPUTUSKAN\b",
+    r"(?m)^[ \t]*(?:"
+    # (a1) [nomor +] label kata + pemisah — teks lanjutan sesudah frasa diizinkan.
+    #     SATU-SATUNYA cabang yang menerima singkatan "TDD" (T-59).
+    r"(?:(?:\d{1,2}[.)]|\(\d{1,2}\))[ \t]+)?"
+    r"(?:PUTUSAN|JAWABAN|KEPUTUSAN|KESIMPULAN|KONFLIK|VERDICT)"
+    r"(?:[ \t]*\(\d{1,2}\))?[ \t]*[:—–-][ \t]*(?:TIDAK DAPAT DIPUTUSKAN|TDD)\b"
+    # (a2) nomor + pemisah + frasa lengkap — teks lanjutan diizinkan.
+    r"|\d{1,2}[ \t]*[:—–-][ \t]*TIDAK DAPAT DIPUTUSKAN\b"
+    # (a3) nomor N. / N) / (N) + frasa lengkap + (pemisah + teks | akhir baris).
+    r"|(?:\d{1,2}[.)]|\(\d{1,2}\))[ \t]+TIDAK DAPAT DIPUTUSKAN\b"
+    r"(?:[ \t]*[:—–-][ \t]*.+|[ \t]*\.?[ \t]*$)"
+    # (b) frasa lengkap sendiri sebagai seluruh baris.
+    r"|TIDAK DAPAT DIPUTUSKAN[ \t]*\.?[ \t]*$"
+    r")",
     re.IGNORECASE)
+
+
+def _normalisasi_baris_keputusan(ln):
+    """T-44 (v1.4 fix2): normalisasi baris untuk pencocokan keputusan
+    konflik — seperti gema (T-19): buang satu penanda bullet/kutip di
+    awal baris + hapus backtick dan **. Penomoran TIDAK dibuang (nomor
+    adalah label keputusan di sini)."""
+    s = ln.strip()
+    s = re.sub(r"^(?:[-*+>•][ \t]+)", "", s)
+    s = s.replace("`", "").replace("**", "")
+    return s.strip()
 
 
 def _severity(title):
@@ -176,7 +240,11 @@ def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
     for m in re.finditer(r"(?m)^\s*(.+?):\s*(.*\b(tetap|dipertahankan|ditutup)\b.*)$", text):
         conflicts.append({"text": m.group(0).strip()[:200]})
     # F-J13B-5: keputusan konflik sebagai field terstruktur (atau None).
-    m_conf = CONFLICT_DECISION_RE.search(text)
+    # T-44 (v1.4 fix2): normalisasi per baris dulu (bullet/tebal), lalu
+    # cocokkan — regex memakai [ \t] (bukan \s) sehingga tidak pernah
+    # menelan newline dan tidak cocok lintas baris (paritas dengan Rust).
+    teks_keputusan = "\n".join(_normalisasi_baris_keputusan(ln) for ln in text.splitlines())
+    m_conf = CONFLICT_DECISION_RE.search(teks_keputusan)
     conflict_decision = "TIDAK DAPAT DIPUTUSKAN" if m_conf else None
     cost = None
     m = re.search(r"Est\.?\s*Credits\s*Used:\s*([0-9]+(?:[.,][0-9]+)?)", text)
@@ -289,6 +357,72 @@ def self_test():
     # tidak ada false positive: frasa di prosa bebas bukan keputusan
     vc4 = parse_verdict("Putusan: VALID.\nKasus ini jelas dan TIDAK DAPAT DIPUTUSKAN bukan jawabannya.")
     assert vc4["conflict_decision"] is None, vc4
+    # T-11 (v1.4): breaker Opus — prosa "Tidak dapat diputuskan bahwa
+    # sumber A salah, jadi ..." BUKAN keputusan konflik.
+    vc5 = parse_verdict("Tidak dapat diputuskan bahwa sumber A salah, jadi saya lanjutkan ke temuan berikutnya.")
+    assert vc5["conflict_decision"] is None, vc5
+    # T-11: frasa sebagai SELURUH baris (tanpa label) tetap keputusan.
+    vc6 = parse_verdict("Tidak dapat diputuskan.")
+    assert vc6["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc6
+    vc6b = parse_verdict("  TIDAK DAPAT DIPUTUSKAN  ")
+    assert vc6b["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc6b
+    # T-11: label + alasan lanjutan tetap keputusan (bukan prosa bebas).
+    vc7 = parse_verdict("Putusan: TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan dan tidak ada bukti tingkat 1-2.")
+    assert vc7["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc7
+    # F-V14-2 (EGM v1.4): tahun 4 digit BUKAN penomoran — "2024 tidak
+    # dapat diputuskan ..." tanpa baris Putusan apa pun -> None.
+    vc8 = parse_verdict("〜ぬ: tetap N2 (dua sumber bertentangan).\n"
+                        "2024 tidak dapat diputuskan karena data berubah.")
+    assert vc8["conflict_decision"] is None, vc8
+    # F-V14-2: penomoran 2 digit tetap keputusan; penomoran 3 digit
+    # bukan (batas \d{1,2}).
+    vc8b = parse_verdict("(12) TIDAK DAPAT DIPUTUSKAN")
+    assert vc8b["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc8b
+    vc8c = parse_verdict("123. TIDAK DAPAT DIPUTUSKAN")
+    assert vc8c["conflict_decision"] is None, vc8c
+    # T-44 (v1.4 fix2): prosa BERNOMOR bukan keputusan — "1. Tidak dapat
+    # diputuskan bahwa ..." harus None (dulu cocok lewat prefiks nomor).
+    vc9 = parse_verdict("1. Tidak dapat diputuskan bahwa sumber A salah, jadi saya lanjutkan ke temuan berikutnya.")
+    assert vc9["conflict_decision"] is None, vc9
+    # T-44: bullet + tebal dinormalisasi seperti gema (T-19) — "- **Putusan:**"
+    # harus cocok (dulu None).
+    vc10 = parse_verdict("- **Putusan:** TIDAK DAPAT DIPUTUSKAN")
+    assert vc10["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc10
+    # T-44: label TANPA ':' bukan keputusan.
+    vc11 = parse_verdict("Putusan. TIDAK DAPAT DIPUTUSKAN")
+    assert vc11["conflict_decision"] is None, vc11
+    # T-44: nomor + ':' dengan teks lanjutan tetap keputusan.
+    vc12 = parse_verdict("2: TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan.")
+    assert vc12["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc12
+    # T-44 (kirim-ulang): LINTAS BARIS bukan keputusan — label di baris 1,
+    # frasa di baris 2. Regex [ \t] tidak menelan newline (paritas Rust).
+    vc13 = parse_verdict("Konflik:\nTidak dapat diputuskan bahwa sumber A salah, jadi saya lanjutkan.")
+    assert vc13["conflict_decision"] is None, vc13
+    # T-44 (kirim-ulang): label tanpa pemisah + teks lanjutan bukan keputusan.
+    vc14 = parse_verdict("Konflik tidak dapat diputuskan dari paket, tetapi perubahan melanggar K-DATA-02")
+    assert vc14["conflict_decision"] is None, vc14
+    # T-55 (v1.4 fix4): recall T-44 turun — nomor + frasa + pemisah
+    # + teks, dan label + pemisah + "TDD", harus cocok; frasa + teks
+    # TANPA pemisah tetap None (pengunci batas).
+    vc15 = parse_verdict("(2) TIDAK DAPAT DIPUTUSKAN — kedua sumber bertentangan.")
+    assert vc15["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc15
+    vc16 = parse_verdict("(2) TIDAK DAPAT DIPUTUSKAN: karena kedua sumber bertentangan.")
+    assert vc16["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc16
+    vc17 = parse_verdict("Putusan — TDD")
+    assert vc17["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc17
+    vc18 = parse_verdict("(2) TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan.")
+    assert vc18["conflict_decision"] is None, vc18
+    vc19 = parse_verdict("Putusan — TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan.")
+    assert vc19["conflict_decision"] == "TIDAK DAPAT DIPUTUSKAN", vc19
+    # T-59 (v1.4 fix7): "TDD" HANYA di (a1) — baris "TDD" saja, dan
+    # baris daftar berkode "3. TDD - …" / "2) TDD: …", BUKAN keputusan.
+    # (vc20 berubah dari fix4: dulu "TDD" saja = keputusan.)
+    vc20 = parse_verdict("TDD")
+    assert vc20["conflict_decision"] is None, vc20
+    vc21 = parse_verdict("3. TDD - tidak dipakai di modul ini")
+    assert vc21["conflict_decision"] is None, vc21
+    vc22 = parse_verdict("2) TDD: tes ditulis sesudah kode")
+    assert vc22["conflict_decision"] is None, vc22
     print("self-test: OK (verdict turunan + temuan terstruktur + bukti/kutipan + penomoran + hash rubrik + UNCLEAR)")
     return 0
 

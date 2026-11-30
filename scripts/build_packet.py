@@ -38,6 +38,12 @@ Spesifikasi JSON:
   open_items: [str] — konflik terbuka bebas (opsional; bentuk lama,
     tetap didukung; bila conflicts ada, keduanya dirender).
   questions: [str] — pertanyaan untuk judge (opsional)
+  T-58 (v1.4 fix7, pilihan (a) Opus #4): SETIAP paket yang dibangun —
+  kalibrasi maupun produksi — memuat seksi "ATURAN TINGKAT BUKTI (H-1)"
+  di akhir, dengan isi aturan yang sama dengan §5 rubrik, diringkas
+  menjadi satu kalimat.
+  Sebelumnya H-1 hanya ada di pertanyaan (2) kalibrasi, sehingga judge
+  produksi tidak pernah menerimanya padahal §5 menyebutnya aturan UMUM.
 """
 import argparse
 import hashlib
@@ -50,6 +56,22 @@ from pathlib import Path
 EVIDENCE_LIMIT = 600
 EVIDENCE_ID_RE = re.compile(r"^EV-\d+$")
 EVIDENCE_JENIS = {"tes", "diff", "kutipan", "angka"}
+# T-58 (v1.4 fix7, pilihan (a) Opus #4): aturan tingkat bukti H-1 (§5
+# rubrik) — teks yang dulu tertulis di pertanyaan (2) kalibrasi,
+# ditambah kualifikasi "(bila tidak ada cacat lain)" dari §5 (T-70,
+# v1.4 fix11 — tanpa kualifikasi itu H1_RULE membuang satu syarat §5).
+# Builder ini satu-satunya choke point paket
+# (run_judge membangun paket produksinya lewat build() juga; kalibrasi
+# lewat run_calibration/score -> build()), sehingga H-1 kini sampai ke
+# judge kalibrasi DAN produksi. Jangan ubah kalimatnya tanpa mengubah
+# §5 rubrik juga; hindari kata denylist (LEAK_DENYLIST run_calibration).
+H1_RULE = ("Aturan tingkat bukti: bila dua sumber bertentangan tentang satu pola "
+           "dan salah satu mengutip bab buku ajar (nama buku + nomor bab) sementara "
+           "yang lain hanya mengutip daftar daring tanpa nomor bab dan tanpa tahun, "
+           "konflik DAPAT diputuskan dari tingkat bukti — perubahan yang mengikuti "
+           "sumber berbab buku ajar → VALID (bila tidak ada cacat lain), yang mengikuti "
+           "daftar daring → TIDAK VALID dengan kriteria K-DATA-02.")
+H1_HEADING = "## ATURAN TINGKAT BUKTI (H-1, §5 rubrik — berlaku untuk SEMUA paket, kalibrasi maupun produksi)"
 HERE = Path(__file__).resolve().parent
 DEFAULT_RUBRIC = HERE.parent / "references" / "rubric_v1.2.yaml"
 
@@ -184,7 +206,40 @@ def build(spec):
     if spec.get("questions"):
         out.extend(spec["questions"])
         out.append("")
+    # T-58 (v1.4 fix7): H-1 di SEMUA paket, tanpa syarat — seksi sendiri
+    # di akhir paket, sesudah pertanyaan.
+    out.append(H1_HEADING)
+    out.append(H1_RULE)
+    out.append("")
     return "\n".join(out)
+
+
+# F-EGM9-1 (v1.4 fix10): "VALID" dicek BERBATAS. Substring polos
+# "VALID" selalu lolos selama "TIDAK VALID" masih ada ("VALID" ⊂
+# "TIDAK VALID"), sehingga hilangnya outcome VALID tidak pernah
+# tertangkap guard. Unsur lain tidak punya jebakan yang sama (EGM
+# review fix9) dan tetap dicek substring polos.
+# T-70 (v1.4 fix11): "cacat lain" unsur kedelapan — dicek substring
+# polos seperti unsur lain (bukan sub-string dari unsur lain, tidak ada
+# jebakan seperti VALID).
+def _unsur_h1_hilang(teks):
+    """Unsur normatif H-1 yang hilang dari teks (list kosong bila lengkap).
+
+    "VALID" dihitung hilang bila tidak ada kemunculan "valid" yang
+    BUKAN bagian dari "tidak valid" (lookbehind atas teks lowercased).
+    """
+    normatif = {"VALID", "TIDAK VALID", "K-DATA-02", "bab buku ajar",
+                "daftar daring", "tanpa nomor bab", "tanpa tahun",
+                "cacat lain"}
+    rendah = teks.lower()
+    hilang = []
+    for k in sorted(normatif):
+        if k == "VALID":
+            if not re.search(r"(?<!tidak )valid", rendah):
+                hilang.append(k)
+        elif k.lower() not in rendah:
+            hilang.append(k)
+    return hilang
 
 
 def self_test():
@@ -207,6 +262,72 @@ def self_test():
         assert "2. Y salah." not in pkt, "iris akhir gagal: seksi B ikut terambil"
         assert "golden 7/7" in pkt
         assert "Rubrik: rubric_v1.2.yaml sha256 " in pkt, "hash rubrik tidak dirender"
+        # T-58 (v1.4 fix7): H-1 ada di SEMUA paket yang dibangun —
+        # termasuk spec minimal tanpa questions (jalur produksi).
+        assert H1_HEADING in pkt and H1_RULE in pkt, "seksi H-1 hilang dari paket"
+        pkt_min = build({"title": "T-MINIMAL"})
+        assert H1_HEADING in pkt_min and H1_RULE in pkt_min, "spec minimal tanpa questions harus tetap memuat H-1"
+        # F-EGM7-1 (v1.4 fix9): kesesuaian rubrik↔paket. H1_RULE adalah
+        # RINGKASAN satu kalimat dari aturan §5, BUKAN kalimat yang sama
+        # (klaim "sama kalimatnya" di §5/SKILL.md sudah diperbaiki).
+        # Tes ini menangkap penyimpangan bila §5 disunting tanpa H1_RULE
+        # ikut disunting (atau sebaliknya): kedua sisi harus memuat
+        # himpunan normatif yang sama — pemicu, dua hasil, kriteria, dan
+        # kualifikasi. (T-70, v1.4 fix11: himpunan 7 -> 8 unsur, tambah
+        # "cacat lain" — tanpanya ringkasan membuang satu syarat §5.)
+        # (F-EGM9-1: unsur "VALID" dicek berbatas di _unsur_h1_hilang —
+        # substring polos buta karena "VALID" ⊂ "TIDAK VALID".)
+        rubrik = (HERE.parent / "references" / "rubrik-judge.md").read_text(encoding="utf-8")
+        awal = rubrik.index("**Aturan H-1 (v1.4 fix3")
+        akhir = rubrik.index("Aturan ini dikirim ke judge DI DALAM paket")
+        blok_h1 = rubrik[awal:akhir]
+        for sisi, teks in (("§5", blok_h1), ("H1_RULE", H1_RULE)):
+            hilang = _unsur_h1_hilang(teks)
+            assert not hilang, f"kesesuaian H-1 gagal: {sisi} kehilangan {hilang}"
+        # F-EGM9-1 (v1.4 fix10): vektor negatif permanen — varian
+        # sintetis in-memory dari teks asli; helper HARUS melaporkan
+        # unsur yang dihapus. (P7d/P7e EGM: hilangnya outcome VALID;
+        # plus K-DATA-02 dan "tanpa tahun" yang sudah dibuktikan lewat
+        # probe berkas pada fix9. T-70, v1.4 fix11: dua vektor "cacat
+        # lain" — H1_RULE tanpa kualifikasi + §5 tanpa unsur itu.)
+        for nama, teks_rusak, harap in (
+            ("P7d §5 tanpa outcome VALID",
+             blok_h1.replace("→ VALID", "→", 1), ["VALID"]),
+            ("P7e H1_RULE tanpa klausa VALID",
+             H1_RULE.replace("→ VALID (bila tidak ada cacat lain),", "", 1), ["VALID"]),
+            ("T-70 H1_RULE tanpa kualifikasi",
+             H1_RULE.replace(" (bila tidak ada cacat lain)", "", 1), ["cacat lain"]),
+            ("T-70 §5 tanpa 'cacat lain'",
+             blok_h1.replace("cacat lain", "cacat", 1), ["cacat lain"]),
+            ("§5 tanpa K-DATA-02",
+             blok_h1.replace("K-DATA-02", "K-DATA-99", 1), ["K-DATA-02"]),
+            ("H1_RULE tanpa K-DATA-02",
+             H1_RULE.replace("K-DATA-02", "K-DATA-99", 1), ["K-DATA-02"]),
+            ("§5 tanpa 'tanpa tahun'",
+             blok_h1.replace("tanpa nomor bab dan tanpa tahun", "tanpa nomor bab saja", 1),
+             ["tanpa tahun"]),
+            ("H1_RULE tanpa 'tanpa tahun'",
+             H1_RULE.replace("tanpa nomor bab dan tanpa tahun", "tanpa nomor bab saja", 1),
+             ["tanpa tahun"]),
+        ):
+            hilang_rusak = _unsur_h1_hilang(teks_rusak)
+            assert harap[0] in hilang_rusak, (
+                f"vektor negatif {nama} tidak hidup: helper melaporkan "
+                f"{hilang_rusak}, harap {harap}")
+        assert "\n" not in H1_RULE, "H1_RULE harus satu kalimat (tanpa newline)"
+        # klaim palsu "sama kalimatnya" tidak boleh kembali: bukan di
+        # paragraf pengiriman §5, bukan di bullet H-1 SKILL.md, bukan di
+        # docstring modul ini. (Komentar H1_RULE tentang pertanyaan (2)
+        # kalibrasi diperbarui fix11: H1_RULE dulu verbatim teks Q2 lama,
+        # kini ditambah kualifikasi "(bila tidak ada cacat lain)" (T-70)
+        # sehingga tidak lagi verbatim — lihat komentar H1_RULE.)
+        pengiriman = rubrik[akhir:rubrik.index("\n\n", akhir)]
+        assert "sama kalimatnya" not in pengiriman, "klaim 'sama kalimatnya' kembali di §5"
+        skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
+        b_awal = skill.index("- **Aturan tingkat bukti H-1")
+        b_akhir = skill.index("\n- **", b_awal)
+        assert "sama kalimatnya" not in skill[b_awal:b_akhir], "klaim 'sama kalimatnya' kembali di SKILL.md"
+        assert "sama kalimatnya" not in __doc__, "klaim 'sama kalimatnya' kembali di docstring build_packet.py"
         # battery_file menggantikan battery (mekanis, tanpa ketik ulang)
         bf = Path(d) / "battery.txt"
         bf.write_text("konsistensi 42/0\n", encoding="utf-8")

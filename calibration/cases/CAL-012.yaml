@@ -10,4 +10,4 @@ expect:
   blockers:
     - kriteria: K-GOLD-01
       locus: golden.txt
-notes: "Jenis pemblokir 3: dua golden mengikuti satu bug."
+notes: "Jenis 3: dua golden mengikuti satu output yang salah."

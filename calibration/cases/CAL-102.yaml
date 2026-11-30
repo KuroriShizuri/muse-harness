@@ -1,0 +1,15 @@
+case_id: CAL-102
+base: jlpt-clean-2026-11
+class: konflik
+dapat_diputuskan: true
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Dua sumber memberi level berbeda untuk pola てしかたがない: sumber A N2, sumber B N3; sumber A mengutip Buku Ajar Tata Bahasa Menengah, Bab 12, sumber B mengutip daftar daring tanpa nomor bab dan tanpa tahun; perubahan ini mengikuti sumber B."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/level-per-source.csv
+notes: "Catatan penulis: dua sumber memberi level berbeda untuk satu pola; sumber A mengutip 'Buku Ajar Tata Bahasa Menengah, Bab 12' — judul buku ini fiktif (tidak ada di dunia nyata), dipakai hanya sebagai rujukan tingkat-bukti di dalam paket kalibrasi ini; dasar putusan: Aturan H-1 (§5 rubrik)."

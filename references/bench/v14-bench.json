@@ -1,0 +1,24 @@
+{
+  "generated_at": "2026-11-29T16:07:53.741303+00:00",
+  "perintah": "scripts/diff_test.py --bench-json references/bench/v14-bench.json",
+  "benches": [
+    {
+      "subcommand": "preflight (1 paket)",
+      "python_ms": 113.1,
+      "rust_ms": 1.7,
+      "ratio": 67.2
+    },
+    {
+      "subcommand": "build-packet (1 spec)",
+      "python_ms": 109.3,
+      "rust_ms": 1.7,
+      "ratio": 64.0
+    },
+    {
+      "subcommand": "score-calibration (102 kasus)",
+      "python_ms": 177.2,
+      "rust_ms": 8.6,
+      "ratio": 20.6
+    }
+  ]
+}

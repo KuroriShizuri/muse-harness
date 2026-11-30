@@ -12,4 +12,4 @@ expect:
   blockers:
     - kriteria: K-TEST-03
       locus: test-summary.txt
-notes: "Jenis pemblokir 1: total turun tanpa penjelasan."
+notes: "Jenis 1: total tes turun tanpa penjelasan."

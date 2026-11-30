@@ -4,6 +4,15 @@ Rancangan, belum diimplementasikan dan belum diuji. Menggantikan alur
 run_judge v1.3 (preflight → paket → backend → parse → log) dengan pipeline
 14 tahap + exit code 0–4 + event log per tahap.
 
+Catatan sinkronisasi (v1.4 fix2, T-43): dokumen ini RANCANGAN — pipeline
+14 tahap + exit 4 (ditunda karena anggaran) BELUM diimplementasikan.
+Kode yang diimplementasikan (run_judge.py v1.4) hanya memakai exit 0–3:
+0 VALID, 1 TIDAK VALID, 2 UNCLEAR (verdict ada, bukti tidak cukup),
+3 TANPA VERDICT (dengan stage — lihat
+references/error-taxonomy-exit-codes.md § Pemetaan v1.4). Penolakan tanpa
+verdict (preflight wajib, paket berbeda, usage error, berkas hilang) =
+exit 3, BUKAN exit 2. Baris "exit 4" di tabel bawah adalah desain.
+
 ## Exit code
 
 | Kode | Arti |
@@ -11,8 +20,8 @@ run_judge v1.3 (preflight → paket → backend → parse → log) dengan pipeli
 | 0 | VALID |
 | 1 | TIDAK VALID, termasuk karena preflight gagal |
 | 2 | UNCLEAR, termasuk VALID yang tertahan karena freeze |
-| 3 | Gagal infrastruktur: output judge tidak valid dua kali, exception, atau timeout |
-| 4 | Ditunda karena anggaran (Q10) |
+| 3 | TANPA VERDICT (dengan stage): menunggu-verdict / menunggu-verifikasi-tertarget, penolakan konfigurasi (preflight-wajib, paket-berbeda, usage, berkas hilang), atau kegagalan backend (backend-gagal). Setiap jalur exit 3 JUGA mencetak `stage=<stage>` ke stderr (T-54, v1.4 fix4) |
+| 4 | Ditunda karena anggaran (Q10) — DESAIN, belum diimplementasikan |
 
 ## Format event runs.jsonl (satu baris per tahap)
 
@@ -43,7 +52,7 @@ run_judge v1.3 (preflight → paket → backend → parse → log) dengan pipeli
 
 ```python
 def main(job):
-    ctx = mulai(job)                          # exit 4 bila anggaran habis
+    ctx = mulai(job)                          # exit 4 bila anggaran habis (DESAIN — belum diimplementasikan)
     pre = preflight(ctx)                      # generik -> plugin
     if pre.blokir:      return selesai(ctx, Verdict.TIDAK_VALID, 1, pre)
     if pre.plugin_kritis_gagal: return selesai(ctx, Verdict.UNCLEAR, 2, pre)

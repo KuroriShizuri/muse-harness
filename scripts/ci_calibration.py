@@ -63,12 +63,19 @@ def step_cases(cases_dir=None):
 
 
 def step_build_packets(cases, outdir):
-    """Langkah 3: bangun paket per kasus. Kembalikan list jalur paket."""
+    """Langkah 3: bangun paket per kasus. Kembalikan list jalur paket.
+    T-47 (v1.4 fix2): peta nama -> case_id (peta-paket.json) ditulis
+    terpisah di direktori saudara paket (T-57, v1.4 fix4) — TIDAK
+    PERNAH dikirim ke judge. Pemanggil yang memakai direktori
+    sementara WAJIB memanggil run_calibration.bersihkan_peta_paket
+    sesudahnya (F-EGM-1, v1.4 fix5): direktori saudara dibuat DI LUAR
+    direktori paket sehingga TemporaryDirectory tidak membersihkannya."""
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
     for case in cases:
         paths.append(str(run_calibration.build_case_packet(case, out)))
+    run_calibration.tulis_peta_paket(out, cases)
     return paths
 
 
@@ -116,17 +123,27 @@ def run_ci(cases_dir=None, verdicts_path=None, scripts_dir=None):
         report["hasil"] = "GAGAL di validasi skema kasus"
         return 1, report
 
-    with tempfile.TemporaryDirectory() as d:
-        paths = step_build_packets(cases, d)
-        report["langkah"]["bangun_paket"] = {"lolos": True, "jumlah": len(paths)}
-        pf = step_preflight_sample(paths)
-        failed = [c for c in pf["checks"] if c["ok"] is False]
-        report["langkah"]["preflight_contoh"] = {
-            "lolos": bool(pf["ok"]),
-            "check_gagal": [(c["name"], c["detail"]) for c in failed]}
-        if not pf["ok"]:
-            report["hasil"] = "GAGAL di preflight atas paket contoh"
-            return 1, report
+    # F-EGM-1 (v1.4 fix5): direktori saudara peta (<tmpdir>-peta) dibuat
+    # DI LUAR TemporaryDirectory oleh tulis_peta_paket, sehingga
+    # pembersihan otomatis temp dir TIDAK menyentuhnya. Bersihkan
+    # eksplisit di finally — semua jalur keluar (termasuk return dini
+    # saat preflight gagal) harus menutup kebocoran ini.
+    d = None
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            paths = step_build_packets(cases, d)
+            report["langkah"]["bangun_paket"] = {"lolos": True, "jumlah": len(paths)}
+            pf = step_preflight_sample(paths)
+            failed = [c for c in pf["checks"] if c["ok"] is False]
+            report["langkah"]["preflight_contoh"] = {
+                "lolos": bool(pf["ok"]),
+                "check_gagal": [(c["name"], c["detail"]) for c in failed]}
+            if not pf["ok"]:
+                report["hasil"] = "GAGAL di preflight atas paket contoh"
+                return 1, report
+    finally:
+        if d is not None:
+            run_calibration.bersihkan_peta_paket(d)
 
     ok5, rows, metrics, th = step_thresholds(cases, verdicts_path)
     if ok5 is None:
@@ -159,10 +176,10 @@ def self_test():
     check("CI penuh -> hasil LOLOS", rep["hasil"] == "LOLOS")
     check("CI penuh -> 7 self-test skrip lolos",
           all(v["lolos"] for v in rep["langkah"]["self_test_skrip"].values()))
-    check("CI penuh -> 100 kasus valid",
-          rep["langkah"]["validasi_kasus"]["jumlah"] == 100)
-    check("CI penuh -> 100 paket dibangun",
-          rep["langkah"]["bangun_paket"]["jumlah"] == 100)
+    check("CI penuh -> 102 kasus valid",
+          rep["langkah"]["validasi_kasus"]["jumlah"] == 102)
+    check("CI penuh -> 102 paket dibangun",
+          rep["langkah"]["bangun_paket"]["jumlah"] == 102)
     check("CI penuh -> preflight contoh lolos",
           rep["langkah"]["preflight_contoh"]["lolos"] is True)
     check("CI penuh -> ambang §10 tidak dinilai tanpa verdicts",
@@ -200,6 +217,25 @@ def self_test():
     run_ci()
     after = hashlib.sha256(log.read_bytes()).hexdigest() if log.is_file() else None
     check("CI tidak mengubah runs.jsonl", before == after)
+
+    # F-EGM-1: direktori saudara peta tidak bocor dari TemporaryDirectory.
+    # F-EGM5-1 (v1.4 fix6): pembersihan duduk di finally — bila
+    # step_build_packets melempar sesudah peta ditulis, saudara tetap
+    # dibersihkan (varian kedua temuan yang sama).
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            step_build_packets(cases, d)
+            peta_dir = Path(d).parent / (Path(d).name + "-peta")
+            check("F-EGM-1: peta dibuat di direktori saudara",
+                  (peta_dir / "peta-paket.json").is_file())
+            check("F-EGM-1: bersihkan_peta_paket menghapus peta",
+                  run_calibration.bersihkan_peta_paket(d) is True)
+            check("F-EGM-1: direktori saudara hilang sesudah dibersihkan",
+                  not peta_dir.exists())
+            check("F-EGM-1: bersihkan_peta_paket idempotent (no-op kedua)",
+                  run_calibration.bersihkan_peta_paket(d) is False)
+        finally:
+            run_calibration.bersihkan_peta_paket(d)
 
     print(f"self-test: OK (ci_calibration: {len(checks)} pemeriksaan — "
           f"self-test skrip, kasus, paket, preflight, ambang §10)")

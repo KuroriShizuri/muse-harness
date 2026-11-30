@@ -357,7 +357,15 @@ fn cmd_score_calibration(args: &Args) -> ExitCode {
                 return err_exit(&e);
             }
         }
+        // T-47 (v1.4 fix2): peta nama -> case_id ditulis terpisah di
+        // direktori saudara paket (peta-paket.json, T-57, v1.4 fix4) —
+        // TIDAK PERNAH dikirim ke judge.
+        let peta = match score::tulis_peta_paket(&outdir, &cases) {
+            Ok(p) => p,
+            Err(e) => return err_exit(&e),
+        };
         println!("paket ditulis: {} berkas ke {}", cases.len(), outdir_s);
+        println!("peta paket: {}", peta.display());
     }
     if let Some(vpath) = args.opt("--verdicts") {
         let verdicts = match read_json_file(vpath) {

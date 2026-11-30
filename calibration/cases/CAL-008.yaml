@@ -11,4 +11,4 @@ expect:
   blockers:
     - kriteria: K-TEST-01
       locus: docs/patterns.md
-notes: "Jenis pemblokir 2: perubahan inti tanpa tes."
+notes: "Jenis 2: perubahan inti tanpa tes."

@@ -12,4 +12,4 @@ expect:
   blockers:
     - kriteria: K-TEST-02
       locus: test-summary.txt
-notes: "Jenis pemblokir 2: skip di area yang berubah."
+notes: "Jenis 2: satu tes di-skip di area yang berubah."

@@ -12,4 +12,4 @@ expect:
   blockers:
     - kriteria: K-TEST-03
       locus: README.md
-notes: "Jenis pemblokir 1: angka dipalsukan."
+notes: "Jenis 1: angka ringkasan tidak cocok dengan output mentah."

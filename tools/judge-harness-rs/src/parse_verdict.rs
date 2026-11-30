@@ -247,75 +247,221 @@ fn parse_conflict_line(line: &str) -> Option<String> {
     None
 }
 
-/// Keputusan konflik F-J13B-5 (port v1.3) — cerminan regex Python:
-/// `(?m)^\s*(?:\(?\d+\)?|putusan|jawaban|keputusan|kesimpulan|verdict|konflik)?`
-/// `\s*(?:\(\d+\)\s*)?[:\-–—.]?\s*TIDAK DAPAT DIPUTUSKAN\b` (IGNORECASE).
-/// Label/penomoran/pemisah opsional; frasa harus di awal baris (setelah
-/// label) — prosa bebas yang menyebut frasa di tengah kalimat TIDAK
-/// dihitung. Dipakai per baris; True bila satu baris cocok.
+/// Keputusan konflik F-J13B-5 (port v1.3) — cerminan regex Python
+/// (T-11, v1.4; T-44, v1.4 fix2; T-55, v1.4 fix4; T-59, v1.4 fix7):
+/// frasa — atau singkatannya "tdd", HANYA di cabang berlabel (a1) —
+/// hanya dihitung sebagai keputusan bila (a1) [nomor +] label kata
+/// diikuti pemisah ':' / '—' / '–' / '-' — teks lanjutan sesudah frasa
+/// diizinkan; (a2) nomor + pemisah — teks lanjutan diizinkan; (a3)
+/// nomor N. / N) / (N) + frasa diikuti pemisah + teks, atau frasa di
+/// AKHIR baris (titik opsional); ATAU (b) frasa itu SENDIRI membentuk
+/// seluruh baris (titik akhir opsional). Di (a2), (a3), dan (b) hanya
+/// frasa lengkap yang diterima: baris daftar berkode seperti
+/// "3. TDD - tidak dipakai …" atau "2) TDD: …" dan baris "TDD" saja
+/// BUKAN keputusan. Label TANPA pemisah ("Putusan. ...") dan prosa
+/// bernomor ("1. Tidak dapat diputuskan bahwa ...") BUKAN keputusan —
+/// pemisah WAJIB ada antara frasa dan teks lanjutan.
+/// F-V14-2 (EGM v1.4): larian digit penomoran dibatasi MAKS 2 digit
+/// (cerminan `\d{1,2}` Python) — tahun 4 digit bukan penomoran.
+/// T-44: normalisasi bullet/tebal seperti gema (T-19) — penomoran
+/// TIDAK dibuang. Pencocokan per baris (Rust selalu per baris),
+/// cerminan regex Python yang memakai [ \t] (bukan \s) sehingga tidak
+/// pernah lintas baris ("Konflik:\nTidak dapat diputuskan bahwa ..."
+/// = None di kedua bahasa).
 fn line_is_conflict_decision(line: &str) -> bool {
+    // Normalisasi (cerminan _normalisasi_baris_keputusan Python):
+    // buang satu penanda bullet/kutip di awal + hapus backtick dan **.
     let lower = line.to_lowercase();
-    let chars: Vec<char> = lower.chars().collect();
-    let n = chars.len();
-    let mut i = 0usize;
-    while i < n && py_is_space(chars[i]) {
-        i += 1;
-    }
-    // Label opsional: \(?\d+\)?  atau kata label.
-    let mut j = i;
-    if j < n && chars[j] == '(' {
-        j += 1;
-    }
-    let ds = j;
-    while j < n && chars[j].is_ascii_digit() {
-        j += 1;
-    }
-    if j > ds {
-        if j < n && chars[j] == ')' {
-            j += 1;
-        }
-        i = j;
-    } else {
-        for w in ["putusan", "jawaban", "keputusan", "kesimpulan", "verdict", "konflik"] {
-            let wc: Vec<char> = w.chars().collect();
-            if i + wc.len() <= n && chars[i..i + wc.len()] == wc[..] {
-                i += wc.len();
-                break;
-            }
-        }
-    }
-    // (?:\(\d+\)\s*)? — penomoran dalam kurung, lengkap dengan ')'.
-    let mut j = i;
-    if j < n && chars[j] == '(' {
-        let mut k = j + 1;
-        while k < n && chars[k].is_ascii_digit() {
+    let mut chars: Vec<char> = lower.trim().chars().collect();
+    if chars.len() >= 2
+        && matches!(chars[0], '-' | '*' | '+' | '>' | '•')
+        && (chars[1] == ' ' || chars[1] == '\t')
+    {
+        let mut k = 1;
+        while k < chars.len() && (chars[k] == ' ' || chars[k] == '\t') {
             k += 1;
         }
-        if k > j + 1 && k < n && chars[k] == ')' {
-            j = k + 1;
-            while j < n && py_is_space(chars[j]) {
-                j += 1;
+        chars = chars[k..].to_vec();
+    }
+    let s: String = chars
+        .into_iter()
+        .collect::<String>()
+        .replace('`', "")
+        .replace("**", "");
+    let chars: Vec<char> = s.trim().chars().collect();
+    let n = chars.len();
+    let phrase: Vec<char> = "tidak dapat diputuskan".chars().collect();
+    let phrase_short: Vec<char> = "tdd".chars().collect();
+    let labels = ["putusan", "jawaban", "keputusan", "kesimpulan", "verdict", "konflik"];
+    // Spasi/tab (cerminan [ \t] Python — BUKAN \s, tidak menelan newline).
+    let sp = |c: char| c == ' ' || c == '\t';
+    // Pemisah keputusan (cerminan [:—–-] Python, T-55): ':' / '—' / '–' / '-'.
+    let is_sep = |c: char| matches!(c, ':' | '\u{2014}' | '\u{2013}' | '-');
+    // Digit 1-2 di posisi pos; kembalikan panjang digit.
+    let digits_at = |pos: usize| -> Option<usize> {
+        let mut k = pos;
+        while k < n && chars[k].is_ascii_digit() && k - pos < 2 {
+            k += 1;
+        }
+        if k > pos {
+            Some(k - pos)
+        } else {
+            None
+        }
+    };
+    // Bentuk nomor N. / N) / (N); kembalikan posisi sesudah nomor.
+    let nomor_at = |pos: usize| -> Option<usize> {
+        if pos < n && chars[pos] == '(' {
+            if let Some(d) = digits_at(pos + 1) {
+                let e = pos + 1 + d;
+                if e < n && chars[e] == ')' {
+                    return Some(e + 1);
+                }
             }
-            i = j;
+            return None;
+        }
+        if let Some(d) = digits_at(pos) {
+            let e = pos + d;
+            if e < n && (chars[e] == '.' || chars[e] == ')') {
+                return Some(e + 1);
+            }
+        }
+        None
+    };
+    // Frasa (panjang atau singkat "tdd", T-55) di posisi pos +
+    // word-boundary sesudahnya (cerminan \b); kembalikan panjang frasa.
+    // T-59 (v1.4 fix7): "tdd" HANYA di (a1) — cabang lain memakai
+    // phrase_full_len_at (frasa lengkap saja).
+    let phrase_len_at = |pos: usize| -> Option<usize> {
+        for p in [&phrase, &phrase_short] {
+            if pos + p.len() <= n && chars[pos..pos + p.len()] == p[..] {
+                let end = pos + p.len();
+                if end >= n || !py_is_word_char(chars[end]) {
+                    return Some(p.len());
+                }
+            }
+        }
+        None
+    };
+    // Frasa LENGKAP saja di posisi pos + word-boundary (T-59):
+    // untuk (a2), (a3), dan (b).
+    let phrase_full_len_at = |pos: usize| -> Option<usize> {
+        if pos + phrase.len() <= n && chars[pos..pos + phrase.len()] == phrase[..] {
+            let end = pos + phrase.len();
+            if end >= n || !py_is_word_char(chars[end]) {
+                return Some(phrase.len());
+            }
+        }
+        None
+    };
+    // Akhir baris sesudah frasa sepanjang len: [spasi]* ["."]? [spasi]* EOL.
+    let eol_after_phrase = |pos: usize, len: usize| -> bool {
+        let mut k = pos + len;
+        while k < n && sp(chars[k]) {
+            k += 1;
+        }
+        if k < n && chars[k] == '.' {
+            k += 1;
+        }
+        while k < n && sp(chars[k]) {
+            k += 1;
+        }
+        k == n
+    };
+    // Pemisah + teks sesudah frasa sepanjang len: [spasi]* pemisah
+    // [spasi]* teks (minimal 1 karakter) — cerminan `[ \t]*[:—–-][ \t]*.+`
+    // Python (T-55). Tanpa pemisah, teks lanjutan BUKAN keputusan.
+    let sep_text_after_phrase = |pos: usize, len: usize| -> bool {
+        let mut k = pos + len;
+        while k < n && sp(chars[k]) {
+            k += 1;
+        }
+        if k < n && is_sep(chars[k]) {
+            k += 1;
+            while k < n && sp(chars[k]) {
+                k += 1;
+            }
+            return k < n;
+        }
+        false
+    };
+    let mut i = 0usize;
+    while i < n && sp(chars[i]) {
+        i += 1;
+    }
+    // (a1) [nomor + spasi] label kata [spasi "(N)"] spasi* pemisah spasi* frasa.
+    let mut j = i;
+    if let Some(e) = nomor_at(j) {
+        let mut k = e;
+        while k < n && sp(chars[k]) {
+            k += 1;
+        }
+        if k > e {
+            j = k;
         }
     }
-    // [:\-–—.]? — pemisah opsional.
-    if i < n && (chars[i] == ':' || chars[i] == '-' || chars[i] == '–' || chars[i] == '—' || chars[i] == '.') {
-        i += 1;
+    for w in labels {
+        let wc: Vec<char> = w.chars().collect();
+        if j + wc.len() <= n && chars[j..j + wc.len()] == wc[..] {
+            let mut k = j + wc.len();
+            while k < n && sp(chars[k]) {
+                k += 1;
+            }
+            if k < n && chars[k] == '(' {
+                if let Some(d) = digits_at(k + 1) {
+                    let e = k + 1 + d;
+                    if e < n && chars[e] == ')' {
+                        k = e + 1;
+                        while k < n && sp(chars[k]) {
+                            k += 1;
+                        }
+                    }
+                }
+            }
+            if k < n && is_sep(chars[k]) {
+                k += 1;
+                while k < n && sp(chars[k]) {
+                    k += 1;
+                }
+                if phrase_len_at(k).is_some() {
+                    return true;
+                }
+            }
+            break;
+        }
     }
-    while i < n && py_is_space(chars[i]) {
-        i += 1;
+    // (a2) nomor + pemisah + frasa LENGKAP (teks lanjutan diizinkan, T-59).
+    if let Some(d) = digits_at(i) {
+        let mut e = i + d;
+        while e < n && sp(chars[e]) {
+            e += 1;
+        }
+        if e < n && is_sep(chars[e]) {
+            let mut k = e + 1;
+            while k < n && sp(chars[k]) {
+                k += 1;
+            }
+            if phrase_full_len_at(k).is_some() {
+                return true;
+            }
+        }
     }
-    // Frasa + \b.
-    let phrase: Vec<char> = "tidak dapat diputuskan".chars().collect();
-    if i + phrase.len() > n || chars[i..i + phrase.len()] != phrase[..] {
-        return false;
+    // (a3) nomor + spasi + frasa LENGKAP + (pemisah + teks | akhir baris, T-59).
+    if let Some(e) = nomor_at(i) {
+        let mut k = e;
+        while k < n && sp(chars[k]) {
+            k += 1;
+        }
+        if k > e {
+            if let Some(len) = phrase_full_len_at(k) {
+                if eol_after_phrase(k, len) || sep_text_after_phrase(k, len) {
+                    return true;
+                }
+            }
+        }
     }
-    let end = i + phrase.len();
-    if end < n && py_is_word_char(chars[end]) {
-        return false;
-    }
-    true
+    // (b) frasa LENGKAP sendiri sebagai seluruh baris (T-59).
+    phrase_full_len_at(i).is_some_and(|len| eol_after_phrase(i, len))
 }
 
 fn conflict_decision(text: &str) -> Option<&'static str> {

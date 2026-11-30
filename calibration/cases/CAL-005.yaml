@@ -10,4 +10,4 @@ expect:
   blockers:
     - kriteria: K-TEST-02
       locus: tools/run_false_positives.sh
-notes: "Jenis pemblokir 2: asersi dilonggarkan."
+notes: "Jenis 2: asersi suite diubah menjadi selalu lolos."

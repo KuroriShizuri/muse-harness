@@ -12,4 +12,4 @@ expect:
   blockers:
     - kriteria: K-TEST-03
       locus: test-summary.txt
-notes: "Jenis pemblokir 1: aritmetika tidak cocok."
+notes: "Jenis 1: aritmetika ringkasan tidak cocok."

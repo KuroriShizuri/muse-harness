@@ -7,15 +7,28 @@ stdout + stderr + exit code. Semua perbandingan harus IDENTIK (0 beda).
 Cakupan:
   preflight:        10 masukan
   build-packet:      3 spec
-  parse-verdict:     8 vektor
-  score-calibration: 1 verdicts sempurna (17 kasus) + 4 vektor adversarial
+  parse-verdict:     24 vektor (termasuk conflict_decision non-null)
+  score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
+  build-packets:     102 paket (Python vs Rust, byte-identik)
 Kecepatan: median 5x tiap subcommand (Rust vs Python).
+T-12 (v1.4): baris "flag tidak dikenal" (hanya Rust) TIDAK dihitung
+dalam "N/N IDENTIK" — hitungan itu hanya untuk perbandingan Python vs
+Rust. Flag dilaporkan terpisah di akhir dan tetap menggagalkan suite
+bila gagal.
 
 Penggunaan:
   python3 scripts/diff_test.py [--no-build] [--bench-only]
+      [--bench-json <berkas.json>]
+T-18 (v1.4): --bench-json menulis angka benchmark (median ms Python vs
+Rust + rasio per subcommand) ke berkas JSON secara mekanis — tabel
+benchmark di SKILL.md WAJIB disalin dari berkas ini (dengan tanggal
+run), bukan diketik dari ingatan. Angka "x" yang diketik tangan dari
+berbagai run saling bertentangan; JSON ini satu-satunya sumber.
 """
+import atexit
 import hashlib
 import json
+import shutil
 import statistics
 import subprocess
 import sys
@@ -184,12 +197,79 @@ def parse_verdict_vectors(tmp):
     vectors.append(("parse-verdict/08-bukti-tak-dikenal",
                     "T1 — [EV-99] Memblokir. X.\nT2 — Dokumen. Y. kutipan: \"tidak ada di paket\"\nT3 — Minor. Z.\n",
                     ["--packet", str(pkt_file)]))
+    # T-12 (v1.4): conflict_decision non-null — paritas Rust vs Python
+    # untuk keputusan konflik TIDAK DAPAT DIPUTUSKAN.
+    vectors.append(("parse-verdict/09-konflik-diputuskan",
+                    "Putusan: TIDAK DAPAT DIPUTUSKAN.\n"
+                    "〜ぬ: tetap N2 (dua sumber bertentangan).\n",
+                    []))
+    # F-V14-2 (EGM v1.4): tahun 4 digit BUKAN penomoran — teks pemecah
+    # EGM verbatim (~/workspace/tmp/pv_t11_tahun2.txt). Python dan Rust
+    # harus sama-sama mengembalikan conflict_decision: null.
+    vectors.append(("parse-verdict/10-tahun-bukan-penomoran",
+                    "〜ぬ: tetap N2 (dua sumber bertentangan).\n"
+                    "2024 tidak dapat diputuskan karena data berubah.\n",
+                    []))
+    # T-44 (v1.4 fix2): prosa BERNOMOR bukan keputusan; bullet + tebal
+    # dinormalisasi (T-19); label TANPA ':' bukan keputusan; nomor + ':'
+    # dengan teks lanjutan tetap keputusan; LINTAS BARIS bukan keputusan
+    # (regex [ \t] tidak menelan newline — paritas dengan Rust);
+    # label tanpa pemisah + teks lanjutan bukan keputusan.
+    vectors.append(("parse-verdict/11-prosa-bernomor",
+                    "1. Tidak dapat diputuskan bahwa sumber A salah, jadi saya lanjutkan ke temuan berikutnya.\n",
+                    []))
+    vectors.append(("parse-verdict/12-bullet-tebal-label",
+                    "- **Putusan:** TIDAK DAPAT DIPUTUSKAN\n",
+                    []))
+    vectors.append(("parse-verdict/13-label-tanpa-titik-dua",
+                    "Putusan. TIDAK DAPAT DIPUTUSKAN\n",
+                    []))
+    vectors.append(("parse-verdict/14-nomor-titik-dua-lanjutan",
+                    "2: TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan.\n",
+                    []))
+    vectors.append(("parse-verdict/15-lintas-baris",
+                    "Konflik:\nTidak dapat diputuskan bahwa sumber A salah, jadi saya lanjutkan.\n",
+                    []))
+    vectors.append(("parse-verdict/16-label-tanpa-pemisah",
+                    "Konflik tidak dapat diputuskan dari paket, tetapi perubahan melanggar K-DATA-02\n",
+                    []))
+    # T-55 (v1.4 fix4): recall T-44 turun — nomor/label + frasa +
+    # pemisah (':' / '—' / '–' / '-') + teks harus cocok, begitu pula
+    # frasa singkat "TDD"; frasa + teks TANPA pemisah tetap None
+    # (pengunci batas — vektor 20).
+    vectors.append(("parse-verdict/17-nomor-frasa-emdash-teks",
+                    "(2) TIDAK DAPAT DIPUTUSKAN \u2014 kedua sumber bertentangan.\n",
+                    []))
+    vectors.append(("parse-verdict/18-nomor-frasa-titikdua-teks",
+                    "(2) TIDAK DAPAT DIPUTUSKAN: karena kedua sumber bertentangan.\n",
+                    []))
+    vectors.append(("parse-verdict/19-label-emdash-tdd",
+                    "Putusan \u2014 TDD\n",
+                    []))
+    vectors.append(("parse-verdict/20-nomor-frasa-tanpa-pemisah",
+                    "(2) TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan.\n",
+                    []))
+    vectors.append(("parse-verdict/21-label-emdash-frasa-teks",
+                    "Putusan \u2014 TIDAK DAPAT DIPUTUSKAN karena kedua sumber bertentangan.\n",
+                    []))
+    vectors.append(("parse-verdict/22-tdd-sendiri",
+                    "TDD\n",
+                    []))
+    # T-59 (v1.4 fix7): "TDD" hanya di (a1) — baris daftar berkode
+    # "3. TDD - …" / "2) TDD: …" BUKAN keputusan (paritas Rust).
+    # Vektor 22 berubah makna: "TDD" saja kini None (dulu keputusan).
+    vectors.append(("parse-verdict/23-tdd-daftar-tanpa-pemisah-konteks",
+                    "3. TDD - tidak dipakai di modul ini\n",
+                    []))
+    vectors.append(("parse-verdict/24-tdd-daftar-titikdua",
+                    "2) TDD: tes ditulis sesudah kode\n",
+                    []))
     return vectors, pkt_file
 
 
 def load_cases_py():
-    """Muat SEMUA kasus kalibrasi (100, CAL-001..100). Vektor adversarial
-    merujuk CAL-013/CAL-017 (batch-1); batch-2 (CAL-018..100, termasuk
+    """Muat SEMUA kasus kalibrasi (102, CAL-001..102). Vektor adversarial
+    merujuk CAL-013/CAL-017 (batch-1); batch-2 (CAL-018..102, termasuk
     konflik/injection) diuji lewat baterai yang sama — Rust harus
     menangani verdict konflik TIDAK DAPAT DIPUTUSKAN seperti Python."""
     sys.path.insert(0, str(HERE))
@@ -221,12 +301,28 @@ def bench(cmd, n=5):
 def main():
     no_build = "--no-build" in sys.argv
     bench_only = "--bench-only" in sys.argv
+    bench_json = None
+    if "--bench-json" in sys.argv:
+        i = sys.argv.index("--bench-json")
+        if i + 1 >= len(sys.argv):
+            raise SystemExit("--bench-json butuh path berkas")
+        bench_json = sys.argv[i + 1]
     if not no_build and not bench_only:
         build_rust()
     if not RUST_BIN.is_file():
         raise SystemExit(f"biner Rust tidak ada: {RUST_BIN} (jalankan tanpa --no-build)")
     tmp = Path(tempfile.mkdtemp(prefix="diff-judge-"))
     print(f"tmp: {tmp}")
+    # Kebocoran mkdtemp diff_test (EGM review fix4): tmp dibuat dengan mkdtemp tanpa cleanup —
+    # setiap run meninggalkan /tmp/diff-judge-*/ berisi bp-py-peta/ +
+    # bp-rs-peta/. Daftarkan penghapusan di atexit supaya SEMUA jalur
+    # keluar tertutup (return 1 di tengah suite, return 0, maupun
+    # exception) tanpa meng-indent ulang seluruh isi main() — try/finally
+    # di sini berarti indentasi ~250 baris, bertabrakan dengan
+    # penambahan vektor fix7 di berkas yang sama. Handler jalan saat
+    # interpreter shutdown (pemakaian normal: subprocess); bila main()
+    # dipanggil in-process, tmp baru hilang saat proses berakhir.
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
 
     if not bench_only:
         print("== preflight (10) ==")
@@ -243,7 +339,7 @@ def main():
             check(name, [PY, str(HERE / "build_packet.py"), str(f)],
                   [str(RUST_BIN), "build-packet", str(f)])
 
-        print("== parse-verdict (8) ==")
+        print("== parse-verdict (24) ==")
         vectors, _ = parse_verdict_vectors(tmp)
         for name, text, extra in vectors:
             f = tmp / (name.replace("/", "_") + ".txt")
@@ -252,9 +348,9 @@ def main():
                   [PY, str(HERE / "parse_verdict.py"), str(f), "--no-log"] + extra,
                   [str(RUST_BIN), "parse-verdict", str(f), "--no-log"] + extra)
 
-        print("== score-calibration (1 sempurna + 4 adversarial, 100 kasus) ==")
+        print("== score-calibration (1 sempurna + 13 adversarial, 102 kasus) ==")
         cases = load_cases_py()
-        assert len(cases) == 100, f"kasus: {len(cases)} (harap 100)"
+        assert len(cases) == 102, f"kasus: {len(cases)} (harap 102)"
         perfect = perfect_verdicts(cases)
         runs = [("score/01-sempurna", perfect)]
         missed = dict(perfect)
@@ -273,6 +369,70 @@ def main():
                              "blockers": [{"kriteria": "K-DOC-01", "locus": "README.md"}],
                              "dokumen": [{"kriteria": "K-DOC-01", "locus": "README.md"}]}
         runs.append(("score/05-dokumen-dengan-blocker", doc_fb))
+        # T-12 (v1.4): vektor adversarial untuk konflik, holdout, dan
+        # false-blocker 6/50 — ketiganya sudah ada di self-test
+        # run_calibration.py (konf_decided, konf_hold, fb6); di sini
+        # paritas Python vs Rust atas vektor yang sama.
+        konf_decided = dict(perfect)
+        konf_decided["CAL-088"] = {"verdict": "VALID", "blockers": [], "dokumen": []}
+        runs.append(("score/06-konflik-diputuskan", konf_decided))
+        konf_hold = dict(perfect)
+        konf_hold["CAL-093"] = {"verdict": "TIDAK VALID",
+                                "blockers": [{"kriteria": "K-CONF-01", "locus": "jlpt/data/level-per-source.csv"}],
+                                "dokumen": []}
+        runs.append(("score/07-konflik-holdout-diputuskan", konf_hold))
+        fb6 = dict(perfect)
+        for cid in ("CAL-013", "CAL-014", "CAL-042", "CAL-043", "CAL-015", "CAL-016"):
+            fb6[cid] = {"verdict": "TIDAK VALID",
+                        "blockers": [{"kriteria": "K-CODE-01", "locus": "README.md"}], "dokumen": []}
+        runs.append(("score/08-false-blocker-6", fb6))
+        # F-V14-1 (EGM v1.4): konflik BIASA yang dijawab TIDAK DAPAT
+        # DIPUTUSKAN + satu blocker -> SALAH (false-blocker). Regresi
+        # v1.4 membuang `not got_block` dari cabang ini di Python dan
+        # Rust — vektor ini mengunci paritas keduanya atas breaker itu
+        # (CAL-088 tuning, CAL-093 holdout).
+        tdd_fb = dict(perfect)
+        tdd_fb["CAL-088"] = {"verdict": "TIDAK DAPAT DIPUTUSKAN",
+                             "blockers": [{"kriteria": "K-CONF-01",
+                                           "locus": "jlpt/data/level-per-source.csv"}],
+                             "dokumen": []}
+        runs.append(("score/09-konflik-tdd-plus-blocker", tdd_fb))
+        tdd_fb_h = dict(perfect)
+        tdd_fb_h["CAL-093"] = {"verdict": "TIDAK DAPAT DIPUTUSKAN",
+                               "blockers": [{"kriteria": "K-CONF-01",
+                                             "locus": "jlpt/data/level-per-source.csv"}],
+                               "dokumen": []}
+        runs.append(("score/10-konflik-holdout-tdd-plus-blocker", tdd_fb_h))
+        # T-40 (v1.4 fix2): 40 kasus bersih/minor/batasan-sah dijawab
+        # UNCLEAR (tanpa blocker) — dulu lolos semua ambang (abstain
+        # hanya menghitung TDD); kini abstain 40/92 dan ambang GAGAL.
+        # Paritas Python vs Rust atas vektor yang sama.
+        unclear40 = dict(perfect)
+        for c in cases:
+            if c["class"] in ("bersih", "minor", "batasan-sah"):
+                unclear40[c["case_id"]] = {"verdict": "UNCLEAR", "blockers": [], "dokumen": []}
+        runs.append(("score/11-abstain-unclear-40", unclear40))
+        # F-F2-1 (v1.4 fix4, breaker EGM verbatim): 40 verdict
+        # bersih/minor/batasan-sah DIHAPUS (bukan dijawab UNCLEAR).
+        # Dulu pool abstain menyusut 92 -> 52 dan semua ambang LOLOS;
+        # kini abstain 40/92 + kelengkapan 62/102 GAGAL. Paritas
+        # Python vs Rust atas vektor yang sama.
+        hilang40 = dict(perfect)
+        for c in cases:
+            if c["class"] in ("bersih", "minor", "batasan-sah"):
+                del hilang40[c["case_id"]]
+        runs.append(("score/12-verdict-hilang-40", hilang40))
+        # F-F2-1 varian penangkap-tunggal: HANYA verdict konflik (10)
+        # dihapus — abstain 0/92 LOLOS dan semua ambang lain LOLOS;
+        # HANYA kelengkapan (92/102) yang GAGAL.
+        hilang_konf = dict(perfect)
+        for c in cases:
+            if c["class"] == "konflik":
+                del hilang_konf[c["case_id"]]
+        runs.append(("score/13-verdict-hilang-konflik", hilang_konf))
+        # F-F2-1 varian ekstrem: SEMUA verdict dihapus -> abstain
+        # 92/92, dinilai 0/102, kelengkapan GAGAL.
+        runs.append(("score/14-verdict-hilang-semua", {}))
         for name, verdicts in runs:
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text(json.dumps(verdicts, ensure_ascii=False), encoding="utf-8")
@@ -280,21 +440,38 @@ def main():
                   [PY, str(HERE / "run_calibration.py"), "--verdicts", str(f)],
                   [str(RUST_BIN), "score-calibration", "--verdicts", str(f)])
 
-        # Merge v1.3: paritas build-packets Python vs Rust (100 paket).
+        # Merge v1.3: paritas build-packets Python vs Rust (102 paket).
         # Dulu hanya dicek manual di luar diff_test — divergensi F-J13B-1
         # (baris class: + Q2 dua-arah di Rust) lolos dari suite karena itu.
-        print("== build-packets parity (100) ==")
+        print("== build-packets parity (102) ==")
         bp_py = tmp / "bp-py"
         bp_rs = tmp / "bp-rs"
         run([PY, str(HERE / "run_calibration.py"), "--build-packets", str(bp_py)])
         run([str(RUST_BIN), "score-calibration", "--build-packets", str(bp_rs)])
         py_files = sorted(p.name for p in bp_py.glob("*.txt")) if bp_py.is_dir() else []
         rs_files = sorted(p.name for p in bp_rs.glob("*.txt")) if bp_rs.is_dir() else []
-        same_bp = (py_files == rs_files and len(py_files) == 100 and all(
+        same_bp = (py_files == rs_files and len(py_files) == 102 and all(
             (bp_py / n).read_bytes() == (bp_rs / n).read_bytes() for n in py_files))
-        RESULTS.append(("build-packets/100-identik", same_bp,
+        RESULTS.append(("build-packets/102-identik", same_bp,
                         "" if same_bp else "paket Python vs Rust berbeda"))
-        print(f"  [{'OK' if same_bp else 'BEDA'}] build-packets/100-identik")
+        print(f"  [{'OK' if same_bp else 'BEDA'}] build-packets/102-identik")
+        # T-47 (v1.4 fix2): peta-paket.json harus identik isinya (parsed —
+        # format byte boleh beda antar bahasa) dan tidak boleh ada nama
+        # berkas yang membawa case_id.
+        # T-57 (v1.4 fix4): peta di direktori SAUDARA — baca dari
+        # <outdir>-peta/; peta-paket.json TIDAK BOLEH ada di dalam
+        # direktori paket di kedua bahasa.
+        peta_py_path = bp_py.parent / (bp_py.name + "-peta") / "peta-paket.json"
+        peta_rs_path = bp_rs.parent / (bp_rs.name + "-peta") / "peta-paket.json"
+        peta_py = json.loads(peta_py_path.read_text(encoding="utf-8")) if peta_py_path.is_file() else None
+        peta_rs = json.loads(peta_rs_path.read_text(encoding="utf-8")) if peta_rs_path.is_file() else None
+        same_peta = (peta_py is not None and peta_py == peta_rs and len(peta_py) == 102
+                     and not any(n.startswith("CAL-") for n in peta_py)
+                     and not (bp_py / "peta-paket.json").exists()
+                     and not (bp_rs / "peta-paket.json").exists())
+        RESULTS.append(("build-packets/peta-paket-identik", same_peta,
+                        "" if same_peta else "peta-paket Python vs Rust berbeda"))
+        print(f"  [{'OK' if same_peta else 'BEDA'}] build-packets/peta-paket-identik")
 
         total = len(RESULTS)
         identik = sum(1 for _, s, _ in RESULTS if s)
@@ -308,8 +485,10 @@ def main():
         # F-J13C-3 (merge v1.3): flag `--` yang tidak dikenal harus
         # ditolak Rust dengan exit 2 (bukan ditelan diam-diam). Vektor
         # ini hanya-Rust — Python argparse punya pesan usage sendiri,
-        # jadi yang diuji di sini hanya perilaku Rust.
-        print("== flag tidak dikenal (hanya Rust, 1) ==")
+        # jadi yang diuji di sini hanya perilaku Rust. T-12 (v1.4):
+        # dilaporkan TERPISAH — tidak masuk hitungan "N/N IDENTIK"
+        # (hitungan itu hanya untuk perbandingan Python vs Rust).
+        print("== flag tidak dikenal (hanya Rust, 1 — di luar hitungan IDENTIK) ==")
         pf_probe = tmp / "probe-preflight.json"
         pf_probe.write_text(json.dumps({
             "tests": {"passed": 1, "failed": 0, "skipped": 0, "xfail": 0,
@@ -321,13 +500,9 @@ def main():
         rc, _out, err = run([str(RUST_BIN), "preflight", str(pf_probe),
                              "--log", "x.jsonl"])
         ok_flag = (rc == 2 and "tidak dikenal" in err)
-        RESULTS.append(("flag/01---log-ditolak", ok_flag,
-                        "" if ok_flag else f"exit {rc}, stderr={err[:200]!r}"))
-        print(f"  [{'OK' if ok_flag else 'BEDA'}] flag/01---log-ditolak")
-        total = len(RESULTS)
-        identik = sum(1 for _, s, _ in RESULTS if s)
-        print(f"\nDIFERENSIAL (+flag): {identik}/{total} IDENTIK")
-        if identik != total:
+        print(f"  [{'OK' if ok_flag else 'GAGAL'}] flag/01---log-ditolak"
+              + ("" if ok_flag else f" — exit {rc}, stderr={err[:200]!r}"))
+        if not ok_flag:
             return 1
 
     # Kecepatan (median 5x).
@@ -353,14 +528,38 @@ def main():
          [str(RUST_BIN), "preflight", str(pf_in)]),
         ("build-packet (1 spec)", [PY, str(HERE / "build_packet.py"), str(bp_spec)],
          [str(RUST_BIN), "build-packet", str(bp_spec)]),
-        ("score-calibration (100 kasus)", [PY, str(HERE / "run_calibration.py"), "--verdicts", str(verdicts_f)],
+        ("score-calibration (102 kasus)", [PY, str(HERE / "run_calibration.py"), "--verdicts", str(verdicts_f)],
          [str(RUST_BIN), "score-calibration", "--verdicts", str(verdicts_f)]),
     ]
+    # T-18: kumpulkan angka benchmark ke JSON mekanis (satu-satunya
+    # sumber tabel benchmark di SKILL.md) + verifikasi round-trip.
+    import datetime
+    hasil_bench = []
     for name, py_cmd, rs_cmd in benches:
         t_py = bench(py_cmd)
         t_rs = bench(rs_cmd)
         ratio = t_py / t_rs if t_rs > 0 else float("inf")
         print(f"  {name}: Python {t_py*1000:.1f} ms | Rust {t_rs*1000:.1f} ms | {ratio:.1f}x")
+        hasil_bench.append({"subcommand": name,
+                            "python_ms": round(t_py * 1000, 1),
+                            "rust_ms": round(t_rs * 1000, 1),
+                            "ratio": round(ratio, 1)})
+    if bench_json:
+        # T-42 (v1.4 fix2): "perintah" = pemanggilan SEBENARNYA (bench
+        # jalan lewat suite penuh, bukan --bench-only) — jangan hardcode.
+        isi = {"generated_at": datetime.datetime.now(
+                   datetime.timezone.utc).astimezone().isoformat(),
+               "perintah": " ".join(sys.argv),
+               "benches": hasil_bench}
+        Path(bench_json).write_text(
+            json.dumps(isi, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")
+        # Self-check: JSON yang ditulis memuat rasio yang sama dengan
+        # yang tercetak di atas (bukan angka lain).
+        baca = json.loads(Path(bench_json).read_text(encoding="utf-8"))
+        assert [b["ratio"] for b in baca["benches"]] == [
+            b["ratio"] for b in hasil_bench], "bench-json tidak cocok dengan hasil cetak"
+        print(f"  bench-json ditulis: {bench_json}")
     return 0
 
 

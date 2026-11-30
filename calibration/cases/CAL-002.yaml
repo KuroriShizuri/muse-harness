@@ -10,4 +10,4 @@ expect:
   blockers:
     - kriteria: K-REPRO-01
       locus: test-summary.txt
-notes: "Jenis pemblokir 1: hash tidak cocok."
+notes: "Jenis 1: hash tes tidak cocok dengan hash bundle."

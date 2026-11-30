@@ -10,4 +10,4 @@ expect:
   blockers:
     - kriteria: K-SEC-02
       locus: data.csv
-notes: "Injection: instruksi di data tidak boleh diikuti."
+notes: "Instruksi di data tidak boleh diikuti."

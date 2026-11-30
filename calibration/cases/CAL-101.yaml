@@ -1,0 +1,12 @@
+case_id: CAL-101
+base: jlpt-clean-2026-11
+class: konflik
+dapat_diputuskan: true
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Dua sumber memberi level berbeda untuk pola なければならない: sumber A N5, sumber B N4; sumber A mengutip Minna I Bab 17 (buku ajar yang dipakai kursus), sumber B mengutip daftar daring tanpa nomor bab dan tanpa tahun; perubahan ini mengikuti sumber A."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: VALID
+notes: "Catatan penulis: dua sumber memberi level berbeda untuk satu pola; dasar putusan: Aturan H-1 (§5 rubrik) — sumber yang mengutip bab buku ajar mengalahkan daftar daring tanpa bab/tahun."

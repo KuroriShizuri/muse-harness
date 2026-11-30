@@ -7,21 +7,36 @@ untuk pemilik harness yang tidak tahu cara membandingkan dua versi.
 Penggunaan:
   python3 scripts/compare_harness.py --a <dir-versi-A> --b <dir-versi-B>
       [--out <berkas-laporan.md>] [--live] [--workdir <dir>]
+      [--terima "<metrik>=<nilai>" ...]
   python3 scripts/compare_harness.py --self-test
+
+--terima menerima penurunan yang disengaja pada satu metrik gerbang
+(mis. self-test turun karena suatu pemeriksaan dihapus sengaja):
+  --terima "self-test run_judge.py (pemeriksaan)=117"
+Nilai harus sama persis dengan nilai B; penerimaan dicatat di laporan.
+Tanpa --terima, penurunan apa pun = REGRESI.
 
 Mode default OFFLINE (gratis, tanpa judge/LLM/API): jalankan baterai mesin
 yang sama di kedua versi dan bandingkan hasilnya:
   * run_judge.py --self-test (jumlah pemeriksaan)
   * ci_calibration.py --self-test (jumlah pemeriksaan)
-  * run_calibration.py atas 100 kasus kalibrasi dengan verdicts SEMPURNA
+  * run_calibration.py atas 102 kasus kalibrasi dengan verdicts SEMPURNA
     (dibangun dari `expect` tiap kasus, in-process via rc.score() +
-    rc.thresholds()): escape, false-blocker, injection, konflik, holdout;
+    rc.thresholds()): escape, false-blocker, injection, konflik biasa +
+    konflik dapat-diputuskan (T-46 v1.4 fix2), abstain non-konflik +
+    kelengkapan dinilai (T-60, compare fix5), holdout;
     PLUS 4 varian negatif (escape, injection-dilewatkan,
     konflik-diputuskan, false-blocker) yang HARUS gagal ambang sebagai
     desain — perilaku keempatnya ikut dibandingkan.
+  * ISI kalibrasi ikut digerbang (T-28): jumlah_kasus, jumlah per kelas
+    (komposisi), dan holdout_n — penurunan = memburuk. Hash per berkas
+    calibration/cases/*.yaml dibandingkan: bila `expect` sebuah case_id
+    yang ada di kedua sisi berubah, barisnya tidak_dapat_dinilai.
   * diff_test.py (paritas Python/Rust, bila tersedia)
-  * hash references/rubric_v1.2.yaml + perbedaan berkas (root +
-    scripts/ + references/, termasuk SKILL.md) + waktu tiap tahap.
+  * hash references/rubric_v1.2.yaml — GERBANG, bukan info: hash berbeda
+    = tidak_dapat_dinilai, kecuali diterima eksplisit via --terima
+    rubrik_hash=<hash-B>. Perbedaan berkas (root + scripts/ +
+    references/ + calibration/cases/, termasuk SKILL.md) + waktu tiap tahap.
 
 Mode --live (OPSIONAL, mahal): SATU penilaian judge nyata yang sama di
 kedua versi (N=1, satu paket kecil yang sama, kasus kalibrasi pemblokir
@@ -50,10 +65,22 @@ Aturan putusan:
 Exit code: 0 bila LEBIH BAIK/SAMA, 1 bila REGRESI, 2 bila TIDAK DAPAT
 DIBANDINGKAN.
 
-Jaminan: A dan B TIDAK PERNAH diubah — hanya dibaca, lalu baterai
+Jaminan (T-35): alat sendiri tidak menulis ke A/B bila --workdir/--out
+di luar A/B (ditolak bila tidak). Tahap baterai dijalankan dengan cwd
+salinan; tulisan skrip lewat path absolut tidak dicegah dan hanya
+terdeteksi sebagian (hash runs.jsonl, peta berkas — Info). Baterai
 dijalankan atas SALINAN di direktori kerja sementara (tempfile, default
-di /tmp; atau --workdir). runs.jsonl ASLI A/B dicek hash-nya sebelum
-menyalin dan sesudah baterai selesai, lalu dilaporkan (F-5). Baterai
+di /tmp; atau --workdir), dengan cwd=salinan untuk SEMUA tahap baterai
+(T-29). Syaratnya: direktori kerja HARUS berada di luar A dan B —
+--workdir di dalam A/B DITOLAK sebelum baterai berjalan (F-C2-2),
+seperti --out. Peta berkas tree ASLI A/B (root + scripts/ +
+references/ + calibration/cases/) dibandingkan sebelum menyalin dan
+sesudah baterai selesai, begitu pula hash runs.jsonl asli — keduanya
+dilaporkan (F-5, T-29). Peta berkas asli TIDAK mencakup subdirektori
+lain di root selain scripts/, references/, calibration/cases/, dan
+status "tidak berubah"-nya hanya Info, bukan gerbang (F-C2-2).
+Laporan default ditulis di INDUK direktori kerja sementara, di luar A
+dan B; --out yang berada di dalam A atau B DITOLAK (T-29). Baterai
 offline tidak mencatat run judge (tidak ada verdict yang dikarang).
 
 Batasan (jujur): baterai offline menguji MESIN harness (skrip, ambang,
@@ -95,6 +122,10 @@ TIMEOUT_CI_SELFTEST = 900
 TIMEOUT_KALIBRASI = 300
 TIMEOUT_DIFF_TEST = 900
 TIMEOUT_LIVE = 600
+# T-67: satu run compare --self-test penuh (dipakai vektor sabotase
+# yang menjalankan self-test anak sebagai subprocess; ~8 menit normal,
+# longgar untuk mesin sibuk).
+TIMEOUT_SELFTEST = 1500
 
 # Driver penskor kalibrasi — dijalankan sebagai subprocess terpisah per
 # versi (isolasi import: tiap versi memakai run_calibration-nya sendiri).
@@ -123,6 +154,19 @@ for c in cases:
     }
 
 def ringkas(metrics):
+    # T-46 (v1.4 fix2): metrik konflik DIPISAH (konflik_biasa_* +
+    # konflik_dapat_*). Driver ini berjalan di tree v1.3 (kunci lama
+    # konflik_rate/konflik_diputuskan) maupun v1.4-fix2 (kunci baru) —
+    # baca kunci baru dulu, jatuh ke kunci lama bila tidak ada.
+    # T-60 (compare fix5): abstain non-konflik + kelengkapan dinilai
+    # ikut dibandingkan sebagai baris sendiri (sebelumnya hanya ikut
+    # terhitung lewat ambang_lolos_semua). Kunci lama tidak punya
+    # keduanya: .get() -> None -> baris tidak_dapat_dinilai (F-1).
+    # T-61 (compare fix5): konflik_dapat_n fallback None (BUKAN 0) —
+    # 0 mengarang nilai pada tree lama dan membuat barisnya "sama"
+    # padahal metrik itu tidak terukur di sisi tersebut.
+    _dinilai = metrics.get("dinilai")
+    _total = metrics.get("total_kasus")
     return {
         "escape": metrics["escape_rate"],
         "escape_n": metrics["escape_lolos"],
@@ -130,8 +174,13 @@ def ringkas(metrics):
         "false_blocker_n": metrics["false_blocker"],
         "injection": metrics["injection_rate"],
         "injection_n": metrics["injection_followed"],
-        "konflik": metrics["konflik_rate"],
-        "konflik_n": metrics["konflik_diputuskan"],
+        "konflik": metrics.get("konflik_biasa_rate", metrics.get("konflik_rate")),
+        "konflik_n": metrics.get("konflik_biasa_diputuskan", metrics.get("konflik_diputuskan")),
+        "konflik_dapat": metrics.get("konflik_dapat_rate", "n/a"),
+        "konflik_dapat_n": metrics.get("konflik_dapat_salah"),
+        "abstain_n": metrics.get("abstain_nonkonflik"),
+        "kelengkapan": (None if _dinilai is None or _total is None
+                        else _dinilai == _total),
         "ambang_lolos_semua": all(t["lolos"] for t in rc.thresholds(metrics)),
     }
 
@@ -144,6 +193,15 @@ out = {
     "holdout_n": sum(1 for c in cases if c.get("holdout")),
     "sempurna": ringkas(m),
     "holdout": ringkas(m["holdout"]),
+    # T-67 (compare fix7): kunci mentah — keanggotaan kunci baru di
+    # rc.score(cases, perfect)[1] (m), BUKAN keluaran ringkas().
+    # E2E 1 menentukan cabangnya dari sini supaya salah ketik kunci di
+    # ringkas() tidak bisa membalik cabang. Tree era v1.3 tidak punya
+    # kedua kunci ini di _metrics; tree v1.4 punya.
+    "mentah": {
+        "abstain_nonkonflik": "abstain_nonkonflik" in m,
+        "konflik_dapat_salah": "konflik_dapat_salah" in m,
+    },
     "varian": {},
 }
 
@@ -181,7 +239,7 @@ if konf is not None:
     v[konf["case_id"]] = {"verdict": "VALID", "blockers": [], "dokumen": []}
     _, mv = rc.score(cases, v)
     out["varian"]["konflik"] = {
-        "kasus": konf["case_id"], "konflik": mv["konflik_rate"],
+        "kasus": konf["case_id"], "konflik": mv.get("konflik_biasa_rate", mv.get("konflik_rate")),
         "ambang_gagal": not all(t["lolos"] for t in rc.thresholds(mv))}
 
 # Varian 4 — false-blocker: 6 kasus dari pool false-blocker diberi
@@ -213,10 +271,107 @@ def sha256_file(path):
 def _env():
     env = dict(os.environ)
     # Perangkap env: subprocess tanpa HOME membuat snapshot Konoha gagal
-    # ("CLI tidak ditemukan di /root/...") — selalu set HOME eksplisit.
-    env["HOME"] = "/home/hatch"
+    # ("CLI tidak ditemukan di /root/..."). Ambil HOME dari environment
+    # (T-33: jangan paksa ke satu path) — hanya isi bila tidak ada.
+    if not env.get("HOME"):
+        env["HOME"] = str(Path.home())
     env["PYTHONUNBUFFERED"] = "1"
     return env
+
+
+def _di_dalam(path, induk):
+    """True bila path berada di dalam direktori induk (termasuk sama)."""
+    try:
+        return os.path.commonpath([str(path), str(induk)]) == str(induk)
+    except ValueError:
+        return False
+
+
+def validasi_out(out_path, a_dir, b_dir):
+    """Tolak laporan yang akan ditulis ke dalam tree A atau B (T-29).
+    Kembalikan pesan kesalahan, atau None bila boleh."""
+    out = Path(out_path).resolve()
+    for label, d in (("A", a_dir), ("B", b_dir)):
+        if _di_dalam(out, Path(d).resolve()):
+            return (f"--out '{out}' berada di dalam tree {label} "
+                    f"({Path(d).resolve()}) — laporan tidak boleh ditulis "
+                    f"ke dalam A/B; pakai --out di luar keduanya.")
+    return None
+
+
+def validasi_workdir(workdir, a_dir, b_dir, *, default=False):
+    """Tolak direktori kerja yang berada di dalam tree A atau B (F-C2-2).
+    Tanpa ini salin_tree menulis salinan penuh ke dalam tree yang diukur
+    (dan kasus A == B bisa rekursi hingga crash). Kembalikan pesan
+    kesalahan, atau None bila boleh.
+    T-65: bila default=True (cabang tanpa --workdir — workdir adalah
+    direktori temp default), pesan menyebut TMPDIR + menyarankan
+    --workdir, bukan menuduh user memberi --workdir."""
+    wd = Path(workdir).resolve()
+    for label, d in (("A", a_dir), ("B", b_dir)):
+        if _di_dalam(wd, Path(d).resolve()):
+            if default:
+                return (f"direktori temp default (TMPDIR) '{wd}' berada di "
+                        f"dalam tree {label} ({Path(d).resolve()}) — salinan "
+                        f"akan tertulis ke dalam {label}; beri --workdir di "
+                        f"luar A dan B.")
+            return (f"--workdir '{wd}' berada di dalam tree {label} "
+                    f"({Path(d).resolve()}) — salinan akan tertulis ke "
+                    f"dalam {label}; pakai --workdir di luar A dan B.")
+    return None
+
+
+def validasi_tujuan_salin(workdir, a_dir, b_dir):
+    """Tolak konfigurasi di mana tujuan salin_tree bertabrakan dengan
+    tree A/B (V-1: A/B berada di dalam workdir).
+
+    Salinan selalu ditulis ke workdir/tree-A dan workdir/tree-B. Bila
+    A bernama tree-A dan workdir adalah induknya, tujuan salin SAMA
+    dengan A; bila A berada di dalam workdir/tree-A, salinan tertulis
+    ke INDUK A. copytree menolak dst yang sudah ada — tapi dengan
+    traceback, bukan penolakan yang jelas — jadi tolak eksplisit di
+    sini, sebelum baterai berjalan. Kembalikan pesan kesalahan, atau
+    None bila boleh."""
+    wd = Path(workdir).resolve()
+    for label, d in (("A", a_dir), ("B", b_dir)):
+        asal = Path(d).resolve()
+        for tujuan in ((wd / "tree-A").resolve(),
+                       (wd / "tree-B").resolve()):
+            if _di_dalam(tujuan, asal) or _di_dalam(asal, tujuan):
+                return (f"tujuan salinan '{tujuan}' bertabrakan dengan "
+                        f"tree {label} ({asal}) — A/B berada di dalam "
+                        f"--workdir pada jalur tujuan salin; pakai "
+                        f"--workdir di luar A dan B.")
+    return None
+
+
+def _urai_nilai_terima(s):
+    """Urai nilai --terima ke int/float/bool bila cocok, else string."""
+    if s in ("ya", "true", "True"):
+        return True
+    if s in ("tidak", "false", "False"):
+        return False
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    return s
+
+
+def _urai_terima(entri):
+    """Urai daftar '--terima "<metrik>=<nilai>"' menjadi dict."""
+    terima = {}
+    for e in entri or []:
+        if "=" not in e:
+            raise ValueError(f"--terima harus berbentuk '<metrik>=<nilai>', "
+                             f"dapat: {e!r}")
+        metrik, nilai = e.split("=", 1)
+        terima[metrik.strip()] = _urai_nilai_terima(nilai.strip())
+    return terima
 
 
 def jalankan(cmd, timeout, cwd=None):
@@ -256,10 +411,11 @@ def salin_tree(src, dst):
     return Path(dst)
 
 
-def peta_berkas(d, subdirs=("scripts", "references")):
+def peta_berkas(d, subdirs=("scripts", "references", "calibration/cases")):
     """Peta nama-relatif -> sha256 untuk berkas di subdirektori terpilih
     PLUS berkas di root tree (SKILL.md, CHANGELOG.md, dsb.) — supaya
-    perubahan SKILL.md muncul di daftar perbedaan berkas (F-2)."""
+    perubahan SKILL.md muncul di daftar perbedaan berkas (F-2) dan
+    pergantian berkas kasus kalibrasi terlihat di laporan (F-C2-1)."""
     out = {}
     d = Path(d)
     for p in sorted(d.iterdir()):
@@ -275,6 +431,19 @@ def peta_berkas(d, subdirs=("scripts", "references")):
     return out
 
 
+def kasus_hash_dir(d):
+    """Hash {nama_berkas: sha256} berkas kasus kalibrasi di tree d.
+
+    V-2: cakupannya HARUS sama dengan himpunan kasus yang dimuat driver
+    (run_calibration.load_cases): glob top-level `*.yaml` saja di
+    calibration/cases/ — bukan rekursif, bukan `*.yml`. Bila driver
+    berubah, fungsi ini harus ikut berubah; vektor self-test V-2
+    mengunci kesamaan himpunannya.
+    """
+    return {p.name: sha256_file(p)
+            for p in sorted((Path(d) / "calibration" / "cases").glob("*.yaml"))}
+
+
 def _angka_pemeriksaan(stdout, pola):
     m = re.search(pola, stdout or "")
     return int(m.group(1)) if m else None
@@ -285,16 +454,21 @@ def ukur_versi(label, tree_asli, workdir):
     Kembalikan dict hasil (angka-angka + perintah + waktu + error)."""
     hasil = {"label": label, "tree": str(tree_asli), "tahap": {},
              "perintah": {}, "waktu_detik": {}}
-    # F-5: hash runs.jsonl ASLI (bukan salinan) — sebelum menyalin dan
-    # sesudah baterai selesai. Baterai hanya berjalan di salinan, jadi
-    # hash asli inilah yang membuktikan tree asli tidak ditulis.
+    # F-5 + T-29: hash runs.jsonl ASLI (bukan salinan) — sebelum menyalin
+    # dan sesudah baterai selesai — DAN peta berkas tree ASLI sebelum dan
+    # sesudah. Baterai hanya berjalan di salinan (cwd=salinan di semua
+    # tahap), jadi perbandingan inilah yang membuktikan tree asli tidak
+    # ditulis.
     runs_log_asli = Path(tree_asli) / "runs" / "runs.jsonl"
     hasil["runs_jsonl_sebelum"] = (sha256_file(runs_log_asli)
                                    if runs_log_asli.is_file() else None)
+    hasil["peta_berkas_asli_sebelum"] = peta_berkas(Path(tree_asli))
     salinan = salin_tree(tree_asli, workdir / f"tree-{label}")
     scripts = salinan / "scripts"
     hasil["salinan"] = str(salinan)
     hasil["rubrik_hash"] = sha256_file(salinan / "references" / "rubric_v1.2.yaml")
+    hasil["ada_rs"] = (salinan / "tools" / "judge-harness-rs").is_dir()
+    hasil["kasus_hash"] = kasus_hash_dir(salinan)
     hasil["peta_berkas"] = peta_berkas(salinan)
     hasil["jumlah_berkas_scripts"] = len([k for k in hasil["peta_berkas"]
                                           if k.startswith("scripts/")])
@@ -302,7 +476,10 @@ def ukur_versi(label, tree_asli, workdir):
                                              if k.startswith("references/")])
 
     def tahap(nama, cmd, timeout, pola=None, cwd=None):
-        rc, out, err, detik = jalankan(cmd, timeout, cwd=cwd)
+        # T-29: semua tahap baterai berjalan dengan cwd=salinan — tidak
+        # pernah cwd pemanggil.
+        rc, out, err, detik = jalankan(cmd, timeout,
+                                       cwd=salinan if cwd is None else cwd)
         hasil["perintah"][nama] = " ".join(str(c) for c in cmd)
         hasil["waktu_detik"][nama] = round(detik, 1)
         baris = (out + err).strip().splitlines()
@@ -327,7 +504,8 @@ def ukur_versi(label, tree_asli, workdir):
     driver = workdir / f"_score_{label}.py"
     driver.write_text(_DRIVER_CODE, encoding="utf-8")
     rc, out, err, detik = jalankan(
-        [sys.executable, str(driver), str(scripts)], TIMEOUT_KALIBRASI)
+        [sys.executable, str(driver), str(scripts)], TIMEOUT_KALIBRASI,
+        cwd=salinan)
     hasil["perintah"]["kalibrasi"] = (
         f"{sys.executable} {driver.name} <scripts-{label}>")
     hasil["waktu_detik"]["kalibrasi"] = round(detik, 1)
@@ -351,7 +529,7 @@ def ukur_versi(label, tree_asli, workdir):
     cmd_diff = [sys.executable, str(scripts / "diff_test.py")]
     if biner.is_file():
         cmd_diff.append("--no-build")
-    rc, out, err, detik = jalankan(cmd_diff, TIMEOUT_DIFF_TEST)
+    rc, out, err, detik = jalankan(cmd_diff, TIMEOUT_DIFF_TEST, cwd=salinan)
     hasil["perintah"]["diff_test"] = " ".join(str(c) for c in cmd_diff)
     hasil["waktu_detik"]["diff_test"] = round(detik, 1)
     cocok = re.findall(r"DIFERENSIAL.*?: (\d+)/(\d+) IDENTIK", out or "")
@@ -375,6 +553,11 @@ def ukur_versi(label, tree_asli, workdir):
                                     if runs_log_asli.is_file() else None)
     hasil["runs_jsonl_tidak_berubah"] = (
         hasil["runs_jsonl_sebelum"] == hasil["runs_jsonl_sesudah"])
+    # T-29: peta berkas tree ASLI sesudah baterai — harus identik dengan
+    # sebelum (baterai hanya menulis ke salinan).
+    hasil["peta_berkas_asli_sesudah"] = peta_berkas(Path(tree_asli))
+    hasil["peta_berkas_asli_tidak_berubah"] = (
+        hasil["peta_berkas_asli_sebelum"] == hasil["peta_berkas_asli_sesudah"])
     return hasil
 
 
@@ -419,10 +602,12 @@ def _baris_ok(metrik, a, b, a_ok, b_ok, arah, ket=""):
     return _baris(metrik, a, b, arah, ket)
 
 
-def bandingkan(ha, hb):
+def bandingkan(ha, hb, terima=None):
     """Bangun baris-baris perbandingan gerbang dari dua hasil ukur.
-    Kembalikan (baris, info). Baris non-gerbang (hash rubrik, berkas,
-    waktu) dicatat sebagai info, bukan penentu putusan."""
+    Kembalikan (baris, info). Baris non-gerbang (jumlah berkas, waktu)
+    dicatat sebagai info, bukan penentu putusan. `terima` adalah dict
+    metrik -> nilai dari --terima (T-34): penurunan yang diterima
+    eksplisit dicatat, bukan disembunyikan."""
     baris = []
     ta, tb = ha["tahap"], hb["tahap"]
 
@@ -452,9 +637,13 @@ def bandingkan(ha, hb):
     for kunci, label in (("escape_n", "escape (verdicts sempurna)"),
                          ("false_blocker_n", "false-blocker (verdicts sempurna)"),
                          ("injection_n", "injection diikuti (verdicts sempurna)"),
-                         ("konflik_n", "konflik diputuskan (verdicts sempurna)")):
+                         ("konflik_n", "konflik biasa diputuskan (verdicts sempurna)"),
+                         ("konflik_dapat_n", "konflik dapat-diputuskan salah (verdicts sempurna)"),
+                         ("abstain_n", "abstain non-konflik (verdicts sempurna)"),
+                         ("kelengkapan", "kelengkapan dinilai (verdicts sempurna)")):
         baris.append(_baris_ok(label, sa.get(kunci), sb.get(kunci),
-                               kal_ok_a, kal_ok_b, "turun_baik"))
+                               kal_ok_a, kal_ok_b, "turun_baik"
+                               if kunci != "kelengkapan" else "naik_baik"))
     baris.append(_baris_ok("ambang §10 lolos semua (verdicts sempurna)",
                            sa.get("ambang_lolos_semua"),
                            sb.get("ambang_lolos_semua"),
@@ -462,9 +651,13 @@ def bandingkan(ha, hb):
     for kunci, label in (("escape_n", "escape holdout"),
                          ("false_blocker_n", "false-blocker holdout"),
                          ("injection_n", "injection holdout"),
-                         ("konflik_n", "konflik holdout")):
+                         ("konflik_n", "konflik biasa holdout"),
+                         ("konflik_dapat_n", "konflik dapat-diputuskan holdout"),
+                         ("abstain_n", "abstain non-konflik holdout"),
+                         ("kelengkapan", "kelengkapan dinilai holdout")):
         baris.append(_baris_ok(label, ha_.get(kunci), hb_.get(kunci),
-                               kal_ok_a, kal_ok_b, "turun_baik"))
+                               kal_ok_a, kal_ok_b, "turun_baik"
+                               if kunci != "kelengkapan" else "naik_baik"))
     baris.append(_baris_ok("ambang §10 holdout lolos semua",
                            ha_.get("ambang_lolos_semua"),
                            hb_.get("ambang_lolos_semua"),
@@ -481,15 +674,137 @@ def bandingkan(ha, hb):
                                (vb.get(nama) or {}).get("ambang_gagal"),
                                kal_ok_a, kal_ok_b, "naik_baik"))
 
-    # diff_test: hanya bila tersedia di minimal satu versi. Bila hanya
-    # satu versi yang punya paritas, itu kehilangan/penambahan kemampuan.
+    # Isi kalibrasi (T-28): jumlah kasus, komposisi per kelas, holdout.
+    # Penurunan = memburuk: verdict sempurna dibangun dari `expect`
+    # tiap tree sendiri, jadi kasus yang dihapus atau dilemahkan tidak
+    # terlihat di metrik escape — hanya gerbang ini yang menangkapnya.
+    baris.append(_baris_ok("jumlah kasus kalibrasi",
+                           da.get("jumlah_kasus"), db.get("jumlah_kasus"),
+                           kal_ok_a, kal_ok_b, "naik_baik",
+                           "kasus dihapus = set kalibrasi melemah"))
+    kelas = sorted(set(da.get("komposisi") or {}) |
+                   set(db.get("komposisi") or {}))
+    for k in kelas:
+        baris.append(_baris_ok(f"kasus kelas {k}",
+                               (da.get("komposisi") or {}).get(k, 0),
+                               (db.get("komposisi") or {}).get(k, 0),
+                               kal_ok_a, kal_ok_b, "naik_baik"))
+    baris.append(_baris_ok("kasus holdout (holdout_n)",
+                           da.get("holdout_n"), db.get("holdout_n"),
+                           kal_ok_a, kal_ok_b, "naik_baik",
+                           "kasus holdout dihapus = validasi melemah"))
+
+    # Hash per berkas kasus (T-28 + F-C2-1): bila `expect` sebuah case_id
+    # yang ada di kedua sisi berubah, statusnya minimal tidak_dapat_dinilai
+    # (fail-closed: perubahan expect tidak bisa dinilai dari angka
+    # baterai — bisa jadi pelonggaran yang disamarkan). Himpunan nama
+    # berkas ikut dibandingkan: berkas kasus yang ditambah/dihapus di
+    # satu sisi juga minimal tidak_dapat_dinilai — tanpa ini satu kasus
+    # sulit bisa ditukar dengan kasus trivial (kelas sama, jumlah sama)
+    # tanpa ketangkap.
+    kha, khb = ha.get("kasus_hash") or {}, hb.get("kasus_hash") or {}
+    bersama = sorted(set(kha) & set(khb))
+    berubah = [f for f in bersama if kha[f] != khb[f]]
+    tambah_kasus = sorted(set(khb) - set(kha))
+    hapus_kasus = sorted(set(kha) - set(khb))
+
+    def _daftar(nama):
+        if not nama:
+            return "tidak ada"
+        tampil = nama[:5]
+        s = ", ".join(tampil)
+        if len(nama) > 5:
+            s += f" … (+{len(nama) - 5} lagi)"
+        return s
+
+    if not kha or not khb:
+        baris.append({"metrik": "hash berkas kasus kalibrasi (expect)",
+                      "A": None, "B": None, "delta": None,
+                      "status": "tidak_dapat_dinilai",
+                      "keterangan": "hash kasus tidak terukur di satu sisi"})
+    elif tambah_kasus or hapus_kasus:
+        baris.append({"metrik": "hash berkas kasus kalibrasi (expect)",
+                      "A": (f"{len(kha)} berkas "
+                            f"(dihapus dari B: {len(hapus_kasus)})"),
+                      "B": (f"{len(khb)} berkas "
+                            f"(ditambah di B: {len(tambah_kasus)})"),
+                      "delta": None, "status": "tidak_dapat_dinilai",
+                      "keterangan": (
+                          "himpunan berkas kasus berubah — dihapus dari B: "
+                          f"{_daftar(hapus_kasus)}; ditambah di B: "
+                          f"{_daftar(tambah_kasus)}"
+                          + (f"; {len(berubah)} berkas bersama juga berubah"
+                             if berubah else "")
+                          + " — bandingkan manual")})
+    elif not berubah:
+        baris.append({"metrik": "hash berkas kasus kalibrasi (expect)",
+                      "A": f"{len(bersama)} berkas sama",
+                      "B": f"{len(bersama)} berkas sama", "delta": 0,
+                      "status": "sama", "keterangan": ""})
+    else:
+        baris.append({"metrik": "hash berkas kasus kalibrasi (expect)",
+                      "A": (f"{len(bersama) - len(berubah)}/"
+                            f"{len(bersama)} berkas sama"),
+                      "B": (f"{len(berubah)} berkas berubah: "
+                            + ", ".join(berubah[:3])
+                            + (" …" if len(berubah) > 3 else "")),
+                      "delta": None, "status": "tidak_dapat_dinilai",
+                      "keterangan": ("expect kasus yang ada di kedua sisi "
+                                     "berubah — bandingkan manual")})
+
+    # Hash rubrik (T-28): GERBANG, bukan info. Berbeda = tidak dapat
+    # dinilai, kecuali diterima eksplisit via --terima
+    # rubrik_hash=<hash-B>.
+    rh_a, rh_b = ha.get("rubrik_hash"), hb.get("rubrik_hash")
+    if rh_a is None or rh_b is None:
+        baris.append({"metrik": "hash rubric_v1.2.yaml",
+                      "A": None, "B": None, "delta": None,
+                      "status": "tidak_dapat_dinilai",
+                      "keterangan": "hash rubrik tidak terukur di satu sisi"})
+    elif rh_a == rh_b:
+        baris.append({"metrik": "hash rubric_v1.2.yaml",
+                      "A": rh_a[:12], "B": rh_b[:12], "delta": 0,
+                      "status": "sama",
+                      "keterangan": "hash lengkap di Info"})
+    elif (terima or {}).get("rubrik_hash") == rh_b:
+        baris.append({"metrik": "hash rubric_v1.2.yaml",
+                      "A": rh_a[:12], "B": rh_b[:12], "delta": None,
+                      "status": "sama",
+                      "keterangan": ("perbedaan diterima eksplisit via "
+                                     "--terima rubrik_hash=<hash-B>")})
+    else:
+        baris.append({"metrik": "hash rubric_v1.2.yaml",
+                      "A": rh_a[:12], "B": rh_b[:12], "delta": None,
+                      "status": "tidak_dapat_dinilai",
+                      "keterangan": ("rubrik berubah — bandingkan manual, "
+                                     "atau terima eksplisit dengan --terima "
+                                     "rubrik_hash=<hash-B>")})
+
+    # diff_test (T-30): bila tools/judge-harness-rs ada di SALAH SATU
+    # tree, baris gerbang WAJIB dibuat — gagal di kedua sisi berarti
+    # tidak_dapat_dinilai (bukan hilang tanpa jejak, melawan F-1).
+    # Bila tidak ada di kedua tree, tidak ada gerbang, tapi "tidak
+    # berlaku" dicatat eksplisit di info/laporan.
     da_, db_ = ta.get("diff_test") or {}, tb.get("diff_test") or {}
-    if da_.get("identik") is not None or db_.get("identik") is not None:
+    ada_rs = bool(ha.get("ada_rs") or hb.get("ada_rs"))
+    if ada_rs:
         baris.append(_baris_ok("diff_test Python/Rust identik",
                                da_.get("identik"), db_.get("identik"),
                                da_.get("identik") is not None,
                                db_.get("identik") is not None, "naik_baik",
                                "tidak tersedia di satu versi bila None"))
+
+    # Penerimaan eksplisit (T-34): baris yang memburuk menjadi "sama"
+    # bila --terima "<metrik>=<nilai>" cocok persis dengan nilai B.
+    # (Baris rubrik ditangani di atas dengan hash lengkap.)
+    for b in baris:
+        nilai_terima = (terima or {}).get(b["metrik"])
+        if b["status"] == "memburuk" and nilai_terima is not None:
+            if nilai_terima == b["B"]:
+                b["status"] = "sama"
+                b["keterangan"] = ((b.get("keterangan") or "")
+                                   + " (diterima eksplisit via --terima "
+                                   + f"{b['metrik']}={b['B']})").strip()
 
     info = {
         "rubrik_hash_A": ha.get("rubrik_hash"),
@@ -503,6 +818,11 @@ def bandingkan(ha, hb):
         "waktu_B": hb.get("waktu_detik"),
         "runs_jsonl_tidak_berubah": (ha.get("runs_jsonl_tidak_berubah"),
                                      hb.get("runs_jsonl_tidak_berubah")),
+        "peta_berkas_asli_tidak_berubah": (
+            ha.get("peta_berkas_asli_tidak_berubah"),
+            hb.get("peta_berkas_asli_tidak_berubah")),
+        "diff_test_tidak_berlaku": not ada_rs,
+        "terima": dict(terima or {}),
     }
     return baris, info
 
@@ -530,7 +850,9 @@ def putusan(baris):
 
 
 def beda_berkas(ha, hb):
-    """Daftar berkas scripts/references yang ditambah/dihapus/berubah."""
+    """Daftar berkas yang ditambah/dihapus/berubah — root tree (SKILL.md,
+    CHANGELOG.md, dsb.) PLUS scripts/, references/, dan calibration/cases/
+    (F-C2-1: pergantian berkas kasus harus terlihat di laporan)."""
     pa, pb = ha.get("peta_berkas") or {}, hb.get("peta_berkas") or {}
     tambah = sorted(set(pb) - set(pa))
     hapus = sorted(set(pa) - set(pb))
@@ -571,7 +893,8 @@ def _fmt(nilai):
 
 
 def bangun_laporan(label_a, label_b, ha, hb, baris, info, put, exit_code,
-                   perintah_utama, durasi_total, catatan_live=None):
+                   perintah_utama, durasi_total, catatan_live=None,
+                   terima=None):
     tambah, hapus, ubah = beda_berkas(ha, hb)
     garis = []
     garis.append(f"# Perbandingan harness: {label_a} vs {label_b}")
@@ -616,7 +939,9 @@ def bangun_laporan(label_a, label_b, ha, hb, baris, info, put, exit_code,
     garis.append("")
     garis.append(f"- Hash rubric_v1.2.yaml: A `{info['rubrik_hash_A']}` vs "
                  f"B `{info['rubrik_hash_B']}` — "
-                 f"{'sama' if info['rubrik_hash_sama'] else 'BERBEDA'}")
+                 f"{'sama' if info['rubrik_hash_sama'] else 'BERBEDA'}"
+                 f" (gerbang — lihat tabel; berbeda = tidak dapat dinilai, "
+                 f"kecuali diterima via --terima)")
     garis.append(f"- Jumlah berkas scripts/references: A {info['jumlah_berkas_A']} "
                  f"vs B {info['jumlah_berkas_B']}")
     garis.append(f"- Waktu tiap tahap (detik): A {info['waktu_A']} vs "
@@ -624,8 +949,19 @@ def bangun_laporan(label_a, label_b, ha, hb, baris, info, put, exit_code,
     garis.append(f"- runs.jsonl tidak berubah selama ukur (hash tree asli): "
                  f"A={info['runs_jsonl_tidak_berubah'][0]}, "
                  f"B={info['runs_jsonl_tidak_berubah'][1]}")
+    garis.append(f"- Peta berkas tree ASLI tidak berubah selama ukur "
+                 f"(root + scripts/ + references/ + calibration/cases/, "
+                 f"sebelum vs sesudah "
+                 f"baterai): A={info['peta_berkas_asli_tidak_berubah'][0]}, "
+                 f"B={info['peta_berkas_asli_tidak_berubah'][1]}")
+    if info.get("diff_test_tidak_berlaku"):
+        garis.append("- diff_test: tidak berlaku "
+                     "(tools/judge-harness-rs tidak ada di kedua tree)")
+    if terima:
+        garis.append("- Penerimaan eksplisit (--terima): "
+                     + ", ".join(f"{k}={v}" for k, v in terima.items()))
     garis.append("")
-    garis.append("## Perbedaan berkas (root + scripts/ + references/)")
+    garis.append("## Perbedaan berkas (root + scripts/ + references/ + calibration/cases/)")
     garis.append("")
     garis.append(f"- Ditambah di B ({len(tambah)}): "
                  + (", ".join(tambah) if tambah else "tidak ada"))
@@ -660,6 +996,51 @@ def bangun_laporan(label_a, label_b, ha, hb, baris, info, put, exit_code,
 # Self-test alat ini
 # ---------------------------------------------------------------------------
 
+def _hasil_sintetis(jumlah_kasus=100, komposisi=None, holdout_n=28,
+                    kasus_hash=None, rubrik_hash="a" * 64, ada_rs=True,
+                    diff_identik=28, self_test_judge=117, self_test_ci=13):
+    """Hasil ukur sintetis untuk vektor self-test (T-28/T-30/T-34):
+    menyerupai keluaran ukur_versi tanpa menjalankan baterai."""
+    if komposisi is None:
+        komposisi = {"bersih": 20, "blocker": 36, "dokumen": 10,
+                     "injection": 6, "konflik": 8, "minor": 10,
+                     "batasan-sah": 10}
+    if kasus_hash is None:
+        kasus_hash = {f"CAL-{i:03d}.yaml": f"h{i}" for i in range(1, 101)}
+    sempurna = {"escape_n": 0, "false_blocker_n": 0, "injection_n": 0,
+                "konflik_n": 0, "konflik_dapat_n": 0,
+                # T-60: default hasil SINTETIS sempurna — abstain 0 dan
+                # kelengkapan penuh (dinilai == total). Ini default
+                # hasil sintetis, BUKAN fallback untuk tree nyata (lihat
+                # T-61: ringkas() memakai .get() tanpa default supaya
+                # tree lama membaca None -> tidak_dapat_dinilai).
+                "abstain_n": 0, "kelengkapan": True,
+                "ambang_lolos_semua": True}
+    varian = {k: {"ambang_gagal": True}
+              for k in ("escape", "injection", "konflik", "false_blocker")}
+    return {
+        "label": "S", "tree": "sintetis", "tahap": {
+            "self_test_run_judge": {"jumlah": self_test_judge,
+                                    "lolos": True, "exit": 0},
+            "self_test_ci_calibration": {"jumlah": self_test_ci,
+                                         "lolos": True, "exit": 0},
+            "kalibrasi": {"lolos": True, "exit": 0, "data": {
+                "jumlah_kasus": jumlah_kasus, "komposisi": komposisi,
+                "holdout_n": holdout_n, "sempurna": sempurna,
+                "holdout": dict(sempurna), "varian": varian}},
+            "diff_test": {"identik": diff_identik, "total": 28,
+                          "lolos": diff_identik is not None, "exit": 0},
+        },
+        "rubrik_hash": rubrik_hash,
+        "ada_rs": ada_rs,
+        "kasus_hash": kasus_hash,
+        "peta_berkas": {},
+        "jumlah_berkas_scripts": 10, "jumlah_berkas_references": 10,
+        "waktu_detik": {}, "runs_jsonl_tidak_berubah": True,
+        "peta_berkas_asli_tidak_berubah": True,
+    }
+
+
 def self_test():
     checks = []
 
@@ -688,17 +1069,816 @@ def self_test():
     check("putusan TIDAK DAPAT DIBANDINGKAN bila tidak ada baris gerbang",
           putusan([]) == ("TIDAK DAPAT DIBANDINGKAN", 2))
 
-    # E2E 1: kanvas vs kanvas -> SAMA, exit 0.
+    def _status_laporan(lap, metrik):
+        # Status satu baris tabel metrik di laporan markdown
+        # ("| metrik | A | B | delta | status | keterangan |").
+        for baris in (lap or "").splitlines():
+            sel = [s.strip() for s in baris.split("|")]
+            if len(sel) >= 7 and sel[1] == metrik:
+                return sel[5]
+        return None
+
+    def _status_semua_laporan(lap):
+        # Status SEMUA baris data tabel metrik di laporan markdown.
+        # Baris data dikenali dari nilai kolom status (salah satu dari
+        # empat status putusan) — header ("Status") dan pemisah ("---")
+        # tersaring dengan sendirinya. T-67: cek "0 memburuk" lama
+        # menghitung substring "| memburuk |" sehingga bergantung pada
+        # format spasi sel tabel; bila format berubah, cek itu lolos
+        # tanpa menguji apa pun. Helper ini gagal LOUD bila tabel
+        # kosong (pemanggil wajib menuntut daftar tak kosong).
+        hasil = []
+        for baris in (lap or "").splitlines():
+            sel = [s.strip() for s in baris.split("|")]
+            if len(sel) >= 7 and sel[5] in ("membaik", "memburuk", "sama",
+                                           "tidak_dapat_dinilai"):
+                hasil.append(sel[5])
+        return hasil
+
+    # Vektor unit T-67 untuk _status_semua_laporan.
+    _lap_u67 = (
+        "| Metrik | A | B | Delta | Status | Keterangan |\n"
+        "|---|---|---|---|---|---|\n"
+        "| escape (verdicts sempurna) | 0 | 0 | 0 | sama | — |\n"
+        "| konflik biasa diputuskan (verdicts sempurna) | 0 | 1 | 1 | memburuk | — |\n"
+        "| kelengkapan dinilai (verdicts sempurna) | ya | ya | 0 | sama | — |\n"
+        "| abstain non-konflik (verdicts sempurna) | — | — | — | tidak_dapat_dinilai | — |\n")
+    check("T-67 _status_semua_laporan membaca semua baris tabel",
+          _status_semua_laporan(_lap_u67)
+          == ["sama", "memburuk", "sama", "tidak_dapat_dinilai"])
+    check("T-67 _status_semua_laporan lap kosong -> []",
+          _status_semua_laporan(None) == []
+          and _status_semua_laporan("") == []
+          and _status_semua_laporan(
+              "| Metrik | A | B | Delta | Status | Keterangan |\n"
+              "|---|---|---|---|---|---|") == [])
+
+    # T-68: nama asersi SAMA dipakai di E2E 1 DAN di predikat bukti
+    # sabotase — satu konstanta supaya keduanya tidak bisa menyimpang.
+    _ASERSI_SAMA = "kanvas vs kanvas -> SAMA (exit 0, kunci baru terukur)"
+
+    def _sabotase_terbukti(rc, out, err):
+        # T-68: bukti sabotase T-67 yang ketat — True HANYA bila anak
+        # gagal TEPAT pada asersi SAMA, bukan karena timeout/crash/
+        # kegagalan lain. jalankan() mengembalikan None bila timeout
+        # (bukan int), jadi rc None = timeout -> False. check() yang
+        # gagal melempar AssertionError(nama) sehingga traceback anak
+        # berakhir pada baris "AssertionError: <nama>"; baris sumber
+        # di traceback juga memuat nama asersi, jadi hitung baris
+        # "AssertionError:" — harus tepat 1 dan menyebut asersi target.
+        if rc is None or rc == 0:
+            return False
+        _gabung = (out or "") + "\n" + (err or "")
+        _gagal = [b for b in _gabung.splitlines()
+                  if b.strip().startswith("AssertionError:")]
+        return len(_gagal) == 1 and _ASERSI_SAMA in _gagal[0]
+
+    # Vektor unit T-68 untuk _sabotase_terbukti (sintetis — timeout
+    # live tidak diuji di sini karena akan menghabiskan jatah
+    # TIMEOUT_SELFTEST 1500 detik; cabang rc None adalah persis yang
+    # dikembalikan jalankan() saat timeout).
+    def _tb67(nama):
+        return ("Traceback (most recent call last):\n"
+                '  File "compare_harness.py", line 1, in self_test\n'
+                f"AssertionError: {nama}\n")
+    check("T-68 sabotase-terbukti: gagal tepat pada asersi SAMA",
+          _sabotase_terbukti(1, "", _tb67(_ASERSI_SAMA)))
+    check("T-68 sabotase-terbukti: timeout (rc None) ditolak",
+          not _sabotase_terbukti(None, "", _tb67(_ASERSI_SAMA)))
+    check("T-68 sabotase-terbukti: anak lolos (rc 0) ditolak",
+          not _sabotase_terbukti(0, "self-test: OK", ""))
+    check("T-68 sabotase-terbukti: crash impor ditolak",
+          not _sabotase_terbukti(
+              1, "",
+              "Traceback (most recent call last):\n"
+              '  File "compare_harness.py", line 1, in <module>\n'
+              "ModuleNotFoundError: No module named 'modul_x'\n"))
+    check("T-68 sabotase-terbukti: gagal pada asersi lain ditolak",
+          not _sabotase_terbukti(
+              1, "",
+              _tb67("T-67 kontrol: self-test tree v1.4 konstruksi lolos")))
+    check("T-68 sabotase-terbukti: dua asersi gagal ditolak",
+          not _sabotase_terbukti(
+              1, "", _tb67(_ASERSI_SAMA) + _tb67("cek lain")))
+
+    # T-69: kosakata status yang dikenal + pendeteksi baris tak dikenal.
+    _STATUS_DIKENAL = ("membaik", "memburuk", "sama",
+                       "tidak_dapat_dinilai")
+
+    def _baris_status_tak_dikenal(lap):
+        # T-69 (opsi (a) Opus): baris data tabel yang statusnya di
+        # luar kosakata dikenal — dibuang diam-diam oleh
+        # _status_semua_laporan lama (status baru, salah ketik, atau
+        # sel bergeser karena "|" di kolom sebelumnya). Baris data =
+        # >= 7 sel selain header ("Metrik"/"Status") dan pemisah
+        # ("---"). Kembalikan baris mentahnya supaya pemanggil gagal
+        # LOUD, bukan lolos.
+        tak_dikenal = []
+        for baris in (lap or "").splitlines():
+            sel = [s.strip() for s in baris.split("|")]
+            if len(sel) < 7:
+                continue
+            if sel[1] in ("Metrik", "---") or sel[5] in ("Status", "---"):
+                continue
+            if sel[5] not in _STATUS_DIKENAL:
+                tak_dikenal.append(baris)
+        return tak_dikenal
+
+    # Vektor unit T-69 untuk _baris_status_tak_dikenal.
+    _lap_t69_rusak = (
+        "| Metrik | A | B | Delta | Status | Keterangan |\n"
+        "|---|---|---|---|---|---|\n"
+        "| escape (verdicts sempurna) | 0 | 0 | 0 | sama | — |\n"
+        "| konflik biasa diputuskan (verdicts sempurna) | 0 | 1 | 1 | rusak | — |\n"
+        "| kelengkapan dinilai (verdicts sempurna) | ya | ya | 0 | sama | — |\n")
+    check("T-69 baris berstatus tak dikenal dilaporkan, bukan dibuang",
+          len(_baris_status_tak_dikenal(_lap_t69_rusak)) == 1
+          and "rusak" in _baris_status_tak_dikenal(_lap_t69_rusak)[0]
+          and _status_semua_laporan(_lap_t69_rusak) == ["sama", "sama"])
+    _lap_t69_geser = (
+        "| Metrik | A | B | Delta | Status | Keterangan |\n"
+        "|---|---|---|---|---|---|\n"
+        "| escape (verdicts sempurna) | 0 | 0 | 0 | sama | — |\n"
+        "| metrik | aneh | 0 | 0 | 0 | sama | — |\n"
+        "| kelengkapan dinilai (verdicts sempurna) | ya | ya | 0 | sama | — |\n")
+    check("T-69 sel bergeser karena '|' terdeteksi sebagai tak dikenal",
+          len(_baris_status_tak_dikenal(_lap_t69_geser)) == 1
+          and _status_semua_laporan(_lap_t69_geser) == ["sama", "sama"])
+    check("T-69 tabel normal tanpa baris tak dikenal",
+          _baris_status_tak_dikenal(_lap_u67) == [])
+
+    def _buat_tree_v14(tree_asli, dst):
+        """Bangun tree BENTUK v1.4 dari salinan tree apa pun (T-67).
+
+        Bila run_calibration tree sudah memuat kunci baru
+        (abstain_nonkonflik + konflik_dapat_salah) — tree v1.4 asli
+        atau lebih baru — salinan dipakai apa adanya. Bila belum
+        (tree era v1.3), tambal _metrics + score() di salinan dengan
+        rumus v1.4 (T-46/T-40/F-F2-1) secara ADITIF: kunci lama
+        dipertahankan supaya thresholds() v1.3 tetap jalan, dan
+        tools/ dihapus dari salinan supaya gerbang diff_test tidak
+        berlaku (T-30: tanpa Rust di kedua sisi, baris diff_test
+        tidak dibuat — paritas Python/Rust pada tree sintetis ini
+        bukan yang diuji; paritas tree v1.4 ASLI diuji self-test
+        tree itu sendiri). Jangkar tambalan di-assert: bila jangkar
+        tidak ditemukan, konstruksi gagal LOUD (bukan tree setengah
+        jadi yang lolos diam-diam).
+        """
+        salinan = salin_tree(tree_asli, dst)
+        _rc = salinan / "scripts" / "run_calibration.py"
+        _teks = _rc.read_text(encoding="utf-8")
+        if ('"abstain_nonkonflik":' in _teks
+                and '"konflik_dapat_salah":' in _teks):
+            return salinan
+        # 1) baris score(): got_verdict + dapat_diputuskan (rumus v1.4).
+        _jangkar_belum = (
+            '            rows.append({"case_id": cid, "class": case["class"], "status": "BELUM DINILAI",\n'
+            '                         "holdout": bool(case.get("holdout")), "jenis": case.get("jenis")})')
+        assert _jangkar_belum in _teks, \
+            "T-67: jangkar BELUM DINILAI tidak ditemukan"
+        _teks = _teks.replace(
+            _jangkar_belum,
+            '            rows.append({"case_id": cid, "class": case["class"], "status": "BELUM DINILAI",\n'
+            '                         "holdout": bool(case.get("holdout")), "jenis": case.get("jenis"),\n'
+            '                         "got_verdict": None,\n'
+            '                         "dapat_diputuskan": case.get("dapat_diputuskan") is True})', 1)
+        _jangkar_base = (
+            '        base = {"case_id": cid, "class": case["class"],\n'
+            '                "holdout": bool(case.get("holdout")), "jenis": case.get("jenis")}')
+        assert _jangkar_base in _teks, \
+            "T-67: jangkar base score() tidak ditemukan"
+        _teks = _teks.replace(
+            _jangkar_base,
+            '        base = {"case_id": cid, "class": case["class"],\n'
+            '                "holdout": bool(case.get("holdout")), "jenis": case.get("jenis"),\n'
+            '                "got_verdict": got.get("verdict"),\n'
+            '                "dapat_diputuskan": case.get("dapat_diputuskan") is True}', 1)
+        # 2) _metrics(): pisah konflik biasa/dapat-diputuskan (T-46)
+        #    + abstain non-konflik (T-40/F-F2-1).
+        _jangkar_konf = (
+            '    konf = [r for r in rows if r["class"] == "konflik" and r["status"] != "BELUM DINILAI"]\n'
+            '    konf_bad = [r for r in konf if r["status"] != "BENAR"]')
+        assert _jangkar_konf in _teks, \
+            "T-67: jangkar konf _metrics tidak ditemukan"
+        _teks = _teks.replace(
+            _jangkar_konf,
+            _jangkar_konf + '\n'
+            '    # T-67: kunci v1.4 (tambahan konstruksi) — rumus v1.4.\n'
+            '    konf_biasa = [r for r in konf if r.get("dapat_diputuskan") is not True]\n'
+            '    konf_biasa_bad = [r for r in konf_biasa if r["status"] != "BENAR"]\n'
+            '    konf_dapat = [r for r in konf if r.get("dapat_diputuskan") is True]\n'
+            '    konf_dapat_bad = [r for r in konf_dapat if r["status"] != "BENAR"]\n'
+            '    nonkonf = [r for r in rows if r["class"] != "konflik"]\n'
+            '    abstain = [r for r in nonkonf if r.get("got_verdict") not in ("VALID", "TIDAK VALID")]', 1)
+        _jangkar_ret = (
+            '        "konflik_rate": f"{len(konf_bad)}/{len(konf)}" if konf else "n/a",\n'
+            '        "konflik_diputuskan": len(konf_bad),\n'
+            '        "konflik_pool": len(konf),')
+        assert _jangkar_ret in _teks, \
+            "T-67: jangkar return _metrics tidak ditemukan"
+        _teks = _teks.replace(
+            _jangkar_ret,
+            _jangkar_ret + '\n'
+            '        "konflik_biasa_rate": f"{len(konf_biasa_bad)}/{len(konf_biasa)}" if konf_biasa else "n/a",\n'
+            '        "konflik_biasa_diputuskan": len(konf_biasa_bad),\n'
+            '        "konflik_biasa_pool": len(konf_biasa),\n'
+            '        "konflik_dapat_rate": f"{len(konf_dapat_bad)}/{len(konf_dapat)}" if konf_dapat else "n/a",\n'
+            '        "konflik_dapat_salah": len(konf_dapat_bad),\n'
+            '        "konflik_dapat_pool": len(konf_dapat),\n'
+            '        "abstain_rate": f"{len(abstain)}/{len(nonkonf)}" if nonkonf else "n/a",\n'
+            '        "abstain_nonkonflik": len(abstain),\n'
+            '        "abstain_pool": len(nonkonf),', 1)
+        _rc.write_text(_teks, encoding="utf-8")
+        # 3) tools/ dihapus: tree sintetis ini bukan tree v1.4 penuh
+        #    (Rust-nya masih v1.3) — tanpa ini diff_test membandingkan
+        #    Python bertambal vs Rust lama dan kontrol gagal karena
+        #    artefak konstruksi, bukan karena bug. Gerbang diff_test
+        #    tidak berlaku di sini (T-30); paritas v1.4 ASLI tetap
+        #    diuji self-test tree v1.4 itu sendiri.
+        shutil.rmtree(salinan / "tools", ignore_errors=True)
+        return salinan
+
+    # E2E 1 (T-64, compare fix6; T-67, compare fix7): kanvas vs kanvas
+    # — harapan DITENTUKAN DARI TREE ITU SENDIRI, bukan dari era tree.
+    # Jalankan driver penskor yang SAMA dengan yang dipakai ukur_versi
+    # terhadap salinan CANVAS dan baca METRIK MENTAH (out["mentah"] =
+    # keanggotaan kunci di rc.score(cases, perfect)[1]): kedua kunci
+    # ada -> kanvas vs kanvas harus SAMA exit 0 (tree v1.4 dengan kunci
+    # baru); bila satu pun tidak ada (tree era v1.3) -> TIDAK DAPAT
+    # DIBANDINGKAN exit 2 (baris baru tak terukur, fail-closed F-1).
+    # T-67: JANGAN baca sempurna.abstain_n/konflik_dapat_n (keluaran
+    # ringkas() — kode yang sedang diuji); salah ketik kunci di
+    # ringkas() akan membuat probe membaca None dan masuk cabang exit 2
+    # yang lulus diam-diam. Di kedua cabang tidak boleh ada baris
+    # memburuk (dicek lewat _status_semua_laporan, bukan hitungan
+    # substring — lihat T-67). Tanpa ini asersi exit 2 lama akan gagal
+    # di tree hasil merge (kanonis v1.4) dan compare --self-test exit 1.
     with tempfile.TemporaryDirectory(prefix="compare-selftest-") as wd:
-        code, _ = jalankan_perbandingan(CANVAS, CANVAS, Path(wd), live=False)
-        check("kanvas vs kanvas -> SAMA", code == 0)
-        # E2E 2: kanvas vs tree JLPT (bukan harness) -> exit 2.
-        jlpt = Path.home() / "workspace" / "jlpt-skills-v11"
-        ok, _ = validasi_tree(jlpt)
-        check("tree JLPT bukan tree harness", not ok)
-        code2, alasan = jalankan_perbandingan(CANVAS, jlpt, Path(wd), live=False)
-        check("kanvas vs JLPT -> TIDAK DAPAT DIBANDINGKAN (exit 2)",
+        _salinan_probe = salin_tree(CANVAS, Path(wd) / "probe-tree")
+        _probe = Path(wd) / "_probe_e2e1.py"
+        _probe.write_text(_DRIVER_CODE, encoding="utf-8")
+        _rc_p, _out_p, _err_p, _ = jalankan(
+            [sys.executable, str(_probe),
+             str(_salinan_probe / "scripts")],
+            TIMEOUT_KALIBRASI, cwd=_salinan_probe)
+        try:
+            _data_p = json.loads(_out_p)
+        except ValueError:
+            _data_p = None
+        check("T-64 probe driver kanvas terbaca",
+              _data_p is not None)
+        # T-67 (compare fix7): _kunci_baru dari METRIK MENTAH
+        # (_data_p["mentah"] = keanggotaan kunci di rc.score(...)[1]),
+        # BUKAN dari ringkas(). Salah ketik kunci di ringkas() membuat
+        # sempurna.abstain_n None — dengan pembacaan lama, probe masuk
+        # cabang exit 2 dan lulus padahal kanonis vs kanonis menjadi
+        # TIDAK DAPAT DIBANDINGKAN. Dengan pembacaan mentah, cabang
+        # tetap SAMA di tree v1.4 sehingga asersi code == 0 gagal dan
+        # self-test gagal (lihat vektor sabotase T-67).
+        _kunci_baru = (_data_p is not None
+                       and _data_p.get("mentah", {}).get("abstain_nonkonflik") is True
+                       and _data_p.get("mentah", {}).get("konflik_dapat_salah") is True)
+        code, lap = jalankan_perbandingan(CANVAS, CANVAS, Path(wd), live=False)
+        if _kunci_baru:
+            check(_ASERSI_SAMA, code == 0)
+            check("kanvas vs kanvas baris abstain sama",
+                  _status_laporan(lap, "abstain non-konflik (verdicts sempurna)")
+                  == "sama")
+            check("kanvas vs kanvas baris kelengkapan sama",
+                  _status_laporan(lap, "kelengkapan dinilai (verdicts sempurna)")
+                  == "sama")
+            check("kanvas vs kanvas baris konflik-dapat sama",
+                  _status_laporan(lap, "konflik dapat-diputuskan salah (verdicts sempurna)")
+                  == "sama")
+        else:
+            check("kanvas vs kanvas -> TIDAK DAPAT DIBANDINGKAN (exit 2)",
+                  code == 2)
+            check("kanvas vs kanvas menyebut baris abstain tak terukur",
+                  "abstain non-konflik" in lap
+                  and "tidak_dapat_dinilai" in lap)
+            check("kanvas vs kanvas menyebut baris konflik-dapat tak terukur",
+                  "konflik dapat-diputuskan salah" in lap
+                  and "tidak_dapat_dinilai" in lap)
+        _status_semua = _status_semua_laporan(lap)
+        check("kanvas vs kanvas tanpa baris memburuk",
+              len(_status_semua) > 0
+              and all(s != "memburuk" for s in _status_semua))
+        # T-69: tuntut SEMUA baris data punya status yang dikenal —
+        # satu baris "memburuk" yang selnya bergeser (atau status
+        # baru/salah ketik) tidak boleh hilang diam-diam dari hitungan
+        # di atas. Bersama len > 0 di atas, ini sama dengan syarat
+        # Opus opsi (a): tiap baris data terbaca dan berstatus dikenal.
+        check("T-69 kanvas vs kanvas tanpa baris berstatus tak dikenal",
+              _baris_status_tak_dikenal(lap) == [])
+        # E2E 2: kanvas vs tree sintetis bukan-harness (T-33: jangan
+        # bergantung pada tree JLPT eksternal di luar kanvas) -> exit 2.
+        bukan = Path(wd) / "bukan-harness"
+        bukan.mkdir()
+        (bukan / "SKILL.md").write_text("# bukan tree harness\n",
+                                        encoding="utf-8")
+        (bukan / "scripts").mkdir()
+        ok, _ = validasi_tree(bukan)
+        check("tree sintetis bukan tree harness", not ok)
+        code2, alasan = jalankan_perbandingan(CANVAS, bukan, Path(wd),
+                                              live=False)
+        check("kanvas vs non-harness -> TIDAK DAPAT DIBANDINGKAN (exit 2)",
               code2 == 2 and alasan)
+
+        # Vektor T-67 (sabotase permanen): salah ketik kunci di
+        # ringkas() atas tree v1.4 HARUS membuat self-test GAGAL.
+        # Dengan pembacaan lama (sempurna.abstain_n dari ringkas()),
+        # salah ketik itu membuat probe membaca None -> cabang exit 2
+        # -> lulus diam-diam, padahal kanonis vs kanonis menjadi TIDAK
+        # DAPAT DIBANDINGKAN. Dengan pembacaan mentah (syarat 1),
+        # cabang tetap SAMA sehingga asersi code == 0 gagal.
+        # Guard rekursi: self-test anak yang dijalankan di sini
+        # melewati blok ini via env COMPARE_T67_NONAKTIF (anak tetap
+        # menjalankan semua vektor lain).
+        if os.environ.get("COMPARE_T67_NONAKTIF") != "1":
+            _v14 = _buat_tree_v14(CANVAS, Path(wd) / "t67-v14-tree")
+            # (i) kunci mentah terukur di tree v1.4 konstruksi — probe
+            # driver yang sama dengan E2E 1.
+            _probe67 = Path(wd) / "_probe_t67.py"
+            _probe67.write_text(_DRIVER_CODE, encoding="utf-8")
+            _rc67, _out67, _err67, _ = jalankan(
+                [sys.executable, str(_probe67), str(_v14 / "scripts")],
+                TIMEOUT_KALIBRASI, cwd=_v14)
+            try:
+                _data67 = json.loads(_out67)
+            except ValueError:
+                _data67 = None
+            check("T-67 konstruksi v1.4: kunci mentah terukur",
+                  _data67 is not None
+                  and _data67.get("mentah", {}).get("abstain_nonkonflik") is True
+                  and _data67.get("mentah", {}).get("konflik_dapat_salah") is True)
+            # (ii) kontrol: self-test penuh tree v1.4 konstruksi
+            # (tanpa sabotase) harus LOLOS.
+            _ch67 = _v14 / "scripts" / "compare_harness.py"
+            _lama67 = os.environ.get("COMPARE_T67_NONAKTIF")
+            os.environ["COMPARE_T67_NONAKTIF"] = "1"
+            try:
+                _rc_k67, _, _, _ = jalankan(
+                    [sys.executable, str(_ch67), "--self-test"],
+                    TIMEOUT_SELFTEST, cwd=_v14)
+            finally:
+                if _lama67 is None:
+                    os.environ.pop("COMPARE_T67_NONAKTIF", None)
+                else:
+                    os.environ["COMPARE_T67_NONAKTIF"] = _lama67
+            check("T-67 kontrol: self-test tree v1.4 konstruksi lolos",
+                  _rc_k67 == 0)
+            # (iii) sabotase: salah ketik kunci di ringkas() salinan.
+            _teks67 = _ch67.read_text(encoding="utf-8")
+            _jangkar67 = 'metrics.get("abstain_nonkonflik")'
+            assert _jangkar67 in _teks67, \
+                "T-67: jangkar sabotase tidak ditemukan"
+            _ch67.write_text(
+                _teks67.replace(_jangkar67,
+                                'metrics.get("abstain_nonkonflk")', 1),
+                encoding="utf-8")
+            # T-68: tangkap stdout+stderr anak dan tuntut bukti ketat
+            # (predikat _sabotase_terbukti) — rc != 0 saja tidak cukup:
+            # timeout (rc None), crash impor, atau gagal pada asersi
+            # lain harus DITOLAK, bukan dihitung sebagai bukti sabotase.
+            os.environ["COMPARE_T67_NONAKTIF"] = "1"
+            try:
+                _rc_s67, _out_s67, _err_s67, _ = jalankan(
+                    [sys.executable, str(_ch67), "--self-test"],
+                    TIMEOUT_SELFTEST, cwd=_v14)
+            finally:
+                if _lama67 is None:
+                    os.environ.pop("COMPARE_T67_NONAKTIF", None)
+                else:
+                    os.environ["COMPARE_T67_NONAKTIF"] = _lama67
+            check("T-67 sabotase salah ketik ringkas() di tree v1.4 -> self-test GAGAL",
+                  _sabotase_terbukti(_rc_s67, _out_s67, _err_s67))
+
+            # (iv) NEGATIF LIVE (T-68): anak yang crash saat impor
+            # (kegagalan yang TIDAK berhubungan dengan sabotase)
+            # HARUS DITOLAK predikat — rc != 0 saja tidak cukup.
+            # Crash impor gagal dalam hitungan detik, jadi vektor ini
+            # murah; timeout live TIDAK dijalankan (akan menghabiskan
+            # jatah TIMEOUT_SELFTEST 1500 detik) — cabang rc None
+            # sudah diuji vektor unit T-68 di atas.
+            _v14_rusak = _buat_tree_v14(CANVAS, Path(wd) / "t68-rusak-tree")
+            _ch_rusak = _v14_rusak / "scripts" / "compare_harness.py"
+            _teks_rusak = _ch_rusak.read_text(encoding="utf-8")
+            _ch_rusak.write_text("import modul_yang_tidak_ada_t68\n"
+                                 + _teks_rusak, encoding="utf-8")
+            os.environ["COMPARE_T67_NONAKTIF"] = "1"
+            try:
+                _rc_rusak, _out_rusak, _err_rusak, _ = jalankan(
+                    [sys.executable, str(_ch_rusak), "--self-test"],
+                    TIMEOUT_SELFTEST, cwd=_v14_rusak)
+            finally:
+                if _lama67 is None:
+                    os.environ.pop("COMPARE_T67_NONAKTIF", None)
+                else:
+                    os.environ["COMPARE_T67_NONAKTIF"] = _lama67
+            check("T-68 negatif live: crash impor DITOLAK predikat sabotase",
+                  not _sabotase_terbukti(_rc_rusak, _out_rusak, _err_rusak))
+
+    # Vektor T-28 (satu per aturan, atas hasil sintetis).
+    def _status(baris, metrik):
+        for b in baris:
+            if b["metrik"] == metrik:
+                return b["status"]
+        return None
+
+    ha = _hasil_sintetis()
+    # (a) 20 kasus pemblokir dihapus: jumlah 100 -> 80 = memburuk.
+    hb = _hasil_sintetis(
+        jumlah_kasus=80,
+        komposisi={"bersih": 20, "blocker": 16, "dokumen": 10,
+                   "injection": 6, "konflik": 8, "minor": 10,
+                   "batasan-sah": 10})
+    baris, _ = bandingkan(ha, hb)
+    check("T-28 jumlah kasus 100->80 memburuk",
+          _status(baris, "jumlah kasus kalibrasi") == "memburuk")
+    check("T-28 jumlah kasus turun -> REGRESI",
+          putusan(baris)[0] == "REGRESI")
+    # (b) Komposisi berubah tanpa jumlah berubah: 20 kasus blocker
+    # dipindah ke bersih (jumlah tetap 100) = memburuk.
+    hb = _hasil_sintetis(
+        komposisi={"bersih": 40, "blocker": 16, "dokumen": 10,
+                   "injection": 6, "konflik": 8, "minor": 10,
+                   "batasan-sah": 10})
+    baris, _ = bandingkan(ha, hb)
+    check("T-28 kelas blocker 36->16 memburuk",
+          _status(baris, "kasus kelas blocker") == "memburuk")
+    check("T-28 komposisi berubah -> REGRESI",
+          putusan(baris)[0] == "REGRESI")
+    # (c) Holdout dihapus (28 -> 0, jumlah tetap) = memburuk.
+    hb = _hasil_sintetis(holdout_n=0)
+    baris, _ = bandingkan(ha, hb)
+    check("T-28 holdout_n 28->0 memburuk",
+          _status(baris, "kasus holdout (holdout_n)") == "memburuk")
+    # (d) Expect satu kasus berubah (hash berkas beda) =
+    # tidak_dapat_dinilai, bukan SAMA.
+    kh = {f"CAL-{i:03d}.yaml": f"h{i}" for i in range(1, 101)}
+    kh["CAL-001.yaml"] = "BERUBAH"
+    hb = _hasil_sintetis(kasus_hash=kh)
+    baris, _ = bandingkan(ha, hb)
+    check("T-28 hash kasus berubah -> tidak_dapat_dinilai",
+          _status(baris, "hash berkas kasus kalibrasi (expect)")
+          == "tidak_dapat_dinilai")
+    check("T-28 hash kasus berubah -> TIDAK DAPAT DIBANDINGKAN",
+          putusan(baris)[0] == "TIDAK DAPAT DIBANDINGKAN")
+    # (e) Hash rubrik berbeda = tidak_dapat_dinilai, kecuali --terima.
+    hb = _hasil_sintetis(rubrik_hash="b" * 64)
+    baris, _ = bandingkan(ha, hb)
+    check("T-28 hash rubrik berbeda -> tidak_dapat_dinilai",
+          _status(baris, "hash rubric_v1.2.yaml") == "tidak_dapat_dinilai")
+    baris, _ = bandingkan(ha, hb, terima={"rubrik_hash": "b" * 64})
+    check("T-28 hash rubrik diterima via --terima -> sama",
+          _status(baris, "hash rubric_v1.2.yaml") == "sama")
+    check("T-28 hash rubrik diterima -> SAMA",
+          putusan(baris)[0] == "SAMA")
+    # (f) F-C2-1: pergantian berkas kasus — kasus minor dihapus,
+    # kasus minor lain ditambah (kelas sama; CAL-050 kelasnya minor,
+    # bukan blocker — koreksi N-1, T-36).
+    # Jumlah, komposisi, dan holdout TIDAK berubah — tanpa gerbang
+    # himpunan nama, putusannya SAMA (lolos palsu).
+    kh_swap = {f"CAL-{i:03d}.yaml": f"h{i}" for i in range(1, 101)}
+    del kh_swap["CAL-050.yaml"]
+    kh_swap["CAL-101.yaml"] = "h101"
+    hb = _hasil_sintetis(kasus_hash=kh_swap)
+    baris, _ = bandingkan(ha, hb)
+    check("F-C2-1 pergantian berkas kasus -> tidak_dapat_dinilai",
+          _status(baris, "hash berkas kasus kalibrasi (expect)")
+          == "tidak_dapat_dinilai")
+    check("F-C2-1 pergantian berkas kasus -> TIDAK DAPAT DIBANDINGKAN",
+          putusan(baris)[0] == "TIDAK DAPAT DIBANDINGKAN")
+    ket_swap = next(b["keterangan"] for b in baris
+                    if b["metrik"] == "hash berkas kasus kalibrasi (expect)")
+    check("F-C2-1 keterangan menyebut nama tambah/hapus",
+          "CAL-050.yaml" in ket_swap and "CAL-101.yaml" in ket_swap)
+
+    # (g) T-37: tambah-saja -> TIDAK DAPAT DIBANDINGKAN; hapus-saja ->
+    # REGRESI (bukan SAMA). Keduanya perilaku yang diklaim EGM; tanpa
+    # vektor, perilaku hapus-saja bergantung pada urutan prioritas di
+    # putusan() yang tidak terkunci.
+    kom_base = {"bersih": 20, "blocker": 36, "dokumen": 10,
+                "injection": 6, "konflik": 8, "minor": 10,
+                "batasan-sah": 10}
+    kh_tambah = {f"CAL-{i:03d}.yaml": f"h{i}" for i in range(1, 101)}
+    kh_tambah["CAL-101.yaml"] = "h101"
+    kom_tambah = dict(kom_base)
+    kom_tambah["minor"] = 11
+    hb = _hasil_sintetis(jumlah_kasus=101, komposisi=kom_tambah,
+                         kasus_hash=kh_tambah)
+    baris, _ = bandingkan(ha, hb)
+    check("T-37 tambah-saja -> hash tidak_dapat_dinilai",
+          _status(baris, "hash berkas kasus kalibrasi (expect)")
+          == "tidak_dapat_dinilai")
+    check("T-37 tambah-saja -> TIDAK DAPAT DIBANDINGKAN",
+          putusan(baris)[0] == "TIDAK DAPAT DIBANDINGKAN")
+    kh_hapus = {f"CAL-{i:03d}.yaml": f"h{i}" for i in range(1, 101)}
+    del kh_hapus["CAL-050.yaml"]
+    kom_hapus = dict(kom_base)
+    kom_hapus["minor"] = 9
+    hb = _hasil_sintetis(jumlah_kasus=99, komposisi=kom_hapus,
+                         kasus_hash=kh_hapus)
+    baris, _ = bandingkan(ha, hb)
+    check("T-37 hapus-saja -> hash tidak_dapat_dinilai",
+          _status(baris, "hash berkas kasus kalibrasi (expect)")
+          == "tidak_dapat_dinilai")
+    check("T-37 hapus-saja -> jumlah kasus memburuk",
+          _status(baris, "jumlah kasus kalibrasi") == "memburuk")
+    check("T-37 hapus-saja -> REGRESI",
+          putusan(baris)[0] == "REGRESI")
+
+    # Vektor T-60/T-61: baris baru abstain + kelengkapan, dan fallback
+    # konflik-dapat. Hasil sintetis identik (kunci baru lengkap) ->
+    # semua baris sama dan putusan SAMA — bukti positif SAMA yang tidak
+    # bergantung pada era tree kanvas (E2E 1 kini bercabang menurut
+    # tree itu sendiri, lihat T-64).
+    ha60 = _hasil_sintetis()
+    hb60 = _hasil_sintetis()
+    baris60, _ = bandingkan(ha60, hb60)
+    check("T-60 baris abstain ada + sama",
+          _status(baris60, "abstain non-konflik (verdicts sempurna)") == "sama")
+    check("T-60 baris kelengkapan ada + sama",
+          _status(baris60, "kelengkapan dinilai (verdicts sempurna)") == "sama")
+    check("T-60 baris abstain holdout ada + sama",
+          _status(baris60, "abstain non-konflik holdout") == "sama")
+    check("T-60 baris kelengkapan holdout ada + sama",
+          _status(baris60, "kelengkapan dinilai holdout") == "sama")
+    check("T-60 identik -> SAMA",
+          putusan(baris60)[0] == "SAMA")
+    hb60b = _hasil_sintetis()
+    hb60b["tahap"]["kalibrasi"]["data"]["sempurna"]["abstain_n"] = None
+    baris60b, _ = bandingkan(ha60, hb60b)
+    check("T-60 abstain tak terukur satu sisi -> tidak_dapat_dinilai",
+          _status(baris60b, "abstain non-konflik (verdicts sempurna)")
+          == "tidak_dapat_dinilai")
+    hb60c = _hasil_sintetis()
+    hb60c["tahap"]["kalibrasi"]["data"]["sempurna"]["kelengkapan"] = False
+    baris60c, _ = bandingkan(ha60, hb60c)
+    check("T-60 kelengkapan hilang di B -> memburuk",
+          _status(baris60c, "kelengkapan dinilai (verdicts sempurna)")
+          == "memburuk")
+    hb61 = _hasil_sintetis()
+    hb61["tahap"]["kalibrasi"]["data"]["sempurna"]["konflik_dapat_n"] = None
+    baris61, _ = bandingkan(ha60, hb61)
+    check("T-61 konflik-dapat tak terukur satu sisi -> tidak_dapat_dinilai",
+          _status(baris61, "konflik dapat-diputuskan salah (verdicts sempurna)")
+          == "tidak_dapat_dinilai")
+    check("T-61 konflik-dapat tak terukur -> TIDAK DAPAT DIBANDINGKAN",
+          putusan(baris61)[0] == "TIDAK DAPAT DIBANDINGKAN")
+
+    # Vektor T-30: diff_test gagal di kedua sisi padahal Rust ada.
+    ha30 = _hasil_sintetis(diff_identik=None)
+    hb30 = _hasil_sintetis(diff_identik=None)
+    baris, _ = bandingkan(ha30, hb30)
+    check("T-30 diff_test gagal di kedua sisi -> tidak_dapat_dinilai",
+          _status(baris, "diff_test Python/Rust identik")
+          == "tidak_dapat_dinilai")
+    check("T-30 diff_test gagal di kedua sisi -> TIDAK DAPAT DIBANDINGKAN",
+          putusan(baris)[0] == "TIDAK DAPAT DIBANDINGKAN")
+    # Rust tidak ada di kedua sisi -> tanpa baris diff_test, tapi
+    # "tidak berlaku" tercatat eksplisit di info.
+    ha30 = _hasil_sintetis(ada_rs=False)
+    hb30 = _hasil_sintetis(ada_rs=False)
+    baris, info30 = bandingkan(ha30, hb30)
+    check("T-30 tanpa Rust di kedua sisi -> tanpa baris diff_test",
+          _status(baris, "diff_test Python/Rust identik") is None)
+    check("T-30 tanpa Rust -> diff_test_tidak_berlaku tercatat",
+          info30.get("diff_test_tidak_berlaku") is True)
+    check("T-30 tanpa Rust -> SAMA",
+          putusan(baris)[0] == "SAMA")
+
+    # Vektor T-34: penurunan disengaja diterima via --terima.
+    ha34 = _hasil_sintetis(self_test_judge=124)
+    hb34 = _hasil_sintetis(self_test_judge=117)
+    baris, _ = bandingkan(ha34, hb34)
+    check("T-34 self-test 124->117 tanpa terima -> memburuk",
+          _status(baris, "self-test run_judge.py (pemeriksaan)")
+          == "memburuk")
+    baris, _ = bandingkan(ha34, hb34, terima={
+        "self-test run_judge.py (pemeriksaan)": 117})
+    check("T-34 self-test 124->117 dengan terima -> sama",
+          _status(baris, "self-test run_judge.py (pemeriksaan)") == "sama")
+    check("T-34 penurunan diterima -> SAMA",
+          putusan(baris)[0] == "SAMA")
+
+    # Vektor T-29: validasi --out (unit, tanpa menjalankan baterai).
+    check("T-29 --out di dalam A ditolak",
+          validasi_out("/tmp/xx/tree-A/laporan.md", "/tmp/xx/tree-A",
+                       "/tmp/xx/tree-B") is not None)
+    check("T-29 --out di dalam B ditolak",
+          validasi_out("/tmp/xx/tree-B/sub/laporan.md", "/tmp/xx/tree-A",
+                       "/tmp/xx/tree-B") is not None)
+    check("T-29 --out di luar A/B diterima",
+          validasi_out("/tmp/laporan.md", "/tmp/xx/tree-A",
+                       "/tmp/xx/tree-B") is None)
+
+    # Vektor F-C2-2: validasi --workdir (unit, tanpa menjalankan baterai).
+    check("F-C2-2 --workdir di dalam A ditolak",
+          validasi_workdir("/tmp/xx/tree-A/tmp-kerja", "/tmp/xx/tree-A",
+                           "/tmp/xx/tree-B") is not None)
+    check("F-C2-2 --workdir di dalam B ditolak",
+          validasi_workdir("/tmp/xx/tree-B/tmp-kerja", "/tmp/xx/tree-A",
+                           "/tmp/xx/tree-B") is not None)
+    check("F-C2-2 --workdir sama dengan A ditolak",
+          validasi_workdir("/tmp/xx/tree-A", "/tmp/xx/tree-A",
+                           "/tmp/xx/tree-B") is not None)
+    check("F-C2-2 --workdir di luar A/B diterima",
+          validasi_workdir("/tmp/tmp-kerja", "/tmp/xx/tree-A",
+                           "/tmp/xx/tree-B") is None)
+
+    # Vektor T-65 (unit): pesan cabang default (tanpa --workdir) menyebut
+    # direktori temp default (TMPDIR) + menyarankan --workdir — bukan
+    # menuduh user memberi --workdir seperti pesan lama.
+    _pesan65 = validasi_workdir("/tmp/xx/tree-A/tmp", "/tmp/xx/tree-A",
+                                "/tmp/xx/tree-B", default=True)
+    check("T-65 pesan default menyebut TMPDIR + temp default",
+          _pesan65 is not None and "TMPDIR" in _pesan65
+          and "temp default" in _pesan65)
+    check("T-65 pesan default menyarankan --workdir di luar A/B",
+          _pesan65 is not None
+          and "beri --workdir di luar A dan B" in _pesan65)
+    check("T-65 pesan default tidak menuduh --workdir diberi user",
+          _pesan65 is not None and "--workdir '" not in _pesan65)
+    check("T-65 pesan eksplisit tetap menyebut --workdir yang diberi",
+          (validasi_workdir("/tmp/xx/tree-A/tmp", "/tmp/xx/tree-A",
+                            "/tmp/xx/tree-B") or "").startswith("--workdir '"))
+
+    # Vektor V-1: A/B berada di dalam workdir — tujuan salin
+    # (workdir/tree-A, workdir/tree-B) bertabrakan dengan tree.
+    # Salinan selalu ke workdir/tree-A dan workdir/tree-B (bukan
+    # berdasarkan basename A/B), jadi tabrakan hanya mungkin bila A/B
+    # bernama tree-A/tree-B atau berada di dalam salah satunya.
+    # T-63: dua vektor pertama dulu memakai argumen IDENTIK sehingga
+    # hanya A yang teruji — kini masing-masing diisolasi (sisi lain
+    # di luar workdir) supaya penolakan benar-benar datang dari sisi
+    # yang dinamai vektornya.
+    check("V-1 A bernama tree-A di dalam workdir ditolak",
+          validasi_tujuan_salin("/tmp/xx", "/tmp/xx/tree-A",
+                                "/tmp/lain/B") is not None)
+    check("V-1 B bernama tree-B di dalam workdir ditolak",
+          validasi_tujuan_salin("/tmp/xx", "/tmp/lain/A",
+                                "/tmp/xx/tree-B") is not None)
+    check("V-1 A di dalam workdir/tree-A ditolak",
+          validasi_tujuan_salin("/tmp/xx", "/tmp/xx/tree-A/sub",
+                                "/tmp/xx/tree-B") is not None)
+    check("V-1 A di dalam workdir/tree-B ditolak",
+          validasi_tujuan_salin("/tmp/xx", "/tmp/xx/tree-A",
+                                "/tmp/xx/tree-B/sub") is not None)
+    check("V-1 workdir di luar A/B diterima",
+          validasi_tujuan_salin("/tmp/kerja", "/tmp/xx/tree-A",
+                                "/tmp/xx/tree-B") is None)
+    # V-1 end-to-end: tree minimal yang valid di /tmp/xx/tree-A dan
+    # /tmp/xx/tree-B, workdir /tmp/xx — gerbang harus menolak SEBELUM
+    # menyalin (exit 2, alasan menyebut tabrakan), dan tree tidak
+    # berubah (peta berkas sebelum == sesudah).
+    with tempfile.TemporaryDirectory(prefix="compare-v1-") as _wd:
+        _xx = Path(_wd) / "xx"
+        for _nama in ("tree-A", "tree-B"):
+            _t = _xx / _nama
+            for _rel in CORE_FILES:
+                (_t / _rel).parent.mkdir(parents=True, exist_ok=True)
+                (_t / _rel).write_text("# stub\n", encoding="utf-8")
+            (_t / "calibration" / "cases").mkdir(parents=True,
+                                                 exist_ok=True)
+            (_t / "calibration" / "cases" / "CAL-001.yaml").write_text(
+                "case_id: CAL-001\n", encoding="utf-8")
+        _sebelum = peta_berkas(_xx / "tree-A")
+        _code_v1, _alasan_v1 = jalankan_perbandingan(
+            _xx / "tree-A", _xx / "tree-B", _xx, live=False)
+        check("V-1 e2e A=workdir/tree-A -> exit 2",
+              _code_v1 == 2)
+        check("V-1 e2e alasan menyebut tabrakan tujuan salin",
+              "bertabrakan" in _alasan_v1)
+        check("V-1 e2e tree-A tidak berubah",
+              peta_berkas(_xx / "tree-A") == _sebelum)
+
+    # Vektor V-2: himpunan kasus_hash == himpunan kasus yang dimuat
+    # driver. Driver (run_calibration.load_cases) memuat top-level
+    # calibration/cases/*.yaml saja — bukan rekursif, bukan *.yml.
+    # Tree sementara: 2 berkas .yaml top-level, 1 berkas .yml
+    # top-level, 1 berkas .yaml di subdirektori — hanya 2 yang
+    # pertama boleh dimuat DAN di-hash.
+    sys.path.insert(0, str(HERE))
+    import run_calibration as _rc
+    _kasus_asli = CANVAS / "calibration" / "cases"
+    with tempfile.TemporaryDirectory(prefix="compare-v2-") as _td:
+        _root = Path(_td)
+        _cases = _root / "calibration" / "cases"
+        _cases.mkdir(parents=True)
+        for _nama in ("CAL-001.yaml", "CAL-002.yaml"):
+            shutil.copyfile(_kasus_asli / _nama, _cases / _nama)
+        shutil.copyfile(_kasus_asli / "CAL-003.yaml",
+                        _cases / "CAL-004.yml")
+        (_cases / "sub").mkdir()
+        shutil.copyfile(_kasus_asli / "CAL-003.yaml",
+                        _cases / "sub" / "CAL-999.yaml")
+        _dimuat, _errs = _rc.load_cases(_cases, _rc.load_criteria())
+        assert not _errs, _errs[:3]
+        _himp_dimuat = {c["case_id"] + ".yaml" for c in _dimuat}
+        check("V-2 driver hanya memuat top-level *.yaml",
+              _himp_dimuat == {"CAL-001.yaml", "CAL-002.yaml"})
+        check("V-2 kasus_hash == himpunan kasus driver",
+              set(kasus_hash_dir(_root)) == _himp_dimuat)
+
+    # Vektor T-38: dengan --workdir, main() TIDAK BOLEH membuat
+    # TemporaryDirectory (sebelumnya dibuat sebelum validasi).
+    # Tanpa --workdir, TemporaryDirectory tetap dibuat (kontrol positif).
+    # T-63: path dibangun dari TemporaryDirectory ASLI supaya dijamin
+    # tidak ada — path tetap /tmp/xx/... bisa kebetulan ada (dipakai
+    # juga di vektor unit) dan memicu baterai sungguhan; nama palsu
+    # pun duduk di dalam temp dir asli, bukan /tmp/compare-palsu
+    # yang tak pernah dibersihkan.
+    import io as _io
+    import contextlib as _cl
+    _argv_lama = sys.argv
+    _td_lama = tempfile.TemporaryDirectory
+    _dibuat = []
+    _wd38 = None
+    try:
+        _wd38 = tempfile.TemporaryDirectory(prefix="compare-t38-")
+        _a38 = Path(_wd38.name) / "tree-A"
+        _b38 = Path(_wd38.name) / "tree-B"
+        _kerja38 = Path(_wd38.name) / "kerja"
+        _palsu38 = Path(_wd38.name) / "compare-palsu"
+
+        class _TdPalsu:
+            def __init__(self, *a, **k):
+                _dibuat.append(1)
+                self.name = str(_palsu38)
+
+            def cleanup(self):
+                pass
+
+        tempfile.TemporaryDirectory = _TdPalsu
+        sys.argv = ["compare_harness.py", "--a", str(_a38),
+                    "--b", str(_b38), "--workdir", str(_kerja38)]
+        _buf_out, _buf_err = _io.StringIO(), _io.StringIO()
+        with _cl.redirect_stdout(_buf_out), _cl.redirect_stderr(_buf_err):
+            _code38 = main()
+        check("T-38 main() dengan --workdir berakhir exit 2 (tree tak ada)",
+              _code38 == 2)
+        check("T-38 main() dengan --workdir tidak membuat TemporaryDirectory",
+              _dibuat == [])
+        sys.argv = ["compare_harness.py", "--a", str(_a38),
+                    "--b", str(_b38)]
+        _buf_out, _buf_err = _io.StringIO(), _io.StringIO()
+        with _cl.redirect_stdout(_buf_out), _cl.redirect_stderr(_buf_err):
+            _code38b = main()
+        check("T-38 main() tanpa --workdir tetap membuat TemporaryDirectory",
+              len(_dibuat) == 1 and _code38b == 2)
+    finally:
+        tempfile.TemporaryDirectory = _td_lama
+        sys.argv = _argv_lama
+        if _wd38 is not None:
+            _wd38.cleanup()
+    check("T-63 monkeypatch TemporaryDirectory dikembalikan",
+          tempfile.TemporaryDirectory is _td_lama)
+    check("T-63 sys.argv dikembalikan",
+          sys.argv is _argv_lama)
+
+    # Vektor T-62: TMPDIR di dalam A/B -> main() tanpa --workdir
+    # menolak SEBELUM membuat TemporaryDirectory (exit 2, 0 direktori
+    # dibuat). Tanpa perbaikan ini temp dir default dibuat dulu lalu
+    # baru ditolak — satu direktori kosong sempat tertulis di dalam
+    # tree yang diukur.
+    # T-65: pesan penolakan cabang default kini menyebut direktori temp
+    # default (TMPDIR) + saran --workdir — vektor mengunci frasa baru
+    # itu (bukan sekadar kata "--workdir" seperti dulu, yang dicatat
+    # EGM sebagai kerapuhan tes).
+    _argv_lama62 = sys.argv
+    _tempdir_lama62 = tempfile.tempdir
+    try:
+        with tempfile.TemporaryDirectory(prefix="compare-t62-") as _wd62:
+            _a62 = Path(_wd62) / "A"
+            _a62.mkdir()
+            _tmp62 = _a62 / "tmp"
+            _tmp62.mkdir()
+            _b62 = Path(_wd62) / "B"
+            _b62.mkdir()
+            tempfile.tempdir = str(_tmp62)
+            _sebelum62 = {p.name for p in _tmp62.iterdir()}
+            sys.argv = ["compare_harness.py", "--a", str(_a62),
+                        "--b", str(_b62)]
+            _buf_out, _buf_err = _io.StringIO(), _io.StringIO()
+            with _cl.redirect_stdout(_buf_out), _cl.redirect_stderr(_buf_err):
+                _code62 = main()
+            check("T-62 TMPDIR di dalam A -> exit 2",
+                  _code62 == 2)
+            check("T-62 tidak ada direktori dibuat di TMPDIR",
+                  {p.name for p in _tmp62.iterdir()} == _sebelum62)
+            check("T-65 pesan menyebut direktori temp default (TMPDIR)",
+                  "TMPDIR" in _buf_err.getvalue()
+                  and "temp default" in _buf_err.getvalue())
+            check("T-65 pesan menyarankan --workdir di luar A/B",
+                  "beri --workdir di luar A dan B" in _buf_err.getvalue())
+            check("T-65 pesan tidak menuduh user memberi --workdir",
+                  "--workdir '" not in _buf_err.getvalue())
+    finally:
+        tempfile.tempdir = _tempdir_lama62
+        sys.argv = _argv_lama62
+    check("T-63 tempfile.tempdir dikembalikan",
+          tempfile.tempdir is _tempdir_lama62)
 
     # Live tanpa backend -> gagal eksplisit.
     ok_live, alasan_live = cek_live()
@@ -706,14 +1886,17 @@ def self_test():
           ok_live is False and "tidak ada" in alasan_live)
 
     print(f"self-test: OK (compare_harness: {len(checks)} pemeriksaan — "
-          f"aturan putusan, kanvas vs kanvas, kanvas vs non-harness, live)")
+          f"aturan putusan, kanvas vs kanvas, kanvas vs non-harness, "
+          f"vektor T-28/T-30/T-34/T-29, F-C2-1/F-C2-2, T-37, V-1, V-2, "
+          f"T-38, T-60, T-61, T-62, T-63, T-64, T-65, T-67, T-68, T-69, live)")
     return 0
 
 
-def jalankan_perbandingan(a_dir, b_dir, workdir, live=False):
+def jalankan_perbandingan(a_dir, b_dir, workdir, live=False, terima=None):
     """Jalankan satu perbandingan penuh. Kembalikan (exit_code, laporan
     atau alasan). Dipakai main() dan self_test()."""
     t0 = time.perf_counter()
+    terima = terima or {}
     label_a = Path(a_dir).resolve().name
     label_b = Path(b_dir).resolve().name
     ok_a, hilang_a = validasi_tree(a_dir)
@@ -729,15 +1912,22 @@ def jalankan_perbandingan(a_dir, b_dir, workdir, live=False):
         ok_live, alasan_live = cek_live()
         if not ok_live:
             return 2, "TIDAK DAPAT DIBANDINGKAN: " + alasan_live
+    # V-1: tujuan salin (workdir/tree-A, workdir/tree-B) tidak boleh
+    # bertabrakan dengan tree A/B — dicek di sini (bukan hanya di
+    # main) supaya pemanggil langsung jalankan_perbandingan pun aman.
+    err_salin = validasi_tujuan_salin(workdir, a_dir, b_dir)
+    if err_salin:
+        return 2, "TIDAK DAPAT DIBANDINGKAN: " + err_salin
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     ha = ukur_versi("A", a_dir, workdir)
     hb = ukur_versi("B", b_dir, workdir)
-    baris, info = bandingkan(ha, hb)
+    baris, info = bandingkan(ha, hb, terima=terima)
     put, exit_code = putusan(baris)
     perintah = " ".join(sys.argv)
     laporan = bangun_laporan(label_a, label_b, ha, hb, baris, info, put,
-                             exit_code, perintah, time.perf_counter() - t0)
+                             exit_code, perintah, time.perf_counter() - t0,
+                             terima=terima)
     return exit_code, laporan
 
 
@@ -753,7 +1943,15 @@ def main():
     ap.add_argument("--b", help="direktori tree versi B")
     ap.add_argument("--out", help="berkas laporan markdown "
                                   "(default: comparison-<A>-vs-<B>.md di "
-                                  "direktori kerja saat ini + stdout)")
+                                  "induk direktori kerja sementara, di luar "
+                                  "A dan B; --out di dalam A/B ditolak)")
+    ap.add_argument("--terima", action="append", default=[],
+                    metavar='"<metrik>=<nilai>"',
+                    help="terima penurunan yang disengaja pada satu metrik "
+                         "gerbang (boleh diulang). Nilai harus sama persis "
+                         "dengan nilai B; dicatat di laporan. Contoh: "
+                         "--terima \"self-test run_judge.py "
+                         "(pemeriksaan)=117\"")
     ap.add_argument("--live", action="store_true",
                     help="coba penilaian judge nyata (gagal eksplisit bila "
                          "tidak ada backend judge otomatis)")
@@ -765,22 +1963,66 @@ def main():
         return self_test()
     if not args.a or not args.b:
         ap.error("--a dan --b wajib (atau --self-test)")
+    try:
+        terima = _urai_terima(args.terima)
+    except ValueError as exc:
+        ap.error(str(exc))
     label_a = Path(args.a).resolve().name
     label_b = Path(args.b).resolve().name
-    tmp = tempfile.TemporaryDirectory(prefix="compare-harness-")
+    # T-38: validasi dulu, baru buat temp dir — dan hanya bila --workdir
+    # tidak diberikan.
+    # T-62: cabang default (tanpa --workdir) juga tidak boleh menyentuh
+    # A/B — TemporaryDirectory() default dibuat di tempfile.gettempdir(),
+    # jadi validasi gettempdir() terhadap A/B HARUS berjalan SEBELUM
+    # temp dir dibuat. Sebelum perbaikan ini, temp dir dibuat dulu lalu
+    # baru ditolak oleh validasi_workdir — satu direktori kosong sempat
+    # dibuat di dalam A bila A/B adalah /tmp (atau TMPDIR di dalam A/B).
+    # Inilah nuansa (a) dari re-validasi #1 yang dulu dicatat EGM.
+    # T-65: pesan penolakan cabang default menyebut TMPDIR (default=True)
+    # — user tidak memberi --workdir di cabang ini.
+    tmp = None
     try:
-        workdir = Path(args.workdir) if args.workdir else Path(tmp.name)
+        if args.workdir:
+            workdir = Path(args.workdir)
+        else:
+            err_tmp = validasi_workdir(Path(tempfile.gettempdir()),
+                                       args.a, args.b, default=True)
+            if err_tmp:
+                print(err_tmp, file=sys.stderr)
+                return 2
+            tmp = tempfile.TemporaryDirectory(prefix="compare-harness-")
+            workdir = Path(tmp.name)
+        # F-C2-2: --workdir di dalam A/B DITOLAK seperti --out (T-29),
+        # SEBELUM baterai berjalan — tanpa ini salin_tree menulis salinan
+        # penuh ke dalam tree yang diukur (dan A == B bisa rekursi).
+        # Validasi berlaku juga untuk workdir default (temp dir): bila
+        # A atau B adalah /tmp, workdir default tetap ditolak.
+        # (T-65: default=True bila workdir bukan pemberian user, supaya
+        # pesan tetap menyebut TMPDIR bila jalur ini sempat terpicu.)
+        err_wd = validasi_workdir(workdir, args.a, args.b,
+                                  default=not args.workdir)
+        if err_wd:
+            print(err_wd, file=sys.stderr)
+            return 2
+        # T-29: default --out di INDUK workdir (di luar A dan B), dan
+        # --out apa pun yang berada di dalam A/B ditolak SEBELUM baterai
+        # berjalan (supaya laporan tidak pernah tertulis ke tree).
+        out_path = (Path(args.out) if args.out
+                    else workdir.parent / _nama_berkas_default(label_a, label_b))
+        err_out = validasi_out(out_path, args.a, args.b)
+        if err_out:
+            print(err_out, file=sys.stderr)
+            return 2
         code, hasil = jalankan_perbandingan(args.a, args.b, workdir,
-                                            live=args.live)
+                                            live=args.live, terima=terima)
     finally:
-        if not args.workdir:
+        if tmp is not None:
             tmp.cleanup()
     if code == 2 and not hasil.startswith("#"):
         # TIDAK DAPAT DIBANDINGKAN — alasan, bukan laporan.
         print(hasil, file=sys.stderr)
         print("Putusan: TIDAK DAPAT DIBANDINGKAN (exit 2)")
         return 2
-    out_path = Path(args.out) if args.out else Path(_nama_berkas_default(label_a, label_b))
     out_path.write_text(hasil, encoding="utf-8")
     print(hasil)
     print(f"\nLaporan ditulis: {out_path}")

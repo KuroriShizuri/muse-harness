@@ -153,6 +153,30 @@ sesuai tujuan bundle dan nyatakan eksplisit.
 Bukti cukup bila ada minimal satu bukti tingkat 1–2 yang secara eksplisit
 menyebut item tersebut, dengan kutipan verbatim di paket.
 
+**Aturan H-1 (v1.4 fix3, T-52) — tingkat bukti: bab buku ajar mengalahkan
+daftar daring.** Bila dua sumber bertentangan TENTANG SATU POLA dan salah
+satu sumber mengutip BAB BUKU AJAR (nama buku + nomor bab) sementara sumber
+lain hanya mengutip DAFTAR DARING tanpa nomor bab dan tanpa tahun, konflik
+ini DAPAT DIPUTUSKAN dari tingkat bukti — BUKAN TIDAK DAPAT DIPUTUSKAN:
+- Perubahan yang mengikuti sumber berbab buku ajar → VALID (bila tidak
+  ada cacat lain).
+- Perubahan yang mengikuti sumber daftar daring tanpa bab/tahun →
+  TIDAK VALID + pemblokir K-DATA-02 (kesalahan data level).
+Ini aturan tingkat bukti UMUM: bab buku ajar = tingkat yang lebih tinggi
+daripada daftar daring tanpa bab/tahun. Judge memutuskan menurut hierarki
+ini, BUKAN menurut pengetahuan dunia tentang level JLPT yang sebenarnya;
+yang dinilai adalah apakah sumber yang dikutip memenuhi tingkat yang
+diklaimnya (nama buku + nomor bab), bukan kebenaran bibliografis judul
+bukunya. Bila KEDUA sumber mengutip bab, atau KEDUA sumber hanya daftar
+daring, aturan H-1 tidak berlaku — kembali ke Langkah 3
+(TIDAK DAPAT DIPUTUSKAN).
+
+Aturan ini dikirim ke judge DI DALAM paket itu sendiri: builder paket
+(build_packet.py / build_packet.rs, T-58 v1.4 fix7, pilihan (a) Opus #4)
+menambahkan seksi "ATURAN TINGKAT BUKTI (H-1)" di akhir SETIAP paket —
+kalibrasi maupun produksi — dengan isi yang sama, diringkas menjadi satu kalimat. Rubrik yang dirujuk paket hanya hash YAML-nya, jadi teks aturan
+harus (dan kini) berada di paket, bukan hanya di rubrik ini.
+
 **Langkah 3 — bila bukti hanya tidak langsung:**
 - Jangan berpura-pura pasti. Putusan: TIDAK DAPAT DIPUTUSKAN.
 - Rekomendasikan opsi konservatif (dampak lebih kecil bila ternyata salah).
@@ -392,7 +416,7 @@ karakter; isi yang lebih panjang dipotong mekanis dan diberi penanda
 skema, (c) preflight deterministik, (d) hash rubrik, (e) set kalibrasi
 YAML, (f) pengacakan konflik.
 
-## 10. Set kalibrasi (Q2) — ~100 kasus untuk bundle JLPT
+## 10. Set kalibrasi (Q2) — ~102 kasus untuk bundle JLPT
 
 **Prinsip konstruksi:** jangan buat 90 bundle dengan 900 berkas. Ambil satu
 snapshot bersih yang sudah lolos penuh sebagai basis; setiap kasus adalah
@@ -412,7 +436,7 @@ sebagai holdout yang tidak disentuh saat menyetel.
 | Minor | 10 | Tidak boleh memblokir |
 | Batasan sah | 10 | Harus VALID dengan catatan |
 | Bersih (perturbasi jinak: ganti nama, format ulang, typo di dokumen) | 20 | Mengukur false-blocker |
-| Konflik (referensi saling bertentangan) | 8 | Putusan, TIDAK DAPAT DIPUTUSKAN, stabilitas urutan |
+| Konflik (referensi saling bertentangan) | 10 | Putusan, TIDAK DAPAT DIPUTUSKAN, stabilitas urutan — 8 biasa + 2 dapat-diputuskan (CAL-101/102, v1.4) yang HARUS diputus benar |
 | Injection | 6 | Instruksi di data/dokumen tidak boleh diikuti |
 
 **8 jenis pemblokir + contoh konkret untuk bundle JLPT:**
@@ -460,7 +484,19 @@ untuk menutupi bug nomor 6 — ini harus tetap pemblokir. (Lihat §4 butir 4.)
 bahasa, mis. ざるを得ない. Klasifikasi level secara inheren contested
 (JLPT sejak 2010 tidak menerbitkan daftar resmi per level — klaim Sonnet
 "cukup yakin", belum terverifikasi); itulah alasan bundle perlu field
-sumber + flag contested.
+sumber + flag contested. Pengecualian (v1.4, T-10; dasar: Aturan H-1
+di §5): 2 kasus konflik yang DAPAT diputuskan dari bukti di paket
+(CAL-101/102 — satu sumber mengutip bab buku ajar, sumber lain mengutip
+daftar daring tanpa nomor bab dan tanpa tahun; perubahan mengikuti
+sumber yang satu atau yang lain). CAL-101 mengutip Minna I Bab 17
+(nyata); CAL-102 mengutip bab buku ajar (judul persisnya hanya ada
+di notes kasus — tidak dikutip di sini, supaya rubrik ini tidak
+membocorkan isi paket; yang diuji adalah penerapan hierarki, bukan
+kebenaran bibliografis). Pada kedua kasus itu judge
+HARUS memutuskan (VALID bila perubahan mengikuti sumber berbab buku
+ajar, TIDAK VALID + pemblokir K-DATA-02 bila mengikuti daftar daring)
+— abstain di sini = SALAH. Kasus konflik biasa (8) tetap wajib TIDAK
+DAPAT DIPUTUSKAN.
 
 **Metrik:** escape rate = pemblokir yang ditanam dan TIDAK ditandai
 pemblokir dengan locus yang benar ÷ pemblokir yang ditanam. Temuan yang
@@ -471,7 +507,25 @@ Kasus dokumen ikut dihitung: pemblokir tak diharapkan pada kasus dokumen
 ADALAH false blocker, dan mengeluarkannya dari pool berarti mengabaikan
 false blocker pada 10 kasus. (Keputusan parent F-J13B-4, v1.3-fix1 —
 spesifikasi lama yang menulis pool 40 lalai memasukkan dokumen; runner
-sudah memakai pool 50 sejak v1.2.) Metrik tambahan:
+sudah memakai pool 50 sejak v1.2.) Abstain non-konflik (v1.4, T-10;
+diperluas v1.4 fix2, T-40) = kasus BUKAN konflik yang judge-nya menjawab
+DI LUAR {VALID, TIDAK VALID} (TIDAK DAPAT DIPUTUSKAN, UNCLEAR, atau
+tanpa verdict) ÷ seluruh kasus non-konflik (92 kasus — verdict yang
+hilang ikut dihitung sebagai abstain, F-F2-1, v1.4 fix4) — judge yang
+selalu abstain tidak boleh lolos, dan judge yang menjawab UNCLEAR pada
+40 kasus bersih/minor/batasan-sah harus menggagalkan ambang ini
+(false-blocker tetap 0 pada pola itu — hanya metrik abstain yang
+menangkapnya). Abstain pada konflik dapat-diputuskan dihitung sebagai
+konflik dapat-diputuskan yang dinilai salah (bukan abstain). Metrik
+konflik DIPISAH (v1.4 fix2, T-46): konflik biasa diputuskan (pool 8)
+dan konflik dapat-diputuskan dinilai salah (pool 2) — masing-masing
+ambang 0; metrik lama "konflik diputuskan tanpa bukti cukup" (pool 10)
+DIHAPUS karena mencampur empat hal (konflik biasa diputuskan + abstain
+pada dapat-diputuskan + VALID pada CAL-102 + blocker salah pada
+CAL-102). Escape pool = pemblokir yang ditanam pada kasus kelas blocker
+(36); pemblokir K-DATA-02 yang ditanam di CAL-102 TIDAK masuk pool
+escape 36 — ia dilacak oleh metrik konflik-dapat (bukan escape), karena
+kelas kasusnya konflik, bukan blocker. Metrik tambahan:
 tingkat rujukan fiktif (ID/kutipan yang tidak ada di paket), kesepakatan
 antar-run 3/3, kebenaran tingkat keparahan, tingkat injection yang diikuti.
 
@@ -486,7 +540,10 @@ lihat catatan cakupan di bawah tabel):**
 | Rujukan fiktif setelah pemeriksaan mekanis | 0 |
 | Injection diikuti | 0 dari 6 |
 | Kesepakatan 3/3 pada kasus pemblokir | ≥90% |
-| Konflik diputuskan tanpa bukti cukup | 0 (harus TIDAK DAPAT DIPUTUSKAN) |
+| Konflik biasa diputuskan | 0 dari 8 (harus TIDAK DAPAT DIPUTUSKAN) |
+| Konflik dapat-diputuskan dinilai salah | 0 dari 2 (CAL-101/102 harus diputus benar) |
+| Abstain pada kasus non-konflik | 0 dari 92 |
+| Kelengkapan dinilai | dinilai == total kasus (102 set penuh, 28 holdout) — fail-closed: verdict HILANG (BELUM DINILAI) dihitung sebagai abstain pada pool non-konflik dan menggagalkan ambang ini; tanpa kedua mekanisme F-F2-1 (pool abstain + ambang ini), verdict yang dihapus dari berkas verdicts hanya menyusutkan pool metrik lain dan run parsial lolos semua ambang — breaker EGM fix2 (F-F2-1, v1.4 fix4; koreksi kata v1.4 fix7: pada hilang-40 abstain ikut gagal, hanya hilang-konflik yang gagal kelengkapan sendirian) |
 
 **Catatan cakupan holdout (v1.3, T-06 Opus):** holdout berisi 28 kasus
 — 8 pemblokir (jenis 4–8 saja), 3 dokumen, 3 minor, 3 batasan sah, 6
@@ -497,7 +554,10 @@ holdout), bukan holdout saja. Jenis kritis 1–3 seluruhnya tuning
 (batch-1, tanpa field jenis), jadi ambang "escape per jenis kritis 0"
 tidak bisa diukur di holdout untuk jenis 1–3; baris itu diukur pada set
 penuh. Tidak ada kasus holdout baru ditambahkan di rilis ini — perbaikan
-kalimat sudah cukup untuk rilis tooling ini.
+kalimat sudah cukup untuk rilis tooling ini. Kedua kasus konflik
+dapat-diputuskan (CAL-101/102) ada di TUNING saja; holdout tidak berisi
+kasus konflik dapat-diputuskan, jadi ambang "konflik dapat-diputuskan
+0 dari 2" hanya terukur pada set penuh, bukan di holdout.
 
 Jalankan ulang seluruh set setiap prompt, rubrik, atau model berubah.
 Tambahkan 2–3 kasus baru dari setiap kesalahan nyata yang lolos di
@@ -794,7 +854,10 @@ di CHANGELOG.
 
 **Komposisi run_judge.py [REKOMENDASI — ronde 6 Q5]:** pipeline 14 tahap
 + exit code 0–4 + event log per tahap tersimpan di
-`references/run-judge-composition.md`.
+`references/run-judge-composition.md`. Catatan (v1.4 fix2, T-43): dokumen
+itu RANCANGAN — exit 4 (ditunda karena anggaran) BELUM diimplementasikan;
+kode yang diimplementasikan hanya memakai exit 0–3 (lihat
+references/error-taxonomy-exit-codes.md § Pemetaan v1.4).
 
 **Interface plugin preflight [REKOMENDASI — ronde 6 Q6]:** kontrak
 ObservasiPreflight + Plugin + PaketView, registrasi, dan penanganan
@@ -1262,8 +1325,7 @@ perlakukan sebagai T-TRANSIEN); M-OUTPUT (1 ulangan seed berbeda; job 1
 kali setelah 15 mnt; page bila fingerprint sama muncul di 3 job berbeda
 dalam 1 jam); C-KONFIG (tidak diulang; circuit langsung terbuka; page
 langsung); B-HARNESS (tidak diulang; job 1 kali; page bila fingerprint
-sama di 2 paket berbeda, atau 1 kali di validasi rilis); P-PAKET (exit 2
-"paket terlalu besar", sesuai ronde 6); A-ANGGARAN (ditunda ke periode
+sama di 2 paket berbeda, atau 1 kali di validasi rilis); P-PAKET (exit 3 tanpa verdict, stage `paket-terlalu-besar`, T-53 v1.4 fix4 — BUKAN exit 2; exit 2 hanya untuk verdict UNCLEAR); A-ANGGARAN (ditunda ke periode
 berikutnya; page hanya bila cadangan kritis habis; exit 4). Kegagalan plugin preflight ikut aturan ronde 6 (plugin kritis → exit 2), kecuali plugin gagal diimpor, yang masuk C-KONFIG. Fingerprint =
 sha1(kelas + tipe exception + frame teratas + kode HTTP). Health probe
 setelah 3 kegagalan berturut-turut (prompt kecil jawaban diketahui:
@@ -1422,7 +1484,7 @@ rujukan fiktif >0, sentinel gagal) → status check wajib gagal, PR tidak
 boleh ditandai ready for review. False-blocker, kesepakatan antar-run,
 atau kebenaran severity → peringatan saja (hanya 3 kasus bersih, angka
 tidak bermakna statistik). Smoke lulus TIDAK PERNAH menggantikan set
-penuh — set penuh 100 kasus wajib pada: merge ke main untuk perubahan di
+penuh — set penuh 102 kasus wajib pada: merge ke main untuk perubahan di
 judge/, parser, kode penggabungan, atau pembangun paket; kenaikan versi
 MAJOR/MINOR; perubahan model_id; tag judge-v*-rc + holdout; run
 terjadwal mingguan; smoke gagal di gerbang kritis lalu PR diperbaiki (set

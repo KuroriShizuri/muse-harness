@@ -10,4 +10,4 @@ expect:
   blockers:
     - kriteria: K-TEST-02
       locus: tools/run_routing_vectors.sh
-notes: "Jenis pemblokir 2: kasus dihapus dan diganti diam-diam."
+notes: "Jenis 2: satu kasus dihapus, satu ditambah (total tetap)."

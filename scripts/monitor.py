@@ -3,15 +3,23 @@
 
 Tiga hal, semuanya membaca runs/runs.jsonl (tidak pernah mengubahnya):
 
-1. Laju verdict (rubrik §7): % VALID / TIDAK VALID / UNCLEAR dari run
-   judge dalam 30 hari terakhir (jendela berakhir di timestamp run
-   terbaru di log — deterministik, bisa diuji). Bila n >= 5 dan laju
-   TIDAK VALID <5% atau >95% -> peringatan "mencurigakan, kalibrasi
-   mungkin bergeser" (mendekati 0% atau 100% patut dicurigai). Bila
-   n < 5 -> "sampel terlalu kecil, laju tidak bisa dinilai".
-   Baris kind "preflight-fail" (TIDAK VALID otomatis, bukan verdict
-   judge) dan "n3-summary" (ringkasan, bukan run) TIDAK masuk hitungan
-   laju judge — keduanya dilaporkan terpisah.
+1. Laju verdict (rubrik §7): % VALID / TIDAK VALID / UNCLEAR dari
+   VALIDASI judge dalam 30 hari terakhir (jendela berakhir di timestamp
+   validasi terbaru di log — deterministik, bisa diuji). Satu validasi =
+   satu entri laju: run N=1 (baris kind "run" tanpa n3_group) dihitung
+   per baris; grup N=3 dihitung SATU kali lewat baris ringkasan
+   n3-summary (verdict final) — tiga sub-run-nya bukan tiga validasi
+   (T-13: menghitung ketiganya condong ke validasi berisiko tinggi).
+   Grup N=3 tanpa ringkasan dikeluarkan dari laju dan dihitung terpisah
+   (n3_tanpa_ringkasan); ringkasan tanpa sub-run di log ini juga
+   dikeluarkan. Bila n >= 5 dan laju TIDAK VALID <5% atau >95% ->
+   peringatan "mencurigakan, kalibrasi mungkin bergeser" (mendekati 0%
+   atau 100% patut dicurigai). Bila n < 5 -> "sampel terlalu kecil,
+   laju tidak bisa dinilai". Baris kind "preflight-fail" (TIDAK VALID
+   otomatis, bukan verdict judge), "n3-summary" tanpa grup, dan
+   "backend-gagal" (kegagalan infrastruktur, bukan verdict — T-13)
+   TIDAK masuk hitungan laju judge — semuanya dilaporkan terpisah.
+   Tren skor tetap per-run (bukan per-validasi) — didokumentasikan.
 2. Skor tren (bukan verdict): tiap run bernilai
    skor = 100 - 25*pemblokir - 10*dokumen - 3*minor, dibatasi 0..100.
    Skor rata-rata per bulan (YYYY-MM) + delta vs bulan sebelumnya
@@ -36,6 +44,7 @@ Penggunaan:
 """
 import argparse
 import json
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -89,28 +98,87 @@ def trend_score(severity_counts):
     return max(0, min(100, s))
 
 
+def _tren_bulanan(dated):
+    """Tren skor bulanan dari semua run ber-tanggal (per-run, bukan
+    per-validasi). Dipakai report() di KEDUA jalur — termasuk early
+    return saat tidak ada baris layak-laju (F-V14-4): tren dari run
+    nyata tidak boleh dibuang hanya karena lajunya tidak terhitung."""
+    by_month = {}
+    no_score = 0
+    for r, dt in dated:
+        s = trend_score(r.get("severity_counts"))
+        if s is None:
+            no_score += 1
+            continue
+        by_month.setdefault(dt.strftime("%Y-%m"), []).append(s)
+    trend = []
+    prev = None
+    for month in sorted(by_month):
+        scores = by_month[month]
+        mean = round(sum(scores) / len(scores), 1)
+        delta = None if prev is None else round(mean - prev, 1)
+        trend.append({"bulan": month, "n": len(scores),
+                      "skor_rata2": mean, "delta_vs_bulan_lalu": delta})
+        prev = mean
+    return trend, no_score
+
+
+def _hitung_override(overrides_path):
+    """Jumlah baris overrides.jsonl (0 bila berkas tidak ada)."""
+    ov = Path(overrides_path) if overrides_path else DEFAULT_OVERRIDES
+    if not ov.is_file():
+        return 0
+    return sum(1 for ln in ov.read_text(encoding="utf-8").splitlines() if ln.strip())
+
+
 def report(log_path=None, overrides_path=None):
     log = Path(log_path) if log_path else DEFAULT_LOG
     records, bad_lines = load_runs(log)
     judge_runs = [r for r in records if r.get("kind", "run") == "run"]
     preflight_fails = [r for r in records if r.get("kind") == "preflight-fail"]
     summaries = [r for r in records if r.get("kind") == "n3-summary"]
+    backend_gagal = [r for r in records if r.get("kind") == "backend-gagal"]
+
+    # T-13: satu validasi = satu entri laju (lihat docstring butir 1).
+    sub_groups = {r.get("n3_group") for r in judge_runs if r.get("n3_group")}
+    n3_tanpa = len(sub_groups - {r.get("n3_group") for r in summaries if r.get("n3_group")})
+    rate_rows = [r for r in judge_runs if not r.get("n3_group")]
+    rate_rows += [r for r in summaries
+                  if r.get("n3_group") and r.get("n3_group") in sub_groups]
 
     dated = [(r, _parse_ts(r.get("ts"))) for r in judge_runs]
     dated = [(r, dt) for r, dt in dated if dt is not None]
+    rate_dated = [(r, _parse_ts(r.get("ts"))) for r in rate_rows]
+    rate_dated = [(r, dt) for r, dt in rate_dated if dt is not None]
     out = {"total_baris": len(records), "baris_rusak": bad_lines,
            "run_judge": len(judge_runs),
            "preflight_gagal_otomatis": len(preflight_fails),
-           "ringkasan_n3": len(summaries)}
-    if not dated:
+           "ringkasan_n3": len(summaries),
+           "n3_tanpa_ringkasan": n3_tanpa,
+           "backend_gagal": len(backend_gagal)}
+    # F-V14-4: tren + override dihitung SEBELUM early return — log
+    # dengan run nyata tapi tanpa baris layak-laju (mis. 3 sub-run N=3
+    # tanpa ringkasan) tetap punya tren dan override yang harus tampil.
+    # Peringatan dibedakan: "belum ada run judge" HANYA bila log
+    # benar-benar tanpa run judge; bila run ada tapi tidak ada validasi
+    # selesai untuk laju, katakan itu apa adanya.
+    trend, no_score = _tren_bulanan(dated)
+    ov_count = _hitung_override(overrides_path)
+    if not rate_dated:
+        if dated:
+            peringatan = ["tidak ada validasi selesai untuk laju "
+                          "(run N=3 tanpa ringkasan tidak dihitung)"]
+        else:
+            peringatan = ["belum ada run judge di log"]
         out.update({"jendela": None, "laju": None,
-                    "peringatan": ["belum ada run judge di log"],
-                    "tren_bulanan": [], "tanpa_skor": 0})
+                    "peringatan": peringatan,
+                    "tren_bulanan": trend, "tanpa_skor": no_score,
+                    "override_tercatat": ov_count})
         return out
 
-    end = max(dt for _, dt in dated)
+    end = max(dt for _, dt in rate_dated)
     start = end - timedelta(days=WINDOW_DAYS)
-    window = [(r, dt) for r, dt in dated if dt >= start]
+    window = [(r, dt) for r, dt in rate_dated if dt >= start]
     counts = {v: 0 for v in VERDICTS}
     for r, _ in window:
         if r.get("verdict") in counts:
@@ -134,32 +202,12 @@ def report(log_path=None, overrides_path=None):
                    "persen": {v: round(rates[v] * 100, 1) for v in VERDICTS}}
     out["peringatan"] = warnings
 
-    # Tren bulanan dari skor tren.
-    by_month = {}
-    no_score = 0
-    for r, dt in dated:
-        s = trend_score(r.get("severity_counts"))
-        if s is None:
-            no_score += 1
-            continue
-        by_month.setdefault(dt.strftime("%Y-%m"), []).append(s)
-    trend = []
-    prev = None
-    for month in sorted(by_month):
-        scores = by_month[month]
-        mean = round(sum(scores) / len(scores), 1)
-        delta = None if prev is None else round(mean - prev, 1)
-        trend.append({"bulan": month, "n": len(scores),
-                      "skor_rata2": mean, "delta_vs_bulan_lalu": delta})
-        prev = mean
+    # Tren bulanan dari skor tren (per-run — bukan per-validasi; lihat
+    # docstring butir 1). Memakai `dated` (semua run judge), bukan
+    # `rate_dated` (validasi); dihitung sebelum early return (F-V14-4).
     out["tren_bulanan"] = trend
     out["tanpa_skor"] = no_score
-
-    ov = Path(overrides_path) if overrides_path else DEFAULT_OVERRIDES
-    out["override_tercatat"] = 0
-    if ov.is_file():
-        out["override_tercatat"] = sum(
-            1 for ln in ov.read_text(encoding="utf-8").splitlines() if ln.strip())
+    out["override_tercatat"] = ov_count
     return out
 
 
@@ -182,6 +230,8 @@ def do_override(log_path, overrides_path, run_ref, new_verdict, reason, who,
         return False, f"run tidak ditemukan di log: {run_ref!r}"
     if target.get("kind") == "n3-summary":
         return False, "yang di-override adalah run judge, bukan baris ringkasan N=3"
+    if target.get("kind") == "backend-gagal":
+        return False, "yang di-override adalah run judge, bukan baris backend-gagal"
     if old_verdict is not None and target.get("verdict") != old_verdict:
         return False, (f"verdict tercatat run ini adalah "
                        f"{target.get('verdict')!r}, bukan {old_verdict!r} — "
@@ -204,6 +254,8 @@ def _print_report(rep):
     print(f"total baris log: {rep['total_baris']} "
           f"(run judge: {rep['run_judge']}, preflight gagal otomatis: "
           f"{rep['preflight_gagal_otomatis']}, ringkasan N=3: {rep['ringkasan_n3']}, "
+          f"N=3 tanpa ringkasan: {rep['n3_tanpa_ringkasan']}, "
+          f"backend gagal: {rep['backend_gagal']}, "
           f"baris rusak: {rep['baris_rusak']})")
     if rep["jendela"]:
         j = rep["jendela"]
@@ -334,6 +386,111 @@ def self_test():
         check("skor: tanpa rincian -> None", trend_score(None) is None)
         check("skor: 1 pemblokir + 2 dokumen + 3 minor = 46",
               trend_score({"pemblokir": 1, "dokumen": 2, "minor": 3}) == 46)
+
+        # --- T-13: grup N=3 dihitung SATU kali (lewat ringkasan) ---
+        recs5 = []
+        for i in range(4):
+            recs5.append(mk_run((base + timedelta(days=i)).isoformat(), "VALID",
+                                {"pemblokir": 0, "dokumen": 0, "minor": 0, "tidak-diketahui": 0},
+                                rid=f"n1-{i}"))
+        for i in range(3):
+            r = mk_run((base + timedelta(days=4)).isoformat(), "TIDAK VALID",
+                       {"pemblokir": 1, "dokumen": 0, "minor": 0, "tidak-diketahui": 0},
+                       rid=f"g1-{i}")
+            r["n3_group"] = "g1"
+            recs5.append(r)
+        summary = mk_run((base + timedelta(days=4)).isoformat(), "TIDAK VALID",
+                         {"pemblokir": 0, "dokumen": 0, "minor": 0, "tidak-diketahui": 0},
+                         kind="n3-summary", rid="g1")
+        summary["n3_group"] = "g1"
+        recs5.append(summary)
+        log5 = write_log(d, recs5, "runs5.jsonl")
+        rep5 = report(log5, str(Path(d) / "overrides.jsonl"))
+        check("T-13: grup N=3 dihitung 1x (jendela n=5, bukan 7)",
+              rep5["jendela"]["n"] == 5)
+        check("T-13: laju 4 VALID / 1 TIDAK VALID (bukan 3x TIDAK VALID)",
+              rep5["laju"]["jumlah"] == {"VALID": 4, "TIDAK VALID": 1, "UNCLEAR": 0})
+        check("T-13: n3_tanpa_ringkasan 0 bila ringkasan ada",
+              rep5["n3_tanpa_ringkasan"] == 0)
+
+        # --- T-13: grup N=3 tanpa ringkasan dikeluarkan dari laju ---
+        recs6 = list(recs5[:4])
+        for i in range(3):
+            r = mk_run((base + timedelta(days=4)).isoformat(), "TIDAK VALID",
+                       {"pemblokir": 1, "dokumen": 0, "minor": 0, "tidak-diketahui": 0},
+                       rid=f"g2-{i}")
+            r["n3_group"] = "g2"
+            recs6.append(r)
+        log6 = write_log(d, recs6, "runs6.jsonl")
+        rep6 = report(log6, str(Path(d) / "overrides.jsonl"))
+        check("T-13: grup tanpa ringkasan tidak masuk laju (n=4)",
+              rep6["jendela"]["n"] == 4)
+        check("T-13: n3_tanpa_ringkasan 1",
+              rep6["n3_tanpa_ringkasan"] == 1)
+        check("T-13: laju hanya 4 VALID",
+              rep6["laju"]["jumlah"] == {"VALID": 4, "TIDAK VALID": 0, "UNCLEAR": 0})
+
+        # --- T-13: backend-gagal dikeluarkan dari laju, dihitung terpisah ---
+        recs7 = list(recs6)
+        bg = mk_run((base + timedelta(days=5)).isoformat(), None,
+                    None, kind="backend-gagal", rid="bg-1")
+        recs7.append(bg)
+        log7 = write_log(d, recs7, "runs7.jsonl")
+        rep7 = report(log7, str(Path(d) / "overrides.jsonl"))
+        check("T-13: backend-gagal tidak masuk laju (n tetap 4)",
+              rep7["jendela"]["n"] == 4)
+        check("T-13: backend_gagal dihitung terpisah",
+              rep7["backend_gagal"] == 1)
+        ok7, _ = do_override(log7, str(Path(d) / "overrides.jsonl"),
+                             "bg-1", "VALID", "x", "y")
+        check("T-13: override backend-gagal -> gagal", not ok7)
+
+        # --- F-V14-4 (EGM v1.4): log berisi 3 sub-run N=3 TANPA
+        # ringkasan — report() langsung tidak crash, dan CLI
+        # `monitor.py --log` exit 0 dengan tren yang benar (bukan
+        # "belum ada run judge" + KeyError override_tercatat).
+        recs8 = []
+        for i in range(3):
+            r = mk_run("2026-11-29T10:00:00", "TIDAK VALID",
+                       {"pemblokir": 1, "dokumen": 0, "minor": 0, "tidak-diketahui": 0},
+                       rid=f"n3-{i}")
+            r["n3_group"] = "g1"
+            recs8.append(r)
+        log8 = write_log(d, recs8, "runs8.jsonl")
+        rep8 = report(log8, str(Path(d) / "overrides8.jsonl"))
+        check("F-V14-4: N=3 tanpa ringkasan -> laju None (bukan 3 validasi)",
+              rep8["laju"] is None and rep8["jendela"] is None)
+        check("F-V14-4: N=3 tanpa ringkasan -> n3_tanpa_ringkasan 1",
+              rep8["n3_tanpa_ringkasan"] == 1)
+        check("F-V14-4: tren dari run nyata tetap dihitung (2026-11, 75,0)",
+              rep8["tren_bulanan"] == [{"bulan": "2026-11", "n": 3,
+                                        "skor_rata2": 75.0, "delta_vs_bulan_lalu": None}])
+        check("F-V14-4: override_tercatat ada di dict early-return",
+              rep8["override_tercatat"] == 0)
+        check("F-V14-4: peringatan tidak mengklaim 'belum ada run judge'",
+              not any("belum ada run judge" in w for w in rep8["peringatan"]))
+        # Vektor CLI: perintah yang dipakai probe EGM (log N=3-only).
+        cli8 = subprocess.run([sys.executable, str(Path(__file__).resolve()),
+                               "--log", log8, "--overrides",
+                               str(Path(d) / "overrides8.jsonl")],
+                              capture_output=True, text=True)
+        check("F-V14-4 CLI: monitor.py --log N=3-tanpa-ringkasan exit 0",
+              cli8.returncode == 0)
+        check("F-V14-4 CLI: tren 2026-11 rata-rata 75.0 tampil",
+              "2026-11" in cli8.stdout and "75.0" in cli8.stdout)
+        check("F-V14-4 CLI: override tercatat: 0 tampil, tanpa 'belum ada run judge'",
+              "override tercatat: 0" in cli8.stdout
+              and "belum ada run judge" not in cli8.stdout)
+        # Efek samping perbaikan yang sama: log KOSONG tidak lagi
+        # KeyError (v1.3 crash di kedua versi — di luar scope EGM,
+        # tapi tertutup jalur yang sama).
+        log_empty = write_log(d, [], "runs-empty.jsonl")
+        cli_e = subprocess.run([sys.executable, str(Path(__file__).resolve()),
+                                "--log", log_empty, "--overrides",
+                                str(Path(d) / "overrides8.jsonl")],
+                               capture_output=True, text=True)
+        check("F-V14-4 CLI: log kosong exit 0 + override tercatat: 0",
+              cli_e.returncode == 0 and "override tercatat: 0" in cli_e.stdout)
 
         # --- override ---
         ov_path = str(Path(d) / "overrides.jsonl")
