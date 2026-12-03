@@ -35,6 +35,12 @@ Tiga hal, semuanya membaca runs/runs.jsonl (tidak pernah mengubahnya):
    field run_id ATAU ts — log lama tidak punya run_id), verdict baru
    harus VALID/TIDAK VALID/UNCLEAR, bila --old-verdict diberi harus
    cocok dengan verdict tercatat (mencegah override pada run yang salah).
+   F-4 (v1.4 fix12c): bila --overrides TIDAK diberikan, berkas
+   overrides mengikuti direktori --log (bukan default di samping
+   skrip) — override untuk log scratch TIDAK BOLEH mendarat di
+   runs/overrides.jsonl kanonis. Bila --log juga tidak diberikan
+   (log kanonis), dipakai default lama runs/overrides.jsonl. --overrides
+   yang diberikan eksplisit selalu menang.
 
 Penggunaan:
   python3 monitor.py [--log runs/runs.jsonl] [--json]
@@ -43,6 +49,7 @@ Penggunaan:
   python3 monitor.py --self-test
 """
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -71,7 +78,11 @@ def _parse_ts(ts):
 
 
 def load_runs(log_path):
-    """Baca runs.jsonl. Kembalikan (records, baris_rusak)."""
+    """Baca runs.jsonl. Kembalikan (records, baris_rusak). Baris yang
+    JSON-nya rusak DAN baris JSON valid yang BUKAN objek (list/string/
+    angka — F-5 S5.2/S5.3, v1.4 fix12c) dihitung sebagai baris rusak
+    dan dilewati: report() memanggil r.get(...) di tiap baris, dan
+    baris non-objek akan AttributeError di sana."""
     p = Path(log_path)
     records, bad = [], 0
     if not p.is_file():
@@ -80,22 +91,43 @@ def load_runs(log_path):
         if not ln.strip():
             continue
         try:
-            records.append(json.loads(ln))
+            row = json.loads(ln)
         except json.JSONDecodeError:
             bad += 1
+            continue
+        if not isinstance(row, dict):
+            bad += 1
+            continue
+        records.append(row)
     return records, bad
 
 
 def trend_score(severity_counts):
-    """Skor tren 0..100 dari rincian keparahan; None bila tidak ada rincian."""
+    """Skor tren 0..100 dari rincian keparahan; None bila tidak ada rincian.
+    F-5 S5.6 (v1.4 fix12c): nilai keparahan yang bukan angka (mis. string
+    "banyak") -> None (run tidak masuk tren, dicatat "tanpa skor") —
+    bukan crash ValueError di tengah report(). String angka ("2")
+    tetap diparse seperti sebelumnya."""
     if not isinstance(severity_counts, dict):
         return None
     if not any(k in severity_counts for k in ("pemblokir", "dokumen", "minor")):
         return None
-    s = (100 - 25 * int(severity_counts.get("pemblokir", 0))
-         - 10 * int(severity_counts.get("dokumen", 0))
-         - 3 * int(severity_counts.get("minor", 0)))
+    try:
+        p = int(severity_counts.get("pemblokir", 0))
+        d = int(severity_counts.get("dokumen", 0))
+        m = int(severity_counts.get("minor", 0))
+    except (TypeError, ValueError):
+        return None
+    s = 100 - 25 * p - 10 * d - 3 * m
     return max(0, min(100, s))
+
+
+def _default_overrides(log_path):
+    """F-4 (v1.4 fix12c): berkas overrides mengikuti direktori --log.
+    Bila --log tidak diberikan (log kanonis), kembali ke default lama
+    di samping skrip — perilaku lama untuk jalur kanonis tidak berubah."""
+    log = Path(log_path) if log_path else DEFAULT_LOG
+    return log.parent / "overrides.jsonl"
 
 
 def _tren_bulanan(dated):
@@ -123,9 +155,11 @@ def _tren_bulanan(dated):
     return trend, no_score
 
 
-def _hitung_override(overrides_path):
-    """Jumlah baris overrides.jsonl (0 bila berkas tidak ada)."""
-    ov = Path(overrides_path) if overrides_path else DEFAULT_OVERRIDES
+def _hitung_override(overrides_path, log_path=None):
+    """Jumlah baris overrides.jsonl (0 bila berkas tidak ada). Bila
+    overrides_path tidak diberikan, mengikuti direktori log (F-4)."""
+    ov = (Path(overrides_path) if overrides_path
+          else _default_overrides(log_path))
     if not ov.is_file():
         return 0
     return sum(1 for ln in ov.read_text(encoding="utf-8").splitlines() if ln.strip())
@@ -163,7 +197,7 @@ def report(log_path=None, overrides_path=None):
     # benar-benar tanpa run judge; bila run ada tapi tidak ada validasi
     # selesai untuk laju, katakan itu apa adanya.
     trend, no_score = _tren_bulanan(dated)
-    ov_count = _hitung_override(overrides_path)
+    ov_count = _hitung_override(overrides_path, log_path)
     if not rate_dated:
         if dated:
             peringatan = ["tidak ada validasi selesai untuk laju "
@@ -242,7 +276,8 @@ def do_override(log_path, overrides_path, run_ref, new_verdict, reason, who,
            "old_verdict": target.get("verdict"),
            "new_verdict": new_verdict,
            "reason": reason.strip(), "who": who.strip()}
-    ov = Path(overrides_path) if overrides_path else DEFAULT_OVERRIDES
+    ov = (Path(overrides_path) if overrides_path
+          else _default_overrides(log_path))
     ov.parent.mkdir(parents=True, exist_ok=True)
     with ov.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -522,6 +557,79 @@ def self_test():
                              "tinjau ulang: ternyata ada pemblokir", "penguji")
         check("override lewat ts (log lama) -> ok", ok6)
 
+        # F-4 + F-5 (v1.4 fix12c). Vektor-vektor ini memakai assert
+        # telanjang (bukan check()) supaya jumlah pemeriksaan yang
+        # dicetak tetap 42.
+        # F-4: --override TANPA --overrides -> berkas overrides
+        # mengikuti direktori --log, BUKAN default di samping skrip.
+        scratch = Path(d) / "scratch"
+        scratch.mkdir()
+        log_s = write_log(d, [mk_run("2026-11-29T10:00:00", "TIDAK VALID",
+                                     {"pemblokir": 0, "dokumen": 1, "minor": 0},
+                                     rid="r1")], "scratch/runs.jsonl")
+        # T-75 (v1.4 fix16): vektor ini TIDAK BOLEH menuntut berkas
+        # overrides kanonis tidak ada — operator yang sudah mencatat
+        # satu override sungguhan akan membuat self-test gagal permanen.
+        # Yang dituntut: status berkas itu TIDAK BERUBAH (ada/tidak +
+        # sha256) selama vektor berjalan.
+        def _status_berkas(p):
+            if not p.exists():
+                return None
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        status_awal = _status_berkas(DEFAULT_OVERRIDES)
+        cli_f4 = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()),
+             "--log", log_s, "--override", "--run-id", "r1",
+             "--new-verdict", "VALID", "--reason", "uji F-4", "--who", "penguji"],
+            capture_output=True, text=True)
+        assert cli_f4.returncode == 0, cli_f4.stderr
+        assert (scratch / "overrides.jsonl").is_file(), \
+            "override harus tertulis di samping --log"
+        assert _status_berkas(DEFAULT_OVERRIDES) == status_awal, \
+            "override log scratch TIDAK BOLEH mencemari overrides kanonis"
+        # F-4: --overrides eksplisit selalu menang atas --log.
+        ov_eks = Path(d) / "eksplisit" / "overrides.jsonl"
+        cli_f4b = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()),
+             "--log", log_s, "--override", "--run-id", "r1",
+             "--new-verdict", "UNCLEAR", "--reason", "uji F-4b",
+             "--who", "penguji", "--overrides", str(ov_eks)],
+            capture_output=True, text=True)
+        assert cli_f4b.returncode == 0, cli_f4b.stderr
+        assert ov_eks.is_file(), "override eksplisit harus tertulis di jalurnya"
+        assert len((scratch / "overrides.jsonl").read_text(encoding="utf-8")
+                   .splitlines()) == 1, "jalur eksplisit tidak boleh menambah baris scratch"
+        assert _status_berkas(DEFAULT_OVERRIDES) == status_awal, \
+            "jalur eksplisit juga tidak boleh menyentuh overrides kanonis"
+        # F-4 (unit): default mengikuti log; tanpa log -> default lama.
+        assert _default_overrides(None) == DEFAULT_OVERRIDES
+        assert _default_overrides(log_s) == scratch / "overrides.jsonl"
+        # F-5 S5.2/S5.3: baris JSON valid bukan objek (list/string)
+        # dilewati sebagai baris rusak — report() tidak AttributeError.
+        log_mix = Path(d) / "runs-mix.jsonl"
+        log_mix.write_text(
+            '[1, 2]\n"hello"\n'
+            + json.dumps(mk_run("2026-11-29T10:00:00", "VALID",
+                                {"pemblokir": 0, "dokumen": 0, "minor": 0},
+                                rid="r-mix"), ensure_ascii=False) + "\n"
+            + "{bukan json\n", encoding="utf-8")
+        rep_mix = report(str(log_mix), str(Path(d) / "ov-mix.jsonl"))
+        assert rep_mix["total_baris"] == 1 and rep_mix["baris_rusak"] == 3 \
+            and rep_mix["run_judge"] == 1, rep_mix
+        # F-5 S5.6: severity_counts berisi string bukan-angka -> skor
+        # None (run tidak masuk tren, dicatat tanpa-skor), bukan crash.
+        assert trend_score({"pemblokir": "banyak", "dokumen": 0,
+                            "minor": 0}) is None
+        assert trend_score({"pemblokir": "2", "dokumen": 0,
+                            "minor": 0}) == 50, "string angka tetap diparse"
+        log_str = write_log(d, [mk_run("2026-11-29T10:00:00", "VALID",
+                                       {"pemblokir": "banyak", "dokumen": 0,
+                                        "minor": 0}, rid="r-str")],
+                            "runs-str.jsonl")
+        rep_str = report(log_str, str(Path(d) / "ov-str.jsonl"))
+        assert rep_str["tanpa_skor"] == 1 and rep_str["tren_bulanan"] == [], rep_str
+
     print(f"self-test: OK (monitor: {len(checks)} pemeriksaan — laju, tren, override)")
     return 0
 
@@ -536,20 +644,26 @@ def main():
     ap.add_argument("--new-verdict", help="verdict baru")
     ap.add_argument("--reason", help="alasan override")
     ap.add_argument("--who", help="siapa yang meng-override")
-    ap.add_argument("--overrides", default=str(DEFAULT_OVERRIDES))
+    ap.add_argument("--overrides", default=None,
+                    help="berkas overrides (default: mengikuti direktori "
+                         "--log — F-4 fix12c; eksplisit selalu menang)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    # F-4 (v1.4 fix12c): default --overrides mengikuti --log; bila
+    # --log tidak diberikan, _default_overrides mengembalikan default
+    # lama (runs/overrides.jsonl di samping skrip).
+    overrides = args.overrides or str(_default_overrides(args.log))
     if args.override:
         if not args.run_id or not args.new_verdict or not args.reason or not args.who:
             ap.error("--override butuh --run-id, --new-verdict, --reason, --who")
-        ok, msg = do_override(args.log, args.overrides, args.run_id,
+        ok, msg = do_override(args.log, overrides, args.run_id,
                               args.new_verdict, args.reason, args.who,
                               old_verdict=args.old_verdict)
         print(msg)
         return 0 if ok else 1
-    rep = report(args.log, args.overrides)
+    rep = report(args.log, overrides)
     if args.json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))
     else:

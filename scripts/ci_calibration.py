@@ -27,6 +27,7 @@ Penggunaan:
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -41,13 +42,43 @@ SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "preflight", "run_calibration", "run_judge", "monitor"]
 
 
+def _timeout_subtest():
+    """Timeout tiap skrip di step_self_tests (detik).
+
+    fix17: bisa diatur lewat env CI_SELFTEST_SCRIPT_TIMEOUT; nilai env
+    bukan angka / <= 0 memakai default. Default 900 — naik dari 300:
+    run_judge --self-test dibunuh TEPAT 300 detik tiga kali di baterai
+    fix16 run 2 saat beban (langkah 12 A+B lewat step ini, langkah 16
+    lewat run_ci in-process di skrip repro parent). 300 terbukti
+    terlalu ketat saat mesin sibuk; 900 = 3x ambang 300 dtk itu dan
+    12x waktu terukur 75 dtk pada load ~6 (lihat MANIFEST fix17)."""
+    try:
+        nilai = int(os.environ.get("CI_SELFTEST_SCRIPT_TIMEOUT", ""))
+    except (TypeError, ValueError):
+        return 900
+    return nilai if nilai > 0 else 900
+
+
 def step_self_tests(scripts_dir=None):
     """Langkah 1: self-test semua skrip. Kembalikan (ok, {nama: (ok, output)})."""
     d = Path(scripts_dir) if scripts_dir else HERE
     results = {}
+    timeout = _timeout_subtest()
     for name in SCRIPTS_SELF_TEST:
-        proc = subprocess.run([sys.executable, str(d / f"{name}.py"), "--self-test"],
-                              capture_output=True, text=True, timeout=300)
+        try:
+            proc = subprocess.run([sys.executable, str(d / f"{name}.py"), "--self-test"],
+                                  capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # fix17: timeout TIDAK LAGI men-crash seluruh CI dengan
+            # traceback — dicatat per skrip sebagai gagal dengan pesan
+            # timeout eksplisit (beban mesin, bukan regresi), dan
+            # skrip lain tetap dijalankan. Pemanggil (compare tahap())
+            # menandai tahap ini sebagai timeout dari pesan ini.
+            results[name] = (False,
+                             f"timeout: {name} --self-test melebihi {timeout} detik "
+                             f"— beban mesin, bukan regresi; naikkan via "
+                             f"CI_SELFTEST_SCRIPT_TIMEOUT")
+            continue
         results[name] = (proc.returncode == 0,
                          (proc.stdout + proc.stderr).strip().splitlines()[-1]
                          if (proc.stdout + proc.stderr).strip() else "")
@@ -93,10 +124,16 @@ def step_preflight_sample(packet_paths):
 
 def step_thresholds(cases, verdicts_path):
     """Langkah 5: skor + ambang §10 dari berkas verdicts. Kembalikan
-    (ok, rows, metrics, threshold_list) atau (None, ...) bila tidak ada verdicts."""
+    (ok, rows, metrics, threshold_list) atau (None, ...) bila tidak ada verdicts.
+    F-5 (S2.10b, v1.4 fix12b): berkas verdicts hilang/rusak atau verdicts
+    bertipe salah -> ValueError bersih (bukan traceback FileNotFoundError
+    atau AttributeError dari score())."""
     if not verdicts_path:
         return None, None, None, None
-    verdicts = json.loads(Path(verdicts_path).read_text(encoding="utf-8"))
+    try:
+        verdicts = json.loads(Path(verdicts_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"berkas verdicts tidak bisa dibaca: {exc}") from exc
     rows, metrics = run_calibration.score(cases, verdicts)
     th = run_calibration.thresholds(metrics)
     return all(t["lolos"] for t in th), rows, metrics, th
@@ -123,6 +160,18 @@ def run_ci(cases_dir=None, verdicts_path=None, scripts_dir=None):
         report["hasil"] = "GAGAL di validasi skema kasus"
         return 1, report
 
+    # F-1 (v1.4 fix12b): 0 kasus = gerbang vakum — CI tidak boleh LOLOS
+    # bila tidak ada satu pun kasus yang dinilai (direktori kosong,
+    # --cases menunjuk direktori yang salah, berkas *.yaml hilang).
+    # Ambang §10 pun tidak boleh lolos vakum atas 0 kasus (lihat
+    # thresholds() di run_calibration.py: kelengkapan 0/0 gagal).
+    if not cases:
+        report["langkah"]["validasi_kasus"]["lolos"] = False
+        report["langkah"]["validasi_kasus"]["error"] = [
+            "tidak ada kasus kalibrasi: 0 berkas *.yaml"]
+        report["hasil"] = "GAGAL: tidak ada kasus kalibrasi (0 kasus)"
+        return 1, report
+
     # F-EGM-1 (v1.4 fix5): direktori saudara peta (<tmpdir>-peta) dibuat
     # DI LUAR TemporaryDirectory oleh tulis_peta_paket, sehingga
     # pembersihan otomatis temp dir TIDAK menyentuhnya. Bersihkan
@@ -145,7 +194,14 @@ def run_ci(cases_dir=None, verdicts_path=None, scripts_dir=None):
         if d is not None:
             run_calibration.bersihkan_peta_paket(d)
 
-    ok5, rows, metrics, th = step_thresholds(cases, verdicts_path)
+    try:
+        ok5, rows, metrics, th = step_thresholds(cases, verdicts_path)
+    except ValueError as exc:
+        # F-5 (S2.10b, v1.4 fix12b): berkas verdicts hilang/rusak atau
+        # verdicts bertipe salah -> GAGAL bersih, bukan traceback.
+        report["langkah"]["ambang_§10"] = {"dinilai": False, "alasan": str(exc)}
+        report["hasil"] = f"GAGAL di ambang §10: {exc}"
+        return 1, report
     if ok5 is None:
         report["langkah"]["ambang_§10"] = {
             "dinilai": False,
@@ -172,6 +228,14 @@ def self_test():
 
     # CI penuh atas kanvas nyata (hanya baca + temp dir) -> LOLOS.
     code, rep = run_ci()
+    # fix17: bila self-test skrip gagal, cetak penyebab tiap skrip ke
+    # stderr SEBELUM asersi — terutama pesan timeout eksplisit dari
+    # step_self_tests, supaya pemanggil (compare tahap()) bisa
+    # menandai tahap ini sebagai timeout beban, bukan regresi.
+    for _nama, _isi in rep["langkah"].get("self_test_skrip", {}).items():
+        if not _isi["lolos"]:
+            print(f"self-test skrip GAGAL: {_nama}: {_isi['baris_terakhir']}",
+                  file=sys.stderr)
     check("CI penuh -> exit 0", code == 0)
     check("CI penuh -> hasil LOLOS", rep["hasil"] == "LOLOS")
     check("CI penuh -> 7 self-test skrip lolos",
@@ -211,6 +275,20 @@ def self_test():
         check("CI + 1 blocker lolos -> hasil menyebut ambang §10",
               "ambang §10" in rep3["hasil"])
 
+    # F-1 (v1.4 fix12b): CI atas direktori kasus KOSONG -> GAGAL exit
+    # non-nol (bukan LOLOS vakum).
+    with tempfile.TemporaryDirectory() as d:
+        code_e, rep_e = run_ci(cases_dir=d)
+        check("F-1: CI 0 kasus -> exit non-zero", code_e != 0)
+        check("F-1: CI 0 kasus -> hasil menyebut 0 kasus",
+              "0 kasus" in rep_e["hasil"])
+    # F-5 (S2.10b): CI + --verdicts berkas hilang -> GAGAL bersih.
+    with tempfile.TemporaryDirectory() as d:
+        code_m, rep_m = run_ci(verdicts_path=str(Path(d) / "tidak-ada.json"))
+        check("F-5 S2.10b: CI verdicts hilang -> exit non-zero", code_m != 0)
+        check("F-5 S2.10b: CI verdicts hilang -> hasil menyebut ambang §10",
+              "ambang §10" in rep_m["hasil"])
+
     # CI tidak menyentuh runs.jsonl kanvas.
     log = HERE.parent / "runs" / "runs.jsonl"
     before = hashlib.sha256(log.read_bytes()).hexdigest() if log.is_file() else None
@@ -237,6 +315,43 @@ def self_test():
         finally:
             run_calibration.bersihkan_peta_paket(d)
 
+    # fix17: timeout self-test bersarang env-configurable + dicatat
+    # eksplisit (bukan crash traceback). run_judge --self-test dibunuh
+    # tepat 300 dtk tiga kali di baterai fix16 run 2 saat beban.
+    _env_lama_ci = dict(os.environ)
+    try:
+        os.environ.pop("CI_SELFTEST_SCRIPT_TIMEOUT", None)
+        check("fix17 timeout subtest: tanpa env -> default 900",
+              _timeout_subtest() == 900)
+        os.environ["CI_SELFTEST_SCRIPT_TIMEOUT"] = "60"
+        check("fix17 timeout subtest: env angka dipakai",
+              _timeout_subtest() == 60)
+        os.environ["CI_SELFTEST_SCRIPT_TIMEOUT"] = "bukan-angka"
+        check("fix17 timeout subtest: env bukan angka -> default",
+              _timeout_subtest() == 900)
+        os.environ["CI_SELFTEST_SCRIPT_TIMEOUT"] = "0"
+        check("fix17 timeout subtest: env <= 0 -> default",
+              _timeout_subtest() == 900)
+    finally:
+        os.environ.clear()
+        os.environ.update(_env_lama_ci)
+    # Perilaku timeout: env 1 detik -> step_self_tests KEMBALI (tidak
+    # melempar TimeoutExpired), run_judge dicatat gagal dengan pesan
+    # timeout eksplisit. Murah: tiap skrip mati dalam ~1 detik.
+    os.environ["CI_SELFTEST_SCRIPT_TIMEOUT"] = "1"
+    try:
+        _ok_t, _res_t = step_self_tests()
+        _msg_t = _res_t.get("run_judge", (True, ""))[1]
+        check("fix17 step_self_tests timeout -> kembali, bukan crash",
+              _ok_t is False and _res_t["run_judge"][0] is False)
+        check("fix17 step_self_tests timeout -> pesan menyebut timeout + env",
+              _msg_t.startswith("timeout:")
+              and "CI_SELFTEST_SCRIPT_TIMEOUT" in _msg_t
+              and "beban mesin" in _msg_t)
+    finally:
+        os.environ.clear()
+        os.environ.update(_env_lama_ci)
+
     print(f"self-test: OK (ci_calibration: {len(checks)} pemeriksaan — "
           f"self-test skrip, kasus, paket, preflight, ambang §10)")
     return 0
@@ -255,6 +370,10 @@ def main():
         if nama == "self_test_skrip":
             gagal = [k for k, v in isi.items() if not v["lolos"]]
             print(f"self-test skrip: {'semua lolos' if not gagal else 'GAGAL: ' + ', '.join(gagal)}")
+            # fix17: cetak penyebab tiap skrip yang gagal (termasuk
+            # pesan timeout eksplisit) supaya terlihat di output CLI.
+            for _g in gagal:
+                print(f"  {_g}: {isi[_g]['baris_terakhir']}")
         elif nama == "validasi_kasus":
             print(f"validasi kasus: {isi['jumlah']} kasus "
                   f"(komposisi {isi['komposisi']}) — "

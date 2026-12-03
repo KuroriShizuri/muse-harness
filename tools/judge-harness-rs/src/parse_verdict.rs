@@ -6,6 +6,11 @@
 //! tanpa pemblokir), urutan peringatan, jangkar hash rubrik ke baris
 //! "rubrik" (F-J12-4), temuan ter-indentasi (F-J12-5), dedup bukti
 //! menjaga urutan kemunculan pertama.
+//!
+//! F-2 (v1.4 fix12a): verdict/severity dicocokkan berbatas kata +
+//! negasi "bukan X" tidak dihitung (cerminan `_frasa_tanpa_negasi`
+//! Python); F-8: semua hash rubrik yang disebut dipertimbangkan;
+//! F-9: label catatan biasa bukan konflik.
 
 use crate::json::Value;
 use crate::pystr::{py_is_space, py_is_word_char, py_lower, py_repr_str, py_strip, py_upper};
@@ -14,13 +19,98 @@ use crate::sha256::sha256_hex;
 use crate::yaml;
 use std::path::PathBuf;
 
+/// Kata terakhir sebelum posisi `pos` (spasi/tab di ujung dibuang);
+/// None bila tidak ada kata. Cerminan `_kata_sebelumnya` Python
+/// (F-2, v1.4 fix12a) — pindai mundur tanpa menyalin prefiks.
+fn kata_sebelumnya(chars: &[char], pos: usize) -> Option<String> {
+    let mut i = pos;
+    while i > 0 && (chars[i - 1] == ' ' || chars[i - 1] == '\t') {
+        i -= 1;
+    }
+    let mut j = i;
+    while j > 0 && py_is_word_char(chars[j - 1]) {
+        j -= 1;
+    }
+    if j < i {
+        Some(chars[j..i].iter().collect())
+    } else {
+        None
+    }
+}
+
+/// F-2 (v1.4 fix12a): `kata` cocok dengan batas kata di kedua ujung,
+/// dan kata tepat sebelumnya bukan "bukan" dan bukan salah satu
+/// `kecuali` (mis. "tidak" untuk VALID — "VALID" di dalam "TIDAK
+/// VALID" bukan verdict VALID tersendiri). Cerminan
+/// `_frasa_tanpa_negasi` Python (satu kata). Perbandingan negator
+/// memakai huruf kecil agar sama untuk teks upper (verdict) maupun
+/// lower (severity).
+fn cocok_kata(chars: &[char], kata: &str, kecuali: &[&str]) -> bool {
+    let w: Vec<char> = kata.chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+    while i + w.len() <= n {
+        if chars[i..i + w.len()] == w[..]
+            && (i == 0 || !py_is_word_char(chars[i - 1]))
+            && (i + w.len() >= n || !py_is_word_char(chars[i + w.len()]))
+        {
+            let sebelum = kata_sebelumnya(chars, i).unwrap_or_default().to_lowercase();
+            if sebelum != "bukan" && !kecuali.iter().any(|k| *k == sebelum) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// F-2 (v1.4 fix12a): `TIDAK[ \t]+VALID` berbatas kata, tidak ternegasi
+/// ("bukan" tepat sebelumnya). Cerminan pola `\bTIDAK[ \t]+VALID\b`
+/// Python — spasi/tab minimal satu (bukan \s, tidak lintas baris).
+fn cocok_tidak_valid(chars: &[char]) -> bool {
+    let tidak: Vec<char> = "TIDAK".chars().collect();
+    let valid: Vec<char> = "VALID".chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+    while i + tidak.len() <= n {
+        if chars[i..i + tidak.len()] == tidak[..]
+            && (i == 0 || !py_is_word_char(chars[i - 1]))
+        {
+            let mut j = i + tidak.len();
+            let mut sp = 0usize;
+            while j < n && (chars[j] == ' ' || chars[j] == '\t') {
+                j += 1;
+                sp += 1;
+            }
+            if sp > 0
+                && j + valid.len() <= n
+                && chars[j..j + valid.len()] == valid[..]
+                && (j + valid.len() >= n || !py_is_word_char(chars[j + valid.len()]))
+            {
+                let sebelum = kata_sebelumnya(chars, i).unwrap_or_default().to_lowercase();
+                if sebelum != "bukan" {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn severity(title: &str) -> &'static str {
     let low = py_lower(title);
-    if low.contains("pemblokir") || low.contains("memblokir") {
+    let low_chars: Vec<char> = low.chars().collect();
+    // F-2 (v1.4 fix12a): batas kata + negasi (cerminan _severity Python).
+    // T-79 (v1.4 fix16): "tidak" juga negator untuk pemblokir/memblokir
+    // SAJA — "tidak" di sini tidak menyentuh frasa verdict "TIDAK VALID":
+    // severity hanya membaca judul temuan, dan negator berlaku hanya bila
+    // "tidak" adalah kata tepat sebelum pemblokir/memblokir.
+    if cocok_kata(&low_chars, "pemblokir", &["tidak"]) || cocok_kata(&low_chars, "memblokir", &["tidak"]) {
         "pemblokir"
-    } else if low.contains("dokumen") {
+    } else if cocok_kata(&low_chars, "dokumen", &[]) {
         "dokumen"
-    } else if low.contains("minor") {
+    } else if cocok_kata(&low_chars, "minor", &[]) {
         "minor"
     } else {
         "tidak-diketahui"
@@ -159,14 +249,17 @@ fn find_kutipan(rest: &str) -> Option<String> {
 }
 
 /// `rubrik[^\n]{0,80}?sha256\s*[:=]?\s*([0-9a-f]{64})` (IGNORECASE).
-/// Mengembalikan 64 hex pertama yang cocok (F-J12-4).
-fn find_rubrik_hash(text: &str) -> Option<String> {
+/// Mengembalikan SEMUA hash yang cocok (F-8, v1.4 fix12a — dulu hanya
+/// yang pertama; F-J12-4: jangkar "rubrik" dipertahankan).
+fn find_rubrik_hashes(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<String> = Vec::new();
     let mut pos = 0usize;
     while pos + 6 <= chars.len() {
         if find_sub_ci(&chars[pos..].iter().collect::<String>(), "rubrik") == Some(0) {
             // "rubrik" cocok di pos (case-insensitive).
             let after = pos + 6;
+            let mut found_end: Option<usize> = None;
             for gap in 0..=80usize {
                 if after + gap > chars.len() {
                     break;
@@ -195,14 +288,22 @@ fn find_rubrik_hash(text: &str) -> Option<String> {
                     if j + 64 <= chars.len()
                         && chars[j..j + 64].iter().all(|c| c.is_ascii_hexdigit())
                     {
-                        return Some(chars[j..j + 64].iter().collect());
+                        out.push(chars[j..j + 64].iter().collect());
+                        found_end = Some(j + 64);
+                        break;
                     }
                 }
+            }
+            if let Some(end) = found_end {
+                // Lanjut sesudah hash yang ditemukan (hindari duplikat
+                // dari "rubrik" kedua yang menunjuk hash yang sama).
+                pos = end;
+                continue;
             }
         }
         pos += 1;
     }
-    None
+    out
 }
 
 fn contains_decision_word(rest: &str) -> bool {
@@ -224,6 +325,8 @@ fn contains_decision_word(rest: &str) -> bool {
 }
 
 /// Baris konflik: `^\s*(.+?):\s*(.*\b(tetap|dipertahankan|ditutup)\b.*)$`.
+/// F-9 (v1.4 fix12a): label catatan biasa ("Catatan:", "Keterangan:", ...)
+/// BUKAN konflik — kata pertama label ada di stoplist -> None.
 fn parse_conflict_line(line: &str) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0usize;
@@ -234,6 +337,23 @@ fn parse_conflict_line(line: &str) -> Option<String> {
     for colon in (i + 1)..chars.len() {
         if chars[colon] != ':' {
             continue;
+        }
+        // Label = kata pertama sebelum ':' (lowercase); bila label
+        // catatan biasa, baris ini bukan konflik (cerminan LABEL_CATATAN
+        // Python — F-9). M-2 (v1.4 fix13): belah dengan py_is_space
+        // (Unicode), cerminan str.split() Python — belah spasi/tab ASCII
+        // saja salah mencatat "Catatan\u{a0}Tambahan:" sebagai konflik.
+        let label: String = chars[i..colon].iter().collect();
+        let kata_pertama = label
+            .split(py_is_space)
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(
+            kata_pertama.as_str(),
+            "catatan" | "note" | "notes" | "keterangan" | "peringatan" | "informasi" | "tambahan"
+        ) {
+            return None;
         }
         let mut j = colon + 1;
         while j < chars.len() && py_is_space(chars[j]) {
@@ -566,25 +686,11 @@ pub fn parse_verdict(
     criteria_ids: Option<&Vec<String>>,
 ) -> Value {
     let upper = py_upper(text);
-    let judge_verdict: Option<&'static str> = if upper.contains("TIDAK VALID") {
+    let upper_chars: Vec<char> = upper.chars().collect();
+    // F-2 (v1.4 fix12a): batas kata + negasi (cerminan Python).
+    let judge_verdict: Option<&'static str> = if cocok_tidak_valid(&upper_chars) {
         Some("TIDAK VALID")
-    } else if {
-        // \bVALID\b pada teks upper
-        let chars: Vec<char> = upper.chars().collect();
-        let mut found = false;
-        let mut i = 0usize;
-        while i + 5 <= chars.len() {
-            if chars[i..i + 5].iter().collect::<String>() == "VALID"
-                && (i == 0 || !py_is_word_char(chars[i - 1]))
-                && (i + 5 >= chars.len() || !py_is_word_char(chars[i + 5]))
-            {
-                found = true;
-                break;
-            }
-            i += 1;
-        }
-        found
-    } {
+    } else if cocok_kata(&upper_chars, "VALID", &["tidak"]) {
         Some("VALID")
     } else {
         None
@@ -723,12 +829,25 @@ pub fn parse_verdict(
     let mut rubric_hash_match: Option<bool> = None;
     let mut rejected = false;
     if let Some(rh) = rubric_hash {
-        if let Some(m) = find_rubrik_hash(text) {
-            let ok = m.to_lowercase() == rh.to_lowercase();
+        // F-8 (v1.4 fix12a): pertimbangkan SEMUA hash yang disebut
+        // (cerminan Python) — ditolak hanya bila tidak ada yang cocok.
+        let semua = find_rubrik_hashes(text);
+        if !semua.is_empty() {
+            let ok = semua.iter().any(|h| h.to_lowercase() == rh.to_lowercase());
             rubric_hash_match = Some(ok);
             if !ok {
                 rejected = true;
                 warnings.push("hash rubrik tidak cocok — verdict DITOLAK, ulangi dengan rubrik benar".to_string());
+            } else {
+                // T-78 (v1.4 fix16): hash campuran — hash yang cocok ada
+                // di samping hash yang tidak cocok. Verdict tidak berubah;
+                // hanya peringatan (cerminan Python, string sama persis).
+                if let Some(tak) = semua.iter().find(|h| h.to_lowercase() != rh.to_lowercase()) {
+                    warnings.push(format!(
+                        "hash rubrik lain ikut disebut dan tidak cocok: {}",
+                        &tak[..12]
+                    ));
+                }
             }
         }
     }

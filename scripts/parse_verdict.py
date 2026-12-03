@@ -16,13 +16,16 @@ conflicts, cost, peringatan). Run tercatat ke runs/runs.jsonl (di samping
 skrip ini) dengan sha256 paket + sha256 rubrik.
 
 Aturan urai (heuristik — bila ragu, hasilnya UNCLEAR, jangan ditebak):
-- judge_verdict: kata TIDAK VALID / VALID pertama di teks (apa yang judge
-  tulis). verdict: TIDAK VALID bila ada ≥1 temuan pemblokir; UNCLEAR bila
-  judge menulis TIDAK VALID tanpa satu pun temuan pemblokir (kontradiksi —
-  penolakan judge tanpa temuan yang bisa ditelusur harus ditinjau manusia,
-  bukan diputus mesin ke arah lolos); VALID bila tidak ada pemblokir dan
-  judge menulis VALID; UNCLEAR bila tidak ada kata verdict dan tidak ada
-  temuan.
+- judge_verdict: kata TIDAK VALID / VALID pertama yang TIDAK ternegasi
+  di teks (apa yang judge tulis) — F-2 (v1.4 fix12a): pencocokan
+  berbatas kata (\b) + negasi ("bukan X" tidak dihitung sebagai X;
+  "TIDAK VALIDASI" bukan TIDAK VALID; "VALID" di dalam "TIDAK VALID"
+  bukan verdict VALID tersendiri). verdict: TIDAK VALID bila ada ≥1
+  temuan pemblokir; UNCLEAR bila judge menulis TIDAK VALID tanpa satu
+  pun temuan pemblokir (kontradiksi — penolakan judge tanpa temuan
+  yang bisa ditelusur harus ditinjau manusia, bukan diputus mesin ke
+  arah lolos); VALID bila tidak ada pemblokir dan judge menulis VALID;
+  UNCLEAR bila tidak ada kata verdict dan tidak ada temuan.
 - Temuan: baris "T1 — ...", "T2 - ...", atau "T1. ..." (spasi awal baris
   diizinkan). Token terstruktur yang diurai bila ada: [K-XXX-NN] (kriteria
   rubrik), [EV-01, EV-02] (ID bukti), kutipan: "..." (kutipan verbatim).
@@ -32,10 +35,17 @@ Aturan urai (heuristik — bila ragu, hasilnya UNCLEAR, jangan ditebak):
   Temuan tanpa bukti_ids atau dengan ID tak dikenal = peringatan keras.
 - Bila --rubric diberikan: hash SHA-256 rubrik dihitung; bila teks verdict
   mengutip hash rubrik dan tidak cocok -> verdict DITOLAK (rejected=true).
+  F-8 (v1.4 fix12a): SEMUA hash rubrik yang disebut dipertimbangkan —
+  ditolak hanya bila tidak ada satu pun hash yang cocok (kecocokan
+  pertama menang salah menolak verdict yang menyebut hash salah dulu
+  lalu hash benar).
 - Putusan konflik: baris berbentuk "Nama: ...tetap/dipertahankan/ditutup..."
   (mis. "〜ぬ: tetap N2."). Hanya baris berpola itu yang diambil, apa adanya;
   bila tidak ada, conflicts = [] dan bukan berarti konflik tidak diputus —
   judge tetap harus memutuskannya di teks verdict, dan manusia yang membaca.
+  F-9 (v1.4 fix12a): baris berlabel catatan biasa ("Catatan:", "Keterangan:",
+  ...) BUKAN konflik meski mengandung kata keputusan — kata pertama label
+  ada di stoplist LABEL_CATATAN.
 - Keputusan konflik TIDAK DAPAT DIPUTUSKAN (F-J13B-5, T-44 v1.4 fix2;
   T-55 v1.4 fix4; T-59 v1.4 fix7): frasa itu dihitung sebagai keputusan
   HANYA bila (a1) [nomor +] label kata (Putusan/Jawaban/Keputusan/
@@ -139,22 +149,74 @@ def _normalisasi_baris_keputusan(ln):
     return s.strip()
 
 
+def _kata_sebelumnya(teks, posisi):
+    """Kata terakhir sebelum posisi (spasi/tab di ujung dibuang); None
+    bila tidak ada kata. Pindai mundur tanpa menyalin prefiks (teks
+    verdict bisa sangat panjang — S3.6: 100 ribu temuan)."""
+    i = posisi
+    while i > 0 and teks[i - 1] in " \t":
+        i -= 1
+    j = i
+    while j > 0 and (teks[j - 1].isalnum() or teks[j - 1] == "_"):
+        j -= 1
+    return teks[j:i] or None
+
+
+def _frasa_tanpa_negasi(teks, pola, kata_kecuali=()):
+    """True bila `pola` (regex) cocok di `teks` dengan setidaknya satu
+    kecocokan yang TIDAK ternegasi: kata tepat sebelumnya bukan "bukan"
+    dan bukan salah satu `kata_kecuali`. F-2 (v1.4 fix12a): substring
+    polos salah membaca "TIDAK VALIDASI" sebagai TIDAK VALID dan
+    "bukan pemblokir"/"bukan TIDAK VALID" sebagai pemblokir/verdict.
+    Hanya "bukan" yang diperlakukan sebagai negator secara default
+    (bukan "tidak": "tidak" adalah bagian dari frasa verdict itu
+    sendiri — "TIDAK VALID" — dan memperlakukannya sebagai negator
+    butuh kajian lebih luas; varian yang dilaporkan stress test
+    semuanya memakai "bukan"). T-79 (v1.4 fix16): "tidak" MENJADI
+    negator bila dilewatkan eksplisit lewat `kata_kecuali` — hanya
+    dipakai _severity untuk pemblokir/memblokir, yang hanya membaca
+    judul temuan (bukan frasa verdict)."""
+    for m in re.finditer(pola, teks):
+        kata = _kata_sebelumnya(teks, m.start())
+        if kata is not None and kata.upper() in ("BUKAN",) + tuple(kata_kecuali):
+            continue
+        return True
+    return False
+
+
+# F-9 (v1.4 fix12a): kata pertama label baris catatan biasa — baris
+# dengan label ini BUKAN keputusan konflik meski mengandung kata
+# "tetap"/"dipertahankan"/"ditutup".
+LABEL_CATATAN = {"catatan", "note", "notes", "keterangan", "peringatan", "informasi", "tambahan"}
+
+
 def _severity(title):
     low = title.lower()
-    if "pemblokir" in low or "memblokir" in low:
+    # F-2 (v1.4 fix12a): batas kata + negasi — "bukan pemblokir" bukan
+    # pemblokir; "pemblokiran" bukan "pemblokir".
+    # T-79 (v1.4 fix16): "tidak" juga negator untuk pemblokir/memblokir
+    # SAJA (judul temuan) — "tidak memblokir rilis" bukan pemblokir.
+    # "tidak" di sini TIDAK menyentuh frasa verdict "TIDAK VALID":
+    # _severity hanya membaca judul temuan, dan negator berlaku hanya
+    # bila "tidak" adalah kata TEPAT SEBELUM pemblokir/memblokir
+    # (sama ketatnya dengan "bukan").
+    if _frasa_tanpa_negasi(low, r"\bpemblokir\b", ("TIDAK",)) or _frasa_tanpa_negasi(low, r"\bmemblokir\b", ("TIDAK",)):
         return "pemblokir"
-    if "dokumen" in low:
+    if _frasa_tanpa_negasi(low, r"\bdokumen\b"):
         return "dokumen"
-    if "minor" in low:
+    if _frasa_tanpa_negasi(low, r"\bminor\b"):
         return "minor"
     return "tidak-diketahui"
 
 
 def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
     upper = text.upper()
-    if "TIDAK VALID" in upper:
+    # F-2 (v1.4 fix12a): batas kata + negasi. "VALID" di dalam
+    # "TIDAK VALID" bukan verdict VALID tersendiri (kata sebelumnya
+    # "TIDAK" mengecualikannya).
+    if _frasa_tanpa_negasi(upper, r"\bTIDAK[ \t]+VALID\b"):
         judge_verdict = "TIDAK VALID"
-    elif re.search(r"\bVALID\b", upper):
+    elif _frasa_tanpa_negasi(upper, r"\bVALID\b", kata_kecuali=("TIDAK",)):
         judge_verdict = "VALID"
     else:
         judge_verdict = None
@@ -229,15 +291,35 @@ def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
     rubric_hash_match = None
     rejected = False
     if rubric_hash is not None:
-        m = RUBRIK_HASH_RE.search(text)
-        if m:
-            rubric_hash_match = (m.group(1).lower() == rubric_hash.lower())
+        # F-8 (v1.4 fix12a): pertimbangkan SEMUA hash rubrik yang
+        # disebut — kecocokan pertama menang salah menolak verdict yang
+        # menyebut hash salah dulu lalu hash benar. Ditolak hanya bila
+        # tidak ada satu pun hash yang cocok.
+        semua_hash = RUBRIK_HASH_RE.findall(text)
+        if semua_hash:
+            rubric_hash_match = any(h.lower() == rubric_hash.lower() for h in semua_hash)
             if not rubric_hash_match:
                 rejected = True
                 warnings.append("hash rubrik tidak cocok — verdict DITOLAK, ulangi dengan rubrik benar")
+            else:
+                # T-78 (v1.4 fix16): hash campuran — hash yang cocok ada
+                # di samping hash yang tidak cocok. Verdict TIDAK berubah
+                # (sudah benar); hanya peringatan, karena judge mungkin
+                # menyalin baris hash dari paket padahal memakai rubrik
+                # lain. Perbandingan tak-cocok case-insensitive, sama
+                # seperti uji kecocokan di atas.
+                tak_cocok = [h for h in semua_hash if h.lower() != rubric_hash.lower()]
+                if tak_cocok:
+                    warnings.append("hash rubrik lain ikut disebut dan tidak cocok: "
+                                    + tak_cocok[0][:12])
 
     conflicts = []
     for m in re.finditer(r"(?m)^\s*(.+?):\s*(.*\b(tetap|dipertahankan|ditutup)\b.*)$", text):
+        # F-9 (v1.4 fix12a): baris berlabel catatan biasa bukan konflik.
+        label = m.group(1).strip()
+        kata_pertama = label.split()[0].lower() if label.split() else ""
+        if kata_pertama in LABEL_CATATAN:
+            continue
         conflicts.append({"text": m.group(0).strip()[:200]})
     # F-J13B-5: keputusan konflik sebagai field terstruktur (atau None).
     # T-44 (v1.4 fix2): normalisasi per baris dulu (bullet/tebal), lalu
@@ -260,11 +342,30 @@ def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
 
 
 def load_rubric(path):
-    """Baca rubric YAML (subset yaml_lite) -> (sha256, {id kriteria})."""
+    """Baca rubric YAML (subset yaml_lite) -> (sha256, {id kriteria}).
+
+    R-1 (v1.4 fix14): bentuk rubrik divalidasi DI SINI, bukan di pemanggil
+    — fungsi ini juga dipakai run_judge.py, jadi satu choke point menutup
+    kedua CLI. Pesan cerminan load_rubric Rust (parse_verdict.rs);
+    galat bentuk adalah YamlLiteError (subclass ValueError) sehingga
+    ditangkap jalur bersih main() parse_verdict (exit 1) maupun
+    run_judge (exit 3).
+    """
     sys.path.insert(0, str(HERE))
-    from yaml_lite import load_file
+    from yaml_lite import load_file, YamlLiteError
     data = load_file(path)
-    ids = {c["id"] for c in data.get("criteria", [])}
+    if not isinstance(data, dict) or "criteria" not in data:
+        raise YamlLiteError("rubrik tidak punya 'criteria'")
+    criteria = data["criteria"]
+    if not isinstance(criteria, list):
+        raise YamlLiteError("'criteria' bukan daftar")
+    ids = set()
+    for c in criteria:
+        # Paritas Rust: id harus string (Rust: as_str()) — id angka/dict
+        # ditolak dengan pesan yang sama seperti entri tanpa id.
+        if not isinstance(c, dict) or not isinstance(c.get("id"), str):
+            raise YamlLiteError("entri criteria tanpa 'id'")
+        ids.add(c["id"])
     h = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     return h, ids
 
@@ -423,7 +524,156 @@ def self_test():
     assert vc21["conflict_decision"] is None, vc21
     vc22 = parse_verdict("2) TDD: tes ditulis sesudah kode")
     assert vc22["conflict_decision"] is None, vc22
-    print("self-test: OK (verdict turunan + temuan terstruktur + bukti/kutipan + penomoran + hash rubrik + UNCLEAR)")
+    # F-2 (v1.4 fix12a): batas kata + negasi pada verdict/severity.
+    # S3.1: "TIDAK VALIDASI" bukan verdict.
+    vc23 = parse_verdict("Putusan: TIDAK VALIDASI.")
+    assert vc23["judge_verdict"] is None and vc23["verdict"] == "UNCLEAR", vc23
+    # S3.2: "bukan pemblokir" -> severity dokumen (judul "Dokumen: ..."), verdict VALID.
+    vc24 = parse_verdict("Putusan: VALID.\nT1 — Dokumen: ini bukan pemblokir, hanya catatan.")
+    assert vc24["verdict"] == "VALID" and vc24["findings"][0]["severity"] == "dokumen", vc24
+    # S3.4: "bukan TIDAK VALID" bukan verdict.
+    vc25 = parse_verdict("Putusan: bukan TIDAK VALID.")
+    assert vc25["judge_verdict"] is None and vc25["verdict"] == "UNCLEAR", vc25
+    # "bukan VALID" bukan verdict.
+    vc26 = parse_verdict("Putusan: bukan VALID.")
+    assert vc26["judge_verdict"] is None and vc26["verdict"] == "UNCLEAR", vc26
+    # Negasi + verdict asli: verdict asli tetap dihitung.
+    vc27 = parse_verdict("Putusan: VALID. Catatan: ini bukan TIDAK VALID.")
+    assert vc27["judge_verdict"] == "VALID" and vc27["verdict"] == "VALID", vc27
+    # Batas kata severity: "pemblokiran" bukan "pemblokir".
+    vc28 = parse_verdict("Putusan: VALID.\nT1 — Pemblokiran data tidak lengkap.")
+    assert vc28["findings"][0]["severity"] == "tidak-diketahui", vc28
+    assert vc28["verdict"] == "VALID", vc28
+    # Negasi "memblokir": "bukan memblokir" -> minor (judul "Minor: ...").
+    vc29 = parse_verdict("Putusan: VALID.\nT1 — Minor: ini bukan memblokir, hanya catatan.")
+    assert vc29["findings"][0]["severity"] == "minor" and vc29["verdict"] == "VALID", vc29
+    # F-8 (v1.4 fix12a): hash salah disebut dulu, hash benar kemudian -> cocok.
+    vc30 = parse_verdict("Rubrik: rubric_v1.2.yaml sha256 " + "b" * 64 + "\n"
+                         "Rubrik: rubric_v1.2.yaml sha256 " + "a" * 64 + "\nPutusan: VALID.",
+                         rubric_hash="a" * 64)
+    assert vc30["rubric_hash_match"] is True and vc30["rejected"] is False, vc30
+    # F-8: dua hash salah -> tetap ditolak.
+    vc31 = parse_verdict("Rubrik: rubric_v1.2.yaml sha256 " + "b" * 64 + "\n"
+                         "Rubrik: rubric_v1.2.yaml sha256 " + "c" * 64 + "\nPutusan: VALID.",
+                         rubric_hash="a" * 64)
+    assert vc31["rubric_hash_match"] is False and vc31["rejected"] is True, vc31
+    # F-9 (v1.4 fix12a): baris catatan biasa bukan konflik.
+    vc32 = parse_verdict("Putusan: VALID.\nCatatan: tetap waspada soal angka.")
+    assert vc32["conflicts"] == [], vc32
+    # F-9: konflik asli tetap tertangkap meski ada baris catatan.
+    vc33 = parse_verdict("Putusan: VALID.\n〜ぬ: tetap N2.\nCatatan: tetap waspada soal angka.")
+    assert len(vc33["conflicts"]) == 1 and "〜ぬ" in vc33["conflicts"][0]["text"], vc33
+    # F-9: label catatan lain ("Keterangan:", "Catatan penting:") juga bukan konflik.
+    vc34 = parse_verdict("Putusan: VALID.\nKeterangan: tetap periksa angka.\nCatatan penting: tetap waspada.")
+    assert vc34["conflicts"] == [], vc34
+    # M-1 (v1.4 fix13): jalur CLI berkas hilang / bukan UTF-8 -> pesan
+    # bersih "galat: ..." + exit 1, tanpa traceback. Vektor ini memanggil
+    # CLI lewat subprocess (bukan in-process) agar jalur main() teruji.
+    import subprocess
+    import tempfile
+
+    def _cli_galat_bersih(argv):
+        r = subprocess.run([sys.executable, str(Path(__file__))] + argv,
+                           capture_output=True, text=True)
+        assert r.returncode == 1, (argv, r.returncode, r.stderr)
+        assert "Traceback" not in r.stderr, (argv, r.stderr)
+        assert "galat:" in r.stderr, (argv, r.stderr)
+        return r
+
+    with tempfile.TemporaryDirectory() as _td:
+        _v = Path(_td) / "v.txt"
+        _v.write_text("Putusan: VALID.\n", encoding="utf-8")
+        # S3.8: --packet menunjuk berkas yang tidak ada.
+        vc35 = _cli_galat_bersih([str(_v), "--packet",
+                                  str(Path(_td) / "tidak-ada.txt"), "--no-log"])
+        # S3.9: --packet berisi byte bukan UTF-8.
+        _pkt = Path(_td) / "pkt.bin"
+        _pkt.write_bytes(b"\xff\xfe paket rusak")
+        vc36 = _cli_galat_bersih([str(_v), "--packet", str(_pkt), "--no-log"])
+        # N-1: berkas verdict hilang.
+        vc37 = _cli_galat_bersih([str(Path(_td) / "v-hilang.txt"), "--no-log"])
+        # Kelas yang sama: --rubric hilang.
+        vc38 = _cli_galat_bersih([str(_v), "--rubric",
+                                  str(Path(_td) / "rubrik-hilang.yaml"), "--no-log"])
+        # R-1 (v1.4 fix14): rubrik berbentuk salah -> pesan bersih "galat: ..."
+        # + exit 1, dengan pesan cerminan Rust. Juga menegaskan stderr
+        # Python == Rust (tanpa awalan path) untuk galat bentuk.
+        def _rubrik_galat(nama, isi, pesan):
+            _r = Path(_td) / nama
+            _r.write_text(isi, encoding="utf-8")
+            _out = _cli_galat_bersih([str(_v), "--rubric", str(_r), "--no-log"])
+            assert pesan in _out.stderr, (_r, pesan, _out.stderr)
+            return _out
+
+        vc40 = _rubrik_galat("r-list.yaml", "- a\n- b\n",
+                             "rubrik tidak punya 'criteria'")
+        vc41 = _rubrik_galat("r-noid.yaml", "criteria:\n  - nama: tanpa-id\n",
+                             "entri criteria tanpa 'id'")
+        vc42 = _rubrik_galat("r-bukan-list.yaml", "criteria: bukan-list\n",
+                             "'criteria' bukan daftar")
+        vc43 = _rubrik_galat("r-kosong.yaml", "", "rubrik tidak punya 'criteria'")
+        # N-1 (keputusan parent, selaras Rust): rubrik tanpa kunci
+        # criteria ditolak, bukan lanjut diam-diam.
+        vc44 = _rubrik_galat("r-tanpa-criteria.yaml", "judul: tanpa-criteria\n",
+                             "rubrik tidak punya 'criteria'")
+        # Paritas Rust (as_str): id harus string.
+        vc45 = _rubrik_galat("r-id-angka.yaml", "criteria:\n  - id: 123\n",
+                             "entri criteria tanpa 'id'")
+        # D-1 (v1.4 fix15): rubrik tersarang dalam (>400 level) ditolak
+        # bersih dengan pesan batas kedalaman (cerminan yaml_lite.py /
+        # yaml.rs). Bentuk EGM probe-deep2.py: batas Python dipatok
+        # empiris — n=398 diterima, n=399 ditolak.
+        def _sarang_egm(n):
+            garis = ["criteria:", "  - id: K1", "    deskripsi:"]
+            for i in range(n):
+                garis.append("      " + "  " * i + f"k{i}:")
+            garis.append("      " + "  " * n + "nilai: 1")
+            return "\n".join(garis) + "\n"
+
+        vc46 = _rubrik_galat("r-sarang500.yaml", _sarang_egm(500),
+                             "kedalaman nesting YAML melebihi batas 400 level")
+        # Batas bawah: sarang 398 (tepat di bawah batas) tetap diterima.
+        _r398 = Path(_td) / "r-sarang398.yaml"
+        _r398.write_text(_sarang_egm(398), encoding="utf-8")
+        _o398 = subprocess.run([sys.executable, str(Path(__file__)),
+                                str(_v), "--rubric", str(_r398), "--no-log"],
+                               capture_output=True, text=True)
+        assert _o398.returncode == 0, (_r398, _o398.returncode, _o398.stderr)
+        assert '"verdict": "VALID"' in _o398.stdout, _o398.stdout
+        vc47 = _o398
+    # M-2 (v1.4 fix13): label catatan dengan NBSP di antara kata bukan konflik.
+    vc39 = parse_verdict("Putusan: VALID.\nCatatan\u00a0Tambahan: tetap waspada soal angka.")
+    assert vc39["conflicts"] == [], vc39
+    # T-79 (v1.4 fix16): "tidak" sebagai negator pemblokir/memblokir.
+    # "tidak memblokir rilis" -> minor, verdict VALID.
+    vc48 = parse_verdict("Putusan: VALID.\nT1 — Minor: tidak memblokir rilis.")
+    assert vc48["findings"][0]["severity"] == "minor" and vc48["verdict"] == "VALID", vc48
+    # "tidak pemblokir" -> minor.
+    vc49 = parse_verdict("Putusan: VALID.\nT1 — Minor: tidak pemblokir, hanya catatan.")
+    assert vc49["findings"][0]["severity"] == "minor" and vc49["verdict"] == "VALID", vc49
+    # Tanpa negator: pemblokir tetap pemblokir.
+    vc50 = parse_verdict("Putusan: TIDAK VALID.\nT1 — Pemblokir: hasil salah.")
+    assert vc50["findings"][0]["severity"] == "pemblokir" and vc50["verdict"] == "TIDAK VALID", vc50
+    # Negatif: frasa verdict "TIDAK VALID" di judul temuan tetap
+    # ditangani benar — "tidak" di sini BUKAN kata tepat sebelum
+    # "pemblokir" (kata sebelumnya "—"), jadi severity tetap pemblokir
+    # dan verdict TIDAK VALID.
+    vc51 = parse_verdict("Putusan: TIDAK VALID.\nT1 — Pemblokir: TIDAK VALID.")
+    assert vc51["findings"][0]["severity"] == "pemblokir" and vc51["verdict"] == "TIDAK VALID", vc51
+    # T-78 (v1.4 fix16): hash campuran — hash salah dulu + hash benar
+    # kemudian -> cocok, TIDAK ditolak, tapi ADA peringatan hash campuran.
+    vc52 = parse_verdict("Rubrik: rubric_v1.2.yaml sha256 " + "b" * 64 + "\n"
+                         "Rubrik: rubric_v1.2.yaml sha256 " + "a" * 64 + "\nPutusan: VALID.",
+                         rubric_hash="a" * 64)
+    assert vc52["rubric_hash_match"] is True and vc52["rejected"] is False, vc52
+    assert any("hash rubrik lain ikut disebut dan tidak cocok: bbbbbbbbbbbb" in w
+               for w in vc52["warnings"]), vc52
+    # Negatif: hanya hash benar -> cocok tanpa peringatan hash campuran.
+    vc53 = parse_verdict("Rubrik: rubric_v1.2.yaml sha256 " + "a" * 64 + "\nPutusan: VALID.",
+                         rubric_hash="a" * 64)
+    assert vc53["rubric_hash_match"] is True and vc53["rejected"] is False, vc53
+    assert not any("ikut disebut" in w for w in vc53["warnings"]), vc53
+    print("self-test: OK (verdict turunan + temuan terstruktur + bukti/kutipan + penomoran + hash rubrik + UNCLEAR + galat berkas CLI + label NBSP + bentuk rubrik + kedalaman rubrik + negator tidak + hash campuran)")
     return 0
 
 
@@ -444,16 +694,47 @@ def main():
         return self_test()
     if not args.verdict:
         ap.error("butuh berkas teks verdict (atau --self-test)")
-    text = Path(args.verdict).read_text(encoding="utf-8")
+    # M-1 (v1.4 fix13; S3.8/S3.9/N-1): pembacaan berkas input CLI yang
+    # gagal BUKAN traceback — pesan bersih "galat: ..." ke stderr + exit 1,
+    # cerminan err_exit Rust di cmd_parse_verdict (exit 1 juga di sana),
+    # agar perilaku CLI Python == Rust atas masukan yang sama. (OSError,
+    # ValueError) menutup berkas hilang / bukan direktori / bukan UTF-8
+    # (UnicodeDecodeError adalah ValueError; YamlLiteError juga).
+    # Jalur --rubric dibungkus juga: kelas yang sama, satu baris di bawah.
+    try:
+        text = Path(args.verdict).read_text(encoding="utf-8")
+    except (OSError, ValueError) as e:
+        print(f"galat: tidak bisa membaca {args.verdict}: {e}", file=sys.stderr)
+        return 1
     packet_text, packet_sha, packet_chars = None, None, None
     if args.packet:
-        raw = Path(args.packet).read_bytes()
-        packet_text = raw.decode("utf-8")
+        try:
+            raw = Path(args.packet).read_bytes()
+        except OSError as e:
+            print(f"galat: tidak bisa membaca {args.packet}: {e}", file=sys.stderr)
+            return 1
+        try:
+            packet_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            print(f"galat: {args.packet} bukan UTF-8 valid", file=sys.stderr)
+            return 1
         packet_sha = hashlib.sha256(raw).hexdigest()
         packet_chars = len(packet_text)
     rubric_hash, criteria_ids = None, None
     if args.rubric:
-        rubric_hash, criteria_ids = load_rubric(args.rubric)
+        from yaml_lite import YamlLiteError
+        try:
+            rubric_hash, criteria_ids = load_rubric(args.rubric)
+        except YamlLiteError as e:
+            # R-1 (v1.4 fix14): pesan cerminan Rust persis (tanpa awalan
+            # path) — err_exit Rust mencetak isi Err apa adanya — agar
+            # stderr Python == Rust atas rubrik berbentuk salah; diikat
+            # diff_test vektor 33.
+            print(f"galat: {e}", file=sys.stderr)
+            return 1
+        except (OSError, ValueError) as e:
+            print(f"galat: tidak bisa membaca {args.rubric}: {e}", file=sys.stderr)
+            return 1
     out = parse_verdict(text, packet_text=packet_text,
                         rubric_hash=rubric_hash, criteria_ids=criteria_ids)
     if args.cost is not None:

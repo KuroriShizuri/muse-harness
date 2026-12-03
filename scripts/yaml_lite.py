@@ -22,6 +22,16 @@ class YamlLiteError(ValueError):
     pass
 
 
+# F-5 (S1.8b, v1.4 fix12b): batas kedalaman nesting eksplisit. Parser ini
+# rekursif (2 frame Python per level nesting); tanpa batas, dokumen 500
+# level menabrak recursion limit dan mati RecursionError (traceback).
+# 300 level harus tetap terurai (stress S1.8) — batas 400 memberi ruang
+# di atas itu sambil menjaga frame (~800) jauh di bawah limit default
+# 1000. Bila batas ini tercapai, load() gagal dengan YamlLiteError
+# bersih, bukan RecursionError.
+BATAS_KEDALAMAN = 400
+
+
 def _strip_comment(line):
     in_s = in_d = False
     for i, ch in enumerate(line):
@@ -89,18 +99,21 @@ def _split_key(line):
     return m.group(1).strip(), (m.group(2) or "")
 
 
-def _parse_block(lines, i, indent):
+def _parse_block(lines, i, indent, kedalaman=0):
+    if kedalaman > BATAS_KEDALAMAN:
+        raise YamlLiteError(
+            f"kedalaman nesting YAML melebihi batas {BATAS_KEDALAMAN} level")
     if i >= len(lines):
         return None, i
     ind, content = lines[i]
     if ind < indent:
         return None, i
     if content == "-" or content.startswith("- "):
-        return _parse_list(lines, i, ind)
-    return _parse_map(lines, i, ind)
+        return _parse_list(lines, i, ind, kedalaman)
+    return _parse_map(lines, i, ind, kedalaman)
 
 
-def _parse_map(lines, i, indent):
+def _parse_map(lines, i, indent, kedalaman=0):
     out = {}
     while i < len(lines):
         ind, content = lines[i]
@@ -118,11 +131,11 @@ def _parse_map(lines, i, indent):
         if i + 1 < len(lines):
             nind, ncontent = lines[i + 1]
             if nind > indent:
-                val2, i = _parse_block(lines, i + 1, nind)
+                val2, i = _parse_block(lines, i + 1, nind, kedalaman + 1)
                 out[key] = val2
                 continue
             if nind == indent and (ncontent == "-" or ncontent.startswith("- ")):
-                val2, i = _parse_list(lines, i + 1, nind)
+                val2, i = _parse_list(lines, i + 1, nind, kedalaman + 1)
                 out[key] = val2
                 continue
         out[key] = None
@@ -130,7 +143,7 @@ def _parse_map(lines, i, indent):
     return out, i
 
 
-def _parse_list(lines, i, indent):
+def _parse_list(lines, i, indent, kedalaman=0):
     out = []
     while i < len(lines):
         ind, content = lines[i]
@@ -140,7 +153,7 @@ def _parse_list(lines, i, indent):
         if rest == "":
             # butir bersarang di baris berikut
             if i + 1 < len(lines) and lines[i + 1][0] > indent:
-                val, i = _parse_block(lines, i + 1, lines[i + 1][0])
+                val, i = _parse_block(lines, i + 1, lines[i + 1][0], kedalaman + 1)
                 out.append(val)
                 continue
             out.append(None)
@@ -155,7 +168,7 @@ def _parse_list(lines, i, indent):
                 i += 1
             else:
                 if i + 1 < len(lines) and lines[i + 1][0] > indent:
-                    v, i = _parse_block(lines, i + 1, lines[i + 1][0])
+                    v, i = _parse_block(lines, i + 1, lines[i + 1][0], kedalaman + 1)
                     item[key] = v
                 else:
                     item[key] = None
@@ -170,7 +183,7 @@ def _parse_list(lines, i, indent):
                     i += 1
                 else:
                     if i + 1 < len(lines) and lines[i + 1][0] > indent + 2:
-                        v3, i = _parse_block(lines, i + 1, lines[i + 1][0])
+                        v3, i = _parse_block(lines, i + 1, lines[i + 1][0], kedalaman + 1)
                         item[k2] = v3
                     else:
                         item[k2] = None
@@ -246,6 +259,26 @@ daftar-kata:
         pass
     else:
         raise AssertionError("kunci duplikat tidak gagal")
+    # F-5 (S1.8b, v1.4 fix12b): batas kedalaman nesting eksplisit —
+    # 300 level tetap terurai (stress S1.8), 500 level gagal bersih
+    # dengan YamlLiteError (bukan RecursionError).
+    def _sarang(n):
+        garis = []
+        for i in range(n):
+            garis.append("  " * i + f"k{i}:")
+        garis.append("  " * n + "v: 1")
+        return "\n".join(garis) + "\n"
+
+    d300 = load(_sarang(300))
+    assert d300["k0"]["k1"]["k2"] is not None, "nesting 300 gagal terurai"
+    d400 = load(_sarang(400))
+    assert d400["k0"] is not None, "nesting 400 (tepat di batas) gagal terurai"
+    try:
+        load(_sarang(500))
+    except YamlLiteError as exc:
+        assert "kedalaman" in str(exc), exc
+    else:
+        raise AssertionError("nesting 500 tidak gagal")
     print("self-test: OK (yaml_lite: pemetaan, daftar, kutip, tipe, penolakan fitur)")
     return 0
 

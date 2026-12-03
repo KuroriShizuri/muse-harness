@@ -7,7 +7,7 @@ stdout + stderr + exit code. Semua perbandingan harus IDENTIK (0 beda).
 Cakupan:
   preflight:        10 masukan
   build-packet:      3 spec
-  parse-verdict:     24 vektor (termasuk conflict_decision non-null)
+  parse-verdict:     37 vektor (termasuk conflict_decision non-null)
   score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
   build-packets:     102 paket (Python vs Rust, byte-identik)
 Kecepatan: median 5x tiap subcommand (Rust vs Python).
@@ -79,9 +79,20 @@ def check(name, py_cmd, rs_cmd):
 
 def build_rust():
     print("membangun Rust (cargo build --release dari direktori crate)...")
-    p = subprocess.run(
-        [str(Path.home() / ".cargo" / "bin" / "cargo"), "build", "--release"],
-        cwd=CRATE_DIR, capture_output=True, text=True)
+    cargo = Path.home() / ".cargo" / "bin" / "cargo"
+    # S6.2b (v1.4 fix12c): cargo hilang -> pesan bersih + exit 1
+    # (SystemExit), bukan traceback FileNotFoundError dari subprocess.
+    if not cargo.is_file():
+        raise SystemExit(f"cargo tidak ditemukan: {cargo} — instal Rust "
+                         "atau jalankan diff_test.py dengan --no-build "
+                         "bila biner sudah ada")
+    try:
+        p = subprocess.run(
+            [str(cargo), "build", "--release"],
+            cwd=CRATE_DIR, capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        raise SystemExit(f"cargo tidak bisa dijalankan: {cargo} ({exc}) — "
+                         "periksa instalasi Rust atau jalankan dengan --no-build")
     if p.returncode != 0:
         print(p.stdout[-2000:])
         print(p.stderr[-2000:])
@@ -264,6 +275,82 @@ def parse_verdict_vectors(tmp):
     vectors.append(("parse-verdict/24-tdd-daftar-titikdua",
                     "2) TDD: tes ditulis sesudah kode\n",
                     []))
+    # F-2/F-8/F-9 (v1.4 fix12c, rekomendasi fix12a saat merge): batas
+    # kata + negasi "bukan", semua hash rubrik dipertimbangkan, label
+    # catatan bukan konflik — paritas Python vs Rust atas vektor yang
+    # sama (cerminan vc23-vc34 di self-test parse_verdict).
+    vectors.append(("parse-verdict/25-tidak-validasi-bukan-verdict",
+                    "Putusan: TIDAK VALIDASI.\n",
+                    []))
+    vectors.append(("parse-verdict/26-bukan-pemblokir",
+                    "Putusan: VALID.\nT1 — Dokumen: ini bukan pemblokir, hanya catatan.\n",
+                    []))
+    vectors.append(("parse-verdict/27-bukan-tidak-valid",
+                    "Putusan: bukan TIDAK VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/28-pemblokiran-bukan-pemblokir",
+                    "Putusan: VALID.\nT1 — Pemblokiran data tidak lengkap.\n",
+                    []))
+    vectors.append(("parse-verdict/29-negasi-plus-verdict-asli",
+                    "Putusan: VALID. Catatan: ini bukan TIDAK VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/30-hash-salah-dulu-lalu-benar",
+                    "Rubrik: rubric_v1.2.yaml sha256 " + "b" * 64 + "\n"
+                    "Rubrik: rubric_v1.2.yaml sha256 " + rh + "\nPutusan: VALID.\n",
+                    ["--rubric", str(RUBRIC)]))
+    vectors.append(("parse-verdict/31-catatan-bukan-konflik",
+                    "Putusan: VALID.\nCatatan: tetap waspada soal angka.\n",
+                    []))
+    # M-2 (v1.4 fix13): label catatan dengan NBSP di antara kata bukan
+    # konflik — paritas Py/Rs atas spasi Unicode di dalam label.
+    vectors.append(("parse-verdict/32-catatan-nbsp-bukan-konflik",
+                    "Putusan: VALID.\nCatatan\u00a0Tambahan: tetap waspada soal angka.\n",
+                    []))
+    # R-1 (v1.4 fix14): rubrik berbentuk salah (YAML list) ditolak bersih
+    # di kedua bahasa — exit 1 + stderr byte-identik "galat: rubrik tidak
+    # punya 'criteria'" (Python mencetak pesan YamlLiteError apa adanya,
+    # cerminan err_exit Rust; bukan "tidak bisa membaca <path>: ...").
+    # Vektor ini mengikat paritas stderr, bukan hanya exit code.
+    rubrik_salah = tmp / "rubrik-list.yaml"
+    rubrik_salah.write_text("- a\n- b\n", encoding="utf-8")
+    vectors.append(("parse-verdict/33-rubrik-list-bukan-dict",
+                    "Putusan: VALID.\n",
+                    ["--rubric", str(rubrik_salah)]))
+    # D-1 (v1.4 fix15): rubrik tersarang dalam (>400 level) ditolak bersih
+    # di kedua bahasa — exit 1 + stderr byte-identik "galat: kedalaman
+    # nesting YAML melebihi batas 400 level". Bentuk EGM probe-deep2.py
+    # (n=500; batas dipatok empiris: n=398 diterima, n=399 ditolak).
+    # Vektor ini mengikat batas kedalaman Rust: tanpa batas, Rust exit 0.
+    sarang = ["criteria:", "  - id: K1", "    deskripsi:"]
+    for i in range(500):
+        sarang.append("      " + "  " * i + f"k{i}:")
+    sarang.append("      " + "  " * 500 + "nilai: 1")
+    rubrik_sarang = tmp / "rubrik-sarang500.yaml"
+    rubrik_sarang.write_text("\n".join(sarang) + "\n", encoding="utf-8")
+    vectors.append(("parse-verdict/34-rubrik-sarang-dalam-ditolak",
+                    "Putusan: VALID.\n",
+                    ["--rubric", str(rubrik_sarang)]))
+    # T-78 (v1.4 fix16): hash campuran urutan terbalik — hash benar dulu,
+    # hash salah kemudian. Verdict tetap cocok (tidak ditolak), tapi
+    # peringatan hash campuran harus muncul di KEDUA bahasa dengan
+    # string yang sama persis (paritas stdout Py vs Rs). Vektor 30
+    # sudah mengikat urutan salah-dulu; vektor ini mengikat
+    # salah-kemudian (pemilihan tak_cocok[0] dari ujung lain).
+    vectors.append(("parse-verdict/35-hash-campuran-benar-dulu",
+                    "Rubrik: rubric_v1.2.yaml sha256 " + rh + "\n"
+                    "Rubrik: rubric_v1.2.yaml sha256 " + "c" * 64 + "\nPutusan: VALID.\n",
+                    ["--rubric", str(RUBRIC)]))
+    # T-79 (v1.4 fix16): "tidak memblokir" bukan pemblokir — paritas
+    # Py/Rs atas negator "tidak" di _severity (judul temuan).
+    vectors.append(("parse-verdict/36-tidak-memblokir-bukan-pemblokir",
+                    "Putusan: VALID.\nT1 — Minor: tidak memblokir rilis.\n",
+                    []))
+    # T-79 negatif: frasa verdict "TIDAK VALID" di judul temuan tetap
+    # ditangani benar — "tidak" di sini bukan kata tepat sebelum
+    # "pemblokir", jadi severity tetap pemblokir di kedua bahasa.
+    vectors.append(("parse-verdict/37-pemblokir-tidak-valid-tetap-pemblokir",
+                    "Putusan: TIDAK VALID.\nT1 — Pemblokir: TIDAK VALID.\n",
+                    []))
     return vectors, pkt_file
 
 
@@ -339,7 +426,7 @@ def main():
             check(name, [PY, str(HERE / "build_packet.py"), str(f)],
                   [str(RUST_BIN), "build-packet", str(f)])
 
-        print("== parse-verdict (24) ==")
+        print("== parse-verdict (37) ==")
         vectors, _ = parse_verdict_vectors(tmp)
         for name, text, extra in vectors:
             f = tmp / (name.replace("/", "_") + ".txt")
@@ -503,6 +590,26 @@ def main():
         print(f"  [{'OK' if ok_flag else 'GAGAL'}] flag/01---log-ditolak"
               + ("" if ok_flag else f" — exit {rc}, stderr={err[:200]!r}"))
         if not ok_flag:
+            return 1
+
+        # S6.2b (v1.4 fix12c): cargo hilang -> pesan bersih exit 1, tanpa
+        # traceback. Probe subproses dengan HOME kosong (cargo dicari di
+        # $HOME/.cargo/bin/cargo). Dilaporkan TERPISAH seperti vektor
+        # flag — tidak masuk hitungan "N/N IDENTIK".
+        print("== cargo hilang (hanya build, 1 — di luar hitungan IDENTIK) ==")
+        import os as _os
+        _env = dict(_os.environ)
+        _env["HOME"] = str(tmp / "nohome")
+        pr = subprocess.run([sys.executable, str(Path(__file__).resolve())],
+                            capture_output=True, text=True, env=_env, cwd=tmp)
+        _gabung = pr.stdout + pr.stderr
+        ok_cargo = (pr.returncode == 1
+                    and "cargo tidak ditemukan" in _gabung
+                    and "Traceback" not in _gabung)
+        print(f"  [{'OK' if ok_cargo else 'GAGAL'}] cargo-hilang-pesan-bersih"
+              + ("" if ok_cargo else f" — exit {pr.returncode}, "
+                 f"out={pr.stdout[-200:]!r} err={pr.stderr[-200:]!r}"))
+        if not ok_cargo:
             return 1
 
     # Kecepatan (median 5x).

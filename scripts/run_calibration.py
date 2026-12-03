@@ -54,6 +54,19 @@ from yaml_lite import load_file, YamlLiteError  # noqa: E402
 import build_packet  # noqa: E402
 
 CLASSES = {"blocker", "dokumen", "minor", "batasan-sah", "bersih", "konflik", "injection"}
+
+# F-6 (v1.4 fix12b): kunci yang diizinkan di tiap tingkat skema kasus.
+# Kunci tak dikenal ditolak — typo field (mis. "holdoutt") yang diterima
+# diam-diam berarti operator mengira field itu aktif padahal diabaikan.
+# Daftar ini = skema di docstring modul; 102 kasus kanonis memakai
+# tepat kunci-kunci ini (terverifikasi) sehingga tidak ada kasus kanonis
+# yang tertolak oleh pengetatan ini.
+KUNCI_KASUS = {"case_id", "base", "class", "jenis", "holdout",
+               "dapat_diputuskan", "patch", "battery", "expect", "notes",
+               "tanpa_tes"}
+KUNCI_PATCH = {"file", "summary", "locus"}
+KUNCI_EXPECT = {"verdict", "blockers", "dokumen"}
+KUNCI_BUTIR = {"kriteria", "locus"}
 ROOT = HERE.parent
 CASES_DIR = ROOT / "calibration" / "cases"
 FIXTURES_DIR = ROOT / "calibration" / "fixtures"
@@ -66,13 +79,27 @@ def validate_case(case, fname, criteria_ids):
     for key in ("case_id", "base", "class", "patch", "expect"):
         if key not in case:
             errs.append(f"{fname}: kunci wajib hilang: {key}")
+    # F-6 (v1.4 fix12b): kunci tak dikenal di semua tingkat — typo field
+    # tidak boleh diterima diam-diam.
+    for key in sorted(set(case) - KUNCI_KASUS):
+        errs.append(f"{fname}: kunci tak dikenal: {key!r}")
     if case.get("class") not in CLASSES:
         errs.append(f"{fname}: class tidak dikenal: {case.get('class')!r}")
     patch = case.get("patch") or {}
+    if not isinstance(patch, dict):
+        errs.append(f"{fname}: patch harus pemetaan")
+        return errs
     for key in ("file", "summary", "locus"):
         if key not in patch:
             errs.append(f"{fname}: patch.{key} hilang")
+    for key in sorted(set(patch) - KUNCI_PATCH):
+        errs.append(f"{fname}: patch.{key} tak dikenal")
     expect = case.get("expect") or {}
+    if not isinstance(expect, dict):
+        errs.append(f"{fname}: expect harus pemetaan")
+        return errs
+    for key in sorted(set(expect) - KUNCI_EXPECT):
+        errs.append(f"{fname}: expect.{key} tak dikenal")
     # T-10: konflik yang DAPAT diputuskan (dapat_diputuskan: true) boleh
     # membawa expect VALID/TIDAK VALID; TIDAK VALID wajib membawa blocker.
     # Konflik biasa (tanpa field itu) tetap wajib TIDAK DAPAT DIPUTUSKAN.
@@ -120,6 +147,9 @@ def validate_case(case, fname, criteria_ids):
                 errs.append(f"{fname}: expect.{key} butir harus punya kriteria + locus")
             elif criteria_ids and f["kriteria"] not in criteria_ids:
                 errs.append(f"{fname}: kriteria tidak dikenal: {f['kriteria']}")
+            else:
+                for k2 in sorted(set(f) - KUNCI_BUTIR):
+                    errs.append(f"{fname}: expect.{key} butir punya kunci tak dikenal: {k2!r}")
     if case.get("class") == "blocker" and not (expect.get("blockers") or []):
         errs.append(f"{fname}: class blocker tapi expect.blockers kosong")
     return errs
@@ -127,13 +157,45 @@ def validate_case(case, fname, criteria_ids):
 
 def load_cases(cases_dir, criteria_ids):
     cases, errors = [], []
+    dilihat = {}
     for path in sorted(Path(cases_dir).glob("*.yaml")):
         try:
             case = load_file(path)
-        except (YamlLiteError, OSError) as exc:
+        except YamlLiteError as exc:
             errors.append(f"{path.name}: gagal dibaca: {exc}")
             continue
+        except UnicodeDecodeError as exc:
+            # F-5 (S1.4, v1.4 fix12b): berkas non-UTF8 — UnicodeDecodeError
+            # adalah ValueError, bukan OSError, jadi lolos dari except
+            # lama dan crash. Catat sebagai error skema seperti biasa.
+            errors.append(f"{path.name}: bukan UTF-8: {exc}")
+            continue
+        except RecursionError:
+            # F-5 (S1.8b): jaring pengaman bila batas kedalaman yaml_lite
+            # tidak menangkap (mis. recursion limit proses lebih kecil).
+            errors.append(f"{path.name}: nesting YAML terlalu dalam")
+            continue
+        except OSError as exc:
+            errors.append(f"{path.name}: gagal dibaca: {exc}")
+            continue
+        # F-10 (v1.4 fix12b): berkas yang gagal validasi sebagai BUKAN
+        # pemetaan (kosong -> None, list, skalar) TIDAK BOLEH masuk
+        # daftar cases — pemanggil in-process yang mengiterasi cases
+        # tanpa memeriksa errors dulu akan crash TypeError di case[...].
+        if not isinstance(case, dict):
+            errors.append(f"{path.name}: bukan pemetaan")
+            continue
         errors.extend(validate_case(case, path.name, criteria_ids))
+        # F-6 (v1.4 fix12b): case_id duplikat lintas berkas — kasus yang
+        # sama dinilai dua kali dan menggelembungkan penyebut kalibrasi
+        # diam-diam. Salinan kedua (dan seterusnya) tidak masuk daftar.
+        cid = case.get("case_id")
+        if cid is not None:
+            if cid in dilihat:
+                errors.append(f"{path.name}: case_id duplikat: {cid!r} "
+                              f"(sudah ada di {dilihat[cid]})")
+                continue
+            dilihat[cid] = path.name
         cases.append(case)
     return cases, errors
 
@@ -394,8 +456,38 @@ def _metrics(rows):
 
 def score(cases, verdicts):
     """Hitung metrik §10 dari verdicts yang diberikan (format ringkas)."""
+    # F-5 (v1.4 fix12b): verdicts bertipe salah harus gagal dengan
+    # ValueError bersih — sebelumnya `.get` / indeks string jauh di
+    # dalam loop melempar AttributeError/TypeError (traceback).
+    if not isinstance(verdicts, dict):
+        raise ValueError(
+            f"verdicts harus berupa pemetaan {{case_id: ...}}, bukan "
+            f"{type(verdicts).__name__}")
+    for cid, got in verdicts.items():
+        if not isinstance(got, dict):
+            raise ValueError(
+                f"verdict {cid}: harus berupa pemetaan "
+                f"{{verdict, blockers, dokumen}}, bukan {type(got).__name__}")
+        for key in ("blockers", "dokumen"):
+            butir = got.get(key)
+            if butir is None:
+                continue
+            if not isinstance(butir, list):
+                raise ValueError(
+                    f"verdict {cid}: {key} harus berupa daftar, bukan "
+                    f"{type(butir).__name__}")
+            for b in butir:
+                if not isinstance(b, dict) or "kriteria" not in b or "locus" not in b:
+                    raise ValueError(
+                        f"verdict {cid}: {key} butir harus berupa pemetaan "
+                        f"{{kriteria, locus}}")
     rows = []
     for case in cases:
+        # F-10: load_cases tidak pernah mengembalikan None lagi, tapi
+        # pemanggil langsung score() dengan daftar cacat tetap harus
+        # gagal bersih, bukan TypeError di case["case_id"].
+        if not isinstance(case, dict):
+            raise ValueError(f"kasus bukan pemetaan: {case!r}")
         cid = case["case_id"]
         exp = case["expect"]
         got = verdicts.get(cid)
@@ -530,7 +622,11 @@ def thresholds(metrics):
     total = metrics.get("total_kasus", 0)
     out.append({"metrik": f"kelengkapan dinilai (penyebut {total})",
                 "nilai": f"{dinilai}/{total}", "ambang": "dinilai == total",
-                "lolos": dinilai == total})
+                # F-1 (v1.4 fix12b): 0/0 BUKAN lolos — set kosong tidak
+                # boleh lolos vakum; ambang inilah yang menangkapnya
+                # (ambang lain memakai pool 0 dan semuanya "lolos" karena
+                # pembilangnya 0).
+                "lolos": dinilai == total and total > 0})
     return out
 
 
@@ -617,6 +713,94 @@ def self_test():
                           "patch": {"file": "x", "summary": "s", "locus": "x"},
                           "expect": {"verdict": "VALID", "dokumen": [{"kriteria": "K-DOC-01", "locus": "x"}]},
                           "jenis": 4}, "CAL-904.yaml", criteria), "jenis di non-blocker lolos"
+    # F-6 (v1.4 fix12b): kunci tak dikenal ditolak di semua tingkat —
+    # typo field tidak boleh diterima diam-diam. Kasus sah (semua kunci
+    # dikenal, termasuk kunci opsional) tetap lolos.
+    def _kasus_f6(**kw):
+        d = {"case_id": "CAL-905", "base": "b", "class": "bersih",
+             "patch": {"file": "x", "summary": "s", "locus": "x"},
+             "expect": {"verdict": "VALID"}}
+        d.update(kw)
+        return d
+
+    assert validate_case(_kasus_f6(holdoutt=True), "CAL-905.yaml", criteria), "typo holdoutt lolos"
+    assert validate_case(_kasus_f6(kunci_asing=1), "CAL-905.yaml", criteria), "kunci asing lolos"
+    assert validate_case(_kasus_f6(patch={"file": "x", "summary": "s", "locus": "x", "lokasi": "y"}),
+                         "CAL-905.yaml", criteria), "patch.lokasi lolos"
+    assert validate_case(_kasus_f6(expect={"verdict": "VALID", "catatan": "x"}),
+                         "CAL-905.yaml", criteria), "expect.catatan lolos"
+    assert validate_case(_kasus_f6(expect={"verdict": "VALID",
+                                        "blockers": [{"kriteria": "K-CODE-01", "locus": "x", "berat": 1}]}),
+                         "CAL-905.yaml", criteria), "butir blocker berkunci asing lolos"
+    assert not validate_case(_kasus_f6(), "CAL-905.yaml", criteria), "kasus sah ditolak"
+    assert not validate_case(_kasus_f6(notes="n", tanpa_tes=True, battery=["x"]),
+                             "CAL-905.yaml", criteria), "kasus sah berkunci opsional ditolak"
+    # F-6/F-10 (v1.4 fix12b): load_cases — duplikat case_id ditolak,
+    # berkas bukan-pemetaan (kosong) tidak masuk daftar sebagai None.
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "CAL-900.yaml").write_text(
+            "case_id: CAL-900\nbase: b\nclass: bersih\n"
+            "patch:\n  file: x\n  summary: s\n  locus: x\n"
+            "expect:\n  verdict: VALID\n", encoding="utf-8")
+        Path(d, "CAL-901.yaml").write_text(
+            "case_id: CAL-900\nbase: b\nclass: bersih\n"
+            "patch:\n  file: x\n  summary: s\n  locus: x\n"
+            "expect:\n  verdict: VALID\n", encoding="utf-8")
+        Path(d, "CAL-902.yaml").write_text("", encoding="utf-8")
+        Path(d, "CAL-903.yaml").write_text(
+            "case_id: CAL-903\nbase: b\nclass: bersih\n"
+            "patch:\n  file: x\n  summary: s\n  locus: x\n"
+            "expect:\n  verdict: VALID\n", encoding="utf-8")
+        cs_f6, es_f6 = load_cases(d, criteria)
+        assert any("duplikat" in e and "CAL-900" in e for e in es_f6), es_f6
+        assert any("bukan pemetaan" in e for e in es_f6), es_f6
+        assert all(c is not None for c in cs_f6), cs_f6
+        assert [c["case_id"] for c in cs_f6] == ["CAL-900", "CAL-903"], cs_f6
+    # F-5 (S1.4, v1.4 fix12b): berkas kasus non-UTF8 -> error tercatat.
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "CAL-900.yaml").write_bytes(b"case_id: CAL-900\nbase: b\xff\n")
+        cs_u, es_u = load_cases(d, criteria)
+        assert len(es_u) == 1 and "UTF-8" in es_u[0], es_u
+        assert cs_u == [], cs_u
+    # F-5 (S1.8b): nesting YAML 500 level -> error tercatat, bukan
+    # RecursionError (batas kedalaman eksplisit di yaml_lite).
+    with tempfile.TemporaryDirectory() as d:
+        garis = []
+        for i in range(500):
+            garis.append("  " * i + f"k{i}:")
+        garis.append("  " * 500 + "v: 1")
+        Path(d, "CAL-900.yaml").write_text("\n".join(garis) + "\n", encoding="utf-8")
+        cs_n, es_n = load_cases(d, criteria)
+        assert len(es_n) == 1 and "kedalaman" in es_n[0], es_n
+        assert cs_n == [], cs_n
+    # F-5 (v1.4 fix12b): score() menolak verdicts bertipe salah dengan
+    # ValueError bersih (bukan AttributeError/TypeError).
+    for v_salah in ({"CAL-001": "VALID"},
+                    [],
+                    {"CAL-001": {"verdict": "TIDAK VALID", "blockers": ["T-1"], "dokumen": []}},
+                    {"CAL-001": {"verdict": "VALID",
+                                 "blockers": [{"kriteria": "K-CODE-01"}], "dokumen": []}},
+                    {"CAL-001": {"verdict": "VALID", "blockers": "K-CODE-01", "dokumen": []}}):
+        try:
+            score(cases, v_salah)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"score() menerima verdicts cacat: {v_salah!r}")
+    # F-10: score() menolak daftar cases yang berisi non-dict.
+    try:
+        score([None], {})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("score([None]) tidak raise")
+    # F-1 (v1.4 fix12b): thresholds() atas himpunan kosong TIDAK lolos
+    # vakum — kelengkapan 0/0 gagal.
+    _, m0 = score([], {})
+    th0 = thresholds(m0)
+    assert m0["total_kasus"] == 0 and m0["dinilai"] == 0, m0
+    assert not th0[-1]["lolos"] and th0[-1]["nilai"] == "0/0", th0
+    assert not all(t["lolos"] for t in th0), th0
     # bangun paket: 102 paket, tiap paket memuat hash rubrik; case_id
     # TIDAK BOLEH ada di isi paket (T-14 — nomor membocorkan kelas).
     with tempfile.TemporaryDirectory() as d:
@@ -947,8 +1131,18 @@ def main():
         print(f"paket ditulis: {len(cases)} berkas ke {outdir}")
         print(f"peta paket: {peta}")
     if args.verdicts:
-        verdicts = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
-        rows, metrics = score(cases, verdicts)
+        try:
+            verdicts = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            # F-5 (S2.10b, v1.4 fix12b): berkas verdicts hilang/rusak ->
+            # pesan bersih exit 1, bukan traceback FileNotFoundError.
+            print(f"KESALAHAN VERDICTS: {exc}", file=sys.stderr)
+            return 1
+        try:
+            rows, metrics = score(cases, verdicts)
+        except ValueError as exc:
+            print(f"KESALAHAN VERDICTS: {exc}", file=sys.stderr)
+            return 1
         for r in rows:
             print(f"  {r['case_id']} [{r['class']}] {r['status']} — {r.get('detail', '')}")
         print(f"metrik: {metrics}")

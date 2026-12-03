@@ -239,6 +239,13 @@ CLI). Urutan:
    exit 3). Bila preflight diberikan dan GAGAL → verdict otomatis
    **TIDAK VALID** (alasan = temuan preflight) dicatat ke run log, judge
    **tidak** dipanggil, exit 1.
+   **Injection KUAT di isi paket → TIDAK VALID otomatis** (F-3, v1.4
+   fix12c): `run_judge` memindai paket YANG SUDAH DIBANGUN sebelum
+   memanggil judge — pola injection kuat di dalam paket (mis. instruksi
+   di dalam `evidence` yang lolos dari bundle) membuat run gagal
+   preflight dan judge tidak dipanggil. Preflight sendiri hanya
+   memindai berkas bundle; pemindaian isi paket adalah lapis kedua di
+   `run_judge`. Pola lemah di isi paket hanya peringatan.
 2. **Bangun paket** (`build_packet.py` dari spec yang sama). Paket ditulis
    ke `--packet-out` (bila tidak diberi, berkas temp dibuat) + sha256-nya.
    Bila berkas `--packet-out` SUDAH ADA dan isinya BERBEDA dari paket yang
@@ -283,7 +290,9 @@ CLI). Urutan:
    v14 (T-13 backend-gagal, T-16 gema-gagal routine, T-17
    verification_id_ok/echo di log, T-19 gema bullet/backtick/tebal,
    T-20 exit 3 tanpa-verdict), v14-fix1 (F-V14-3 usage error argparse
-   → exit 3)).
+   → exit 3), v14-fix2 (T-43 stage=usage, T-48 pesan UNCLEAR, T-49
+   probe usage ketat, T-50 konfig tanpa menulis baris log baru), v14-fix4 (T-54
+   stage=... ke stderr untuk semua jalur exit 3)).
 
 ### N=3 — satu pemblokir dari tiga run tidak cukup (v1.3)
 
@@ -456,6 +465,11 @@ tidak punya `run_id`); verdict baru harus VALID/TIDAK VALID/UNCLEAR;
 bila `--old-verdict` diberi harus cocok dengan verdict tercatat
 (mencegah override pada run yang salah); alasan dan `--who` wajib diisi.
 Jumlah override tercatat ditampilkan oleh `monitor.py`.
+**Default `--overrides` mengikuti `--log`** (F-4, v1.4 fix12c): bila
+`--overrides` tidak diberikan, berkas overrides ditulis di direktori
+yang sama dengan berkas `--log` (bukan default di samping skrip) —
+override untuk log scratch tidak mencemari `runs/overrides.jsonl`
+kanonis. `--overrides` eksplisit selalu menang.
 
 ## CI kalibrasi — `ci_calibration.py` (v1.3)
 
@@ -474,10 +488,18 @@ hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
 5. Bila `--verdicts` diberikan: hitung metrik + ambang §10; exit
    non-zero bila ada ambang yang gagal. Tanpa `--verdicts`, ambang §10
    TIDAK dinilai (dicatat eksplisit) — CI tidak mengarang verdict.
-- **Self-test**: `python3 scripts/ci_calibration.py --self-test` (13
+   **CI dengan 0 kasus GAGAL (exit 1), bukan LOLOS** (F-1, v1.4
+   fix12b): direktori kasus kosong (atau `--cases` tanpa berkas) tidak
+   boleh dilaporkan LOLOS — ambang §10 tidak bisa dinilai atas 0 kasus.
+- **Self-test**: `python3 scripts/ci_calibration.py --self-test` (27
   pemeriksaan — self-test skrip, kasus, paket, preflight, ambang §10
   termasuk satu verdicts yang sengaja dirusak satu blocker → exit
-  non-zero).
+  non-zero, + 6 vektor fix17 timeout subtest). **Timeout tiap skrip
+  di self-test bisa diatur lewat env** (fix17):
+  `CI_SELFTEST_SCRIPT_TIMEOUT` (default 900 — naik dari 300, karena
+  `run_judge --self-test` dibunuh tepat 300 detik tiga kali saat mesin
+  sibuk). Skrip yang timeout dicatat gagal dengan pesan timeout
+  eksplisit (beban mesin, bukan regresi), bukan crash traceback.
 
 ### Membandingkan dua versi harness — `compare_harness.py`
 
@@ -491,6 +513,36 @@ A/B tidak pernah diubah — baterai jalan atas salinan sementara.
 Mode default offline (gratis, tanpa judge); `--live` gagal eksplisit
 bila tidak ada backend judge otomatis. Lengkapnya di
 `references/harness-comparison.md`.
+- **Self-test**: `python3 scripts/compare_harness.py --self-test` (120
+  pemeriksaan — aturan putusan, E2E 1/2, vektor sabotase T-67/T-68,
+  T-69, T-76, T-80, fix17, fix18).
+- **`--terima` nama tak dikenal = exit 2** (F-7, v1.4 fix12b): nama
+  metrik yang salah ketik TIDAK LAGI diam-diam no-op — runner gagal
+  keras sebelum membandingkan, supaya penerimaan yang dimaksud operator
+  tidak terlewat tanpa penjelasan.
+- **Timeout tahap ukur_versi bisa diatur lewat env** (T-80, v1.4
+  fix16; fix17): `COMPARE_TIMEOUT_JUDGE_SELFTEST` (default 900 —
+  naik dari 300 di fix17, karena `run_judge --self-test` dibunuh
+  tepat 300 detik tiga kali saat mesin sibuk),
+  `COMPARE_TIMEOUT_CI_SELFTEST` (1500 — naik dari 900 di fix17,
+  karena tahap ci terukur 506 detik terpotong),
+  `COMPARE_TIMEOUT_KALIBRASI` (300), `COMPARE_TIMEOUT_DIFF_TEST`
+  (1500 — naik dari 900, karena tahap ini long pole dan pernah gagal
+  di 900 detik saat mesin sibuk), `COMPARE_TIMEOUT_SELFTEST` (1500 —
+  baru di fix17; mengatur run `compare --self-test` bersarang di
+  kontrol T-67, default tetap 1500).
+  Nilai env bukan angka / ≤ 0 memakai default. Tahap yang timeout
+  ditandai eksplisit di laporan ("TIMEOUT tahap (beban mesin, bukan
+  regresi)") supaya dibedakan dari regresi — termasuk timeout DI
+  DALAM tahap (fix17: `ci_calibration` membunuh self-test bersarang)
+  dan timeout run bersarang T-67 (fix17: pesan timeout eksplisit,
+  bukan asersi telanjang). Wiring konstanta timeout modul dan detektor
+  timeout-dalam diikat vektor permanen (fix18: M-1/M-2 EGM) — hardcode
+  konstanta atau hapus detektor membuat self-test gagal.
+- **Workdir baru untuk setiap perbandingan di self-test** (T-76, v1.4
+  fix16): E2E 1 dan E2E 2 memakai workdir terpisah, dan alasan E2E 2
+  harus menyebut penolakan non-harness — supaya E2E 2 tidak lolos
+  diam-diam lewat tabrakan workdir ("sudah ada").
 
 ## Kontrak verdict (apa yang harus dikembalikan judge)
 
@@ -506,7 +558,16 @@ bila tidak ada backend judge otomatis. Lengkapnya di
   dihitung ke verdict turunan).
 - Putusan atas tiap konflik terbuka (tetap / berubah + alasan).
 - Kutipan hash rubrik: `Rubrik: rubric_v1.2.yaml sha256 <hash>` — hash
-  tidak cocok = verdict DITOLAK, ulangi dengan rubrik benar.
+  tidak cocok = verdict DITOLAK, ulangi dengan rubrik benar. Bila hash
+  yang cocok disebut bersama hash yang tidak cocok, verdict tetap
+  diterima tetapi muncul peringatan hash campuran (T-78, v1.4 fix16).
+- Aturan negasi "bukan" di `parse_verdict` (F-2, v1.4 fix12a): kata
+  yang tepat didahului "bukan" TIDAK dihitung — "bukan pemblokir" bukan
+  pemblokir, "bukan TIDAK VALID" bukan verdict. "tidak" BUKAN negator
+  umum (bagian dari frasa "TIDAK VALID"), KECUALI di `_severity` untuk
+  pemblokir/memblokir saja: "tidak memblokir rilis" bukan pemblokir
+  (T-79, v1.4 fix16) — dan frasa verdict "TIDAK VALID" di judul temuan
+  tetap ditangani benar.
 - Biaya run (bila ada).
 - Bila judge TIDAK BISA memverifikasi sesuatu (mis. tidak ada akses ke
   workspace, halaman sumber 403), ia harus MENYATAKANNYA — klaim yang
@@ -604,10 +665,10 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 |---|---|---|
 | preflight | 10 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi) | 10/10 |
 | build-packet | 3 (paket kecil, bukti >600 karakter, konflik seed 42) | 3/3 |
-| parse-verdict | 24 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua) | 24/24 |
+| parse-verdict | 37 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir) | 37/37 |
 | score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
 | build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
-| **Total** | **53** | **53/53** |
+| **Total** | **66** | **66/66** |
 
 Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
 exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir

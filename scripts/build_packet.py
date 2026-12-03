@@ -151,6 +151,15 @@ def render_change_test_map(entries):
 
 
 def build(spec):
+    # T-77 (v1.4 fix16): validasi title di sini dengan ValueError yang
+    # jelas — cerminan build_packet.rs ("spec tidak punya 'title'" /
+    # "title bukan string"). KeyError dari spec["title"] tidak lagi
+    # ditangkap generik di run_judge.main(): KeyError yang tersisa
+    # adalah bug harness (B-HARNESS), bukan C-KONFIG.
+    if "title" not in spec:
+        raise ValueError("spec tidak punya 'title'")
+    if not isinstance(spec["title"], str):
+        raise ValueError("title bukan string")
     out = [spec["title"], "=" * 80, ""]
     # (d) hash rubrik terkunci — selalu ditulis bila berkas rubrik ada
     try:

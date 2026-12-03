@@ -2,6 +2,602 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-03 — v1.4 fix21: tutup T-85 DOKUMEN Opus #10 (stage salah di butir preflight-wajib/paket-berbeda)
+
+Ronde perbaikan atas Opus re-validasi #10
+(`~/workspace/tmp/opus-answer-v14-fix10.txt`, verdict TIDAK VALID,
+0 PEMBLOKIR, 1 DOKUMEN: T-85; T-84 DITUTUP). Hanya dokumen — tanpa
+perubahan kode, vektor, atau hitungan apa pun. Tidak ada perubahan set
+kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256
+`4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+
+- **T-85 DOKUMEN (stage salah di butir taksonomi preflight-wajib/
+  paket-berbeda):** butir `references/error-taxonomy-exit-codes.md`
+  menulis exit 3 `stage=konfig` untuk kedua jalur itu, padahal kode
+  memancarkan `stage=preflight-wajib` dan `stage=paket-berbeda` (diikat
+  cek T-54 di `scripts/run_judge.py`); CI yang mengikuti butir itu akan
+  mencari stage yang tidak pernah muncul. Kata "Handler" juga salah —
+  kedua jalur ini adalah `return` dari `run_flow`, bukan handler
+  exception. Kalimat butir ditulis ulang mengikuti usulan Opus (N-1
+  EGM): "exit 3 `stage=preflight-wajib` / `stage=paket-berbeda`;
+  runner berhenti sebelum run apa pun dicatat, sehingga pemanggilan ini
+  tidak menulis baris log." — sekaligus mempersempit kalimat: tidak ada
+  baris run yang bisa pre-exist di jalur ini, jadi klaim "TIDAK
+  di-rollback" dihapus untuk butir ini. Klausul vakum di jalur usage
+  DITERIMA apa adanya (N-1) dan TIDAK diubah. Butir (a) entri fix20 di
+  bawah dikoreksi: stage yang disebut di sana (`stage=konfig`/
+  `stage=usage`) salah untuk butir ini — dikoreksi menjadi
+  `stage=preflight-wajib`/`stage=paket-berbeda`. Sapuan `stage=konfig`
+  se-kanvas: tidak ada lagi klaim stage=konfig yang terikat ke
+  preflight-wajib/paket-berbeda; semua kemunculan lain memang benar
+  (S4.1/S4.3/S4.5/S4.7, ValueError/RuntimeError, berkas masukan hilang,
+  B-HARNESS). Perilaku TIDAK berubah; run_judge self-test tetap 134
+  (rc=0), parse_verdict self-test OK (rc=0).
+- **V-12 (integritas tempel, BUKAN temuan atas pohon):** Opus melaporkan
+  prefiks `+` hilang di sebagian entri fix17, butir T-75/T-76, komentar
+  T-80, hunk "cargo hilang" `diff_test.py`; baris `++`/`+@@` di hunk
+  `main()` `parse_verdict.py`; sisi `-` hunk terakhir `yaml.rs` memuat
+  `kedalaman + 1`; dan baris `i -= 1` hilang di `_kata_sebelumnya`
+  (`parse_verdict.py`). Diverifikasi parent dari disk: diff gabungan
+  TIDAK mengandung baris `-` ber-`kedalaman`, TIDAK mengandung baris
+  `++`/`+@@`, dan `i -= 1` ADA di `scripts/parse_verdict.py` baris 158
+  (dicek `sed -n`, bukan alat baca) — semuanya artefak tempel, bukan
+  cacat pohon.
+- **N-1 EGM (spec kanonis paket minimal — ditambahkan parent pasca-EGM,
+  satu baris dokumen):** angka kanonis paket minimal (706 karakter, sha
+  `1b867734…`) hanya bisa direproduksi dari spec `{"title":
+  "T-PROD-MINIMAL"}` — judul itu sebelumnya tidak ada di pohon
+  (satu-satunya spec minimal di pohon adalah `{"title": "T-MINIMAL"}`
+  di self-test build_packet.py:277, yang menghasilkan 701 karakter /
+  sha `1ae30078…`). Spec kanonis dicatat di sini supaya angka kanonis
+  bisa direproduksi dari pohon saja; paritas Py==Rust berlaku untuk
+  kedua spec (diverifikasi parent: PROD 706/1b867734…, MIN
+  701/1ae30078…, Py==Rust byte-identik).
+
+## 2026-12-03 — v1.4 fix20: tutup T-84 DOKUMEN Opus #9 (klaim "tanpa baris log" mutlak)
+
+Ronde perbaikan atas Opus re-validasi #9
+(`~/workspace/tmp/opus-answer-v14-fix9.txt`, verdict TIDAK VALID,
+0 PEMBLOKIR, 1 DOKUMEN: T-84; T-81/T-82/T-83 DITUTUP, V-9 DITERIMA).
+Hanya dokumen — tanpa perubahan kode, vektor, atau hitungan apa pun.
+Tidak ada perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak
+disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+
+- **T-84 DOKUMEN (klaim "tanpa baris log" mutlak, bertentangan dengan
+  N-1):** rumusan LAMA "tanpa baris log" menyatakan log bersih, padahal
+  baris run yang sudah tercatat sebelum exception TIDAK di-rollback —
+  pada `--n 3`, bug harness setelah run 1 tercatat menghasilkan exit 3
+  `stage=harness-bug` sementara log sudah berisi baris verdict run 1.
+  Kalimat pengganti (persis dari Opus, stage disesuaikan per tempat):
+  "Handler tidak menulis baris log; baris run yang sudah tercatat
+  sebelum exception TIDAK di-rollback — exit 3 stage=harness-bug/konfig
+  berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada".
+  Diperbaiki di 4 tempat yang disebut Opus + semua kemunculan lain
+  klaim yang sama di kanvas (26 kemunculan total, 0 tersisa di luar
+  entri ini):
+  (a) `references/error-taxonomy-exit-codes.md` — butir B-HARNESS,
+  butir C-KONFIG (2x), butir usage (2x: kalimat + aturan retry),
+  butir preflight-wajib/paket-berbeda (kalimat pengganti penuh,
+  `stage=preflight-wajib`/`stage=paket-berbeda`);
+  (b) `scripts/run_judge.py` docstring butir (d) (kalimat pengganti
+  penuh, `stage=harness-bug`);
+  (c) entri CHANGELOG fix19 T-83 (kalimat pengganti penuh);
+  (d) kalimat C-KONFIG di entri CHANGELOG fix2 T-50, fix14, dan bagian
+  v1.4 (kalimat pengganti penuh, `stage=konfig`).
+  Sisa kemunculan (label cek self-test run_judge, komentar kode,
+  ringkasan self-test, daftar cakupan SKILL.md) diubah minimal menjadi
+  "tanpa menulis baris log baru" — handler tidak menulis baris BARU
+  pada jalur itu; perilaku dan asersi tidak berubah. Perilaku TIDAK
+  berubah (sudah diterima Opus di N-1); run_judge self-test tetap 134,
+  compare self-test tetap 120.
+
+## 2026-12-02 — v1.4 fix19: tutup T-81/T-82/T-83 MINOR Opus #8 + bukti V-9
+
+Ronde perbaikan atas Opus re-validasi #8
+(`~/workspace/tmp/opus-answer-v14-fix8.txt`, verdict TIDAK VALID,
+9,15 kredit — ack 4,12 + jawaban 5,03; 0 PEMBLOKIR; semua penutupan
+#7 + fix17 + fix18 DITERIMA). Tiga kanvas per klaster (fix19-A:
+T-81+T-82; fix19-B: T-83; fix19-C: probe bukti V-9), digabung parent
+per berkas ke pohon gabungan fix12–fix18. Tidak ada perubahan set
+kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256
+`4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+
+- **T-81 MINOR (komentar timeout compare usang):** kalimat "Default TIDAK
+  berubah kecuali TIMEOUT_DIFF_TEST" di blok komentar T-80
+  `scripts/compare_harness.py` menjadi "Default: lihat catatan
+  fix16/fix17 di bawah" (tepat syarat Opus) — kalimat lain di blok
+  dibiarkan karena tetap benar (KALIBRASI 300 + DIFF_TEST 1500 tidak
+  berubah di fix17; DIFF_TEST 900→1500 perubahan fix16). Tidak ada
+  perubahan perilaku; compare self-test tetap 120.
+- **T-82 MINOR (T-79 salah klasifikasi di CHANGELOG fix16):** T-79
+  dipindahkan ke daftar BREAKING fix16 sebagai butir (3) — mengubah
+  severity judul "tidak memblokir" dari pemblokir menjadi minor; teks
+  verdict yang sama bisa menghasilkan verdict berbeda lintas versi,
+  seperti F-2/F-8 di fix12 yang dicatat BREAKING. Daftar BREAKING
+  fix16 menjadi 3 hal; kalimat "Bukan BREAKING (lainnya)" kini hanya
+  T-78 + T-75/T-76.
+- **V-9 (cek integritas — DIBANTAH, bukan temuan, tidak ada perubahan
+  pohon):** vektor diff_test 33 argumennya `["--rubric",
+  str(rubrik_salah)]` di tiga sumber yang sepakat (pohon gabungan
+  `diff_test.py:316-318`, diff gabungan baris 1496-1498, chunk 7
+  baris 266-268) — bukan `[]`; vektor 31/32 di hunk yang sama memang
+  memakai `[]` (kemungkinan sumber kekeliruan Opus). Probe sabotase
+  dua arah membuktikan vektor 33 mengikat (hapus validasi bentuk
+  `load_rubric` Python → BEDA Py rc=0 vs Rs rc=1; hapus di Rust →
+  BEDA Py rc=1 vs Rs rc=0; pulih → SAMA). Patch-apply diff gabungan
+  ke salinan push clone (dry-run OK + apply OK + `diff -rq` hanya
+  `.git`/`__pycache__`/`target`) membuktikan diff setia — baris `+`
+  validate_case dan blok "0 kasus" bukan artefak. Satu artefak NYATA
+  tapi dari transkripsi pengiriman, bukan berkas: header
+  `+++ run_judge.py` di pesan terkirim bertimestamp 11:31:09
+  (= `---`), padahal paket/diff/berkas benar (22:30:01) — hasil
+  `muse.read` chunk 11 menampilkan baris itu salah. Bukti lengkap:
+  `~/workspace/tmp/V9-EVIDENCE-fix19.md`.
+- **T-83 MINOR (KeyError bug harness keluar exit 1 = terbaca TIDAK VALID):**
+  `main()` `run_judge.py` kini punya `except Exception` TERAKHIR —
+  exception tak terduga di kode harness (mis. KeyError) mencetak
+  traceback lengkap ke stderr, lalu `stage=harness-bug` (kelas
+  B-HARNESS), lalu exit 3. Handler tidak menulis baris log; baris run yang sudah tercatat sebelum exception TIDAK di-rollback — exit 3 stage=harness-bug berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada. Jalur C-KONFIG
+  (ValueError/RuntimeError/FileNotFoundError/TimeoutExpired/OSError →
+  `stage=konfig`) dan backend-gagal tidak berubah perilaku (urutan
+  except: C-KONFIG dulu, `except Exception` terakhir). Stage baru
+  didokumentasikan di taksonomi
+  (`references/error-taxonomy-exit-codes.md`: butir pemetaan +
+  daftar stage non-retryable) dan di docstring modul run_judge
+  (butir (d) bagian exit code). 1 vektor baru (assert telanjang,
+  pola S4.5 — mock `run_flow` raise KeyError, in-process):
+  exit 3 + `stage=harness-bug` + `Traceback` + `KeyError` di stderr,
+  tanpa menulis baris log baru; jumlah pemeriksaan self-test run_judge TETAP 134
+  (vektor tidak memakai `check()`, seperti vektor F-3/F-5). Bukti
+  ikat: probe yang sama terhadap kode lama membiarkan KeyError
+  lolos tak tertangkap (CLI nyata: traceback exit 1). **BREAKING:**
+  perilaku KeyError bug harness berubah — traceback exit 1 (yang
+  salah dibaca sebagai verdict TIDAK VALID) menjadi traceback ke
+  stderr + `stage=harness-bug` + exit 3; catatan BREAKING fix16
+  butir (1) diperbarui mengikuti perilaku baru ini.
+
+## 2026-12-01 — v1.4 fix18: tutup 2 MINOR EGM atas fix17 (jaring pengaman vektor)
+
+Ronde perbaikan atas review EGM fix17 (verdict TIDAK LOLOS 0/0/2/2,
+laporan `~/workspace/tmp/EGM-v14-fix17.md`; baterai EGM FAIL=0, 32 PASS).
+Kode fix17 hari ini BENAR (LP-A + LP-H + LP-G G1 membuktikannya); yang
+bolong adalah jaring pengamannya: wiring konstanta timeout modul dan
+detektor timeout-dalam tidak diikat vektor permanen, sehingga sabotase
+LP-F (hardcode `TIMEOUT_SELFTEST = 1500`) dan LP-G G2 (hapus detektor)
+lolos 117/117 diam-diam. **BUKAN BREAKING:** hanya vektor self-test
+baru (compare 117 → 120) + hapus konstanta mati `TIMEOUT_LIVE` (nol
+pemakaian di seluruh pohon); tanpa perubahan perilaku, tanpa perubahan
+default/timeout/env.
+
+- **M-1 (wiring konstanta timeout tidak diikat):** 2 vektor permanen
+  baru di `compare --self-test` — helper `_konstanta_timeout_modul`
+  mengimpor ulang modul di subprocess segar dengan env terkontrol
+  (env `COMPARE_TIMEOUT_*` dibersihkan dulu, lalu dipasang sesuai
+  kasus): tanpa env mengasersi default terdokumentasi (SELFTEST 1500 /
+  JUDGE_SELFTEST 900 / CI_SELFTEST 1500 / KALIBRASI 300 / DIFF_TEST
+  1500); dengan env 60/61/62/63/64 mengasersi tiap konstanta memakai
+  env-nya. Live-proof: hardcode SELFTEST=1500 → gagal TEPAT pada
+  vektor env; hardcode JUDGE=300 / CI=900 (default lama) → gagal
+  TEPAT pada vektor default; dan hanya vektor itu yang gagal.
+- **M-2 (detektor timeout-dalam `tahap()` tidak diikat):** 1 vektor
+  permanen end-to-end — tree B (salinan kanvas yang `ci --self-test`-
+  nya diganti stub gagal-cepat dengan pesan timeout eksplisit, stub
+  yang sama dengan LP-G EGM) dijalankan lewat `ukur_versi` nyata;
+  vektor mengasersi entri tahap ci `timeout=True` + error diawali
+  `"timeout:"` + `"beban mesin, bukan regresi"`. Sengaja di dalam
+  guard `COMPARE_T67_NONAKTIF` supaya self-test anak melewatinya.
+  Live-proof: hapus blok detektor (G2 EGM) → full self-test gagal
+  TEPAT pada vektor M-2, dan hanya itu.
+- **N-1 (catatan EGM):** `TIMEOUT_LIVE = 600` dihapus — konstanta mati,
+  nol pemakaian di seluruh pohon (grep), hanya definisi.
+- **Baterai penuh kanvas FAIL=0, 34 PASS** (log
+  `~/workspace/tmp/v14-fix18-battery.log` sha `e7347437…`, 173 baris):
+  run_judge 134, vc1–vc53, monitor 42, kalibrasi 102, ci 27,
+  build_packet OK, cargo build OK, diff_test 66/66 IDENTIK 0 litter,
+  compare self-test **120**, CI LOLOS 102/102, paket minimal 706 /
+  `1b867734…`, kanonis vs kanonis SAMA rc=0, swap rc=2, V-3 → diff_test
+  exit 1, repro F-1..F-10 + fix13/14/15 FAIL=0, live-proof fix18 6/6
+  + fix17 13/13 + fix16 18/18, runs.jsonl tidak berubah. Catatan jujur:
+  VM restart membunuh live-proof di tengah LP-M2 — dilanjutkan skrip
+  resume (LP-M2 + LP-N1 saja, log append, hasil gabungan FAIL=0);
+  restart kedua membunuh waiter saat baterai di langkah 20, tetapi
+  baterai sendiri SELESAI sebelum restart (log utuh s.d. ringkasan).
+  Label ringkasan di log baterai tertulis "FIX17" (huruf besar lolos
+  dari rename adaptasi skrip; isi log — langkah, path, angka — semua
+  fix18; log TIDAK diedit, skrip diperbaiki sesudah run).
+
+## 2026-12-01 — v1.4 fix17: celah timeout gerbang compare (baterai fix16 FAIL=4, semua flake beban)
+
+Ronde perbaikan atas baterai fix16 run 2 (`FAIL=4`, log
+`~/workspace/tmp/v14-fix16-battery.log` sha `38d28713…`): keempat FAIL
+adalah flake timeout di bawah beban mesin (load 8–11, kerja Ghidra
+TORA paralel); NOL gagal fungsional — diff_test 66/66 IDENTIK, CI
+LOLOS 102/102, swap exit 2, V-3 → exit 1, repro fix13/14/15 FAIL=0,
+live-proof fix16 18/18, invarian + litter bersih. Satu kanvas
+(fix17), digabung parent per berkas ke pohon gabungan fix12–fix15.
+Tidak ada perubahan set kalibrasi (tetap 102 kasus); rubrik YAML
+tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+**BREAKING (3 hal, eksplisit):** (1) default timeout tahap ukur_versi
+`COMPARE_TIMEOUT_JUDGE_SELFTEST` 300 → 900 dan
+`COMPARE_TIMEOUT_CI_SELFTEST` 900 → 1500 — gerbang yang dulu
+"tidak_dapat_dinilai" karena timeout kini bisa terukur (hasil
+perbandingan lintas versi berubah untuk run yang sama); (2) timeout
+self-test bersarang di `ci_calibration.step_self_tests` 300 → 900
+(env `CI_SELFTEST_SCRIPT_TIMEOUT`) — CI yang dulu crash traceback
+saat `run_judge --self-test` lambat kini mencatatnya gagal bersih
+dengan pesan timeout; (3) `TIMEOUT_SELFTEST` (kontrol T-67) kini
+env-configurable (`COMPARE_TIMEOUT_SELFTEST`, default tetap 1500).
+**Bukan BREAKING (lainnya):** penanda timeout eksplisit di laporan
+untuk timeout di dalam tahap + run bersarang (hanya menambah info,
+putusan tidak berubah bila tidak timeout); vektor self-test baru
+(compare 111 → 117, ci 21 → 27).
+
+- **Langkah 8 run 2 (kontrol T-67 dibunuh tepat 1500 dtk):**
+  `TIMEOUT_SELFTEST` (hardcoded fix7, `compare_harness.py:147`)
+  kini env-configurable via `COMPARE_TIMEOUT_SELFTEST` (default tetap
+  1500 — waktu normal ~8 menit, ~3x headroom; mesin sibuk memakai env
+  yang lebih besar). Kontrol (ii) + sabotase (iii) + probe driver (i)
+  + probe E2E-1 kini gagal dengan pesan timeout eksplisit
+  (`_pesan_timeout_bersarang`, cerminan penanda T-80) bila `jalankan()`
+  mengembalikan rc None — bukan AssertionError telanjang pada asersi
+  berikutnya. Vektor baru: 4 env SELFTEST + pesan timeout + rc None
+  simulasi (tidur 5 dtk, batas 1 dtk). Live-proof: env kecil
+  (`COMPARE_TIMEOUT_SELFTEST=1`) → kontrol gagal dengan pesan
+  "timeout:"; env normal → kontrol lolos. Situs (iv) (crash impor)
+  sengaja TIDAK ditandai — crash impor gagal dalam hitungan detik.
+- **Langkah 12 run 2 (kanonis vs kanonis rc=2, dua gerbang tak
+  terukur):** penyebab ditentukan dari laporan + kode, bukan tebakan:
+  (a) gerbang `self_test_run_judge` dibunuh tepat 300,0/300,1 dtk =
+  `COMPARE_TIMEOUT_JUDGE_SELFTEST` default 300 → default naik ke 900
+  (diukur: run_judge --self-test 75 dtk pada load ~6, RC=0; dibunuh
+  tepat 300 dtk tiga kali pada load 8–11); (b) gerbang
+  `self_test_ci_calibration` (506,3/319,1 dtk — BUKAN 900) gagal
+  karena `ci_calibration.step_self_tests` membunuh `run_judge
+  --self-test` bersarang dengan `timeout=300` hardcoded
+  (`ci_calibration.py:50`) lalu TimeoutExpired men-crash seluruh CI
+  dengan traceback — kini env-configurable
+  (`CI_SELFTEST_SCRIPT_TIMEOUT`, default 900) dan TimeoutExpired
+  dicatat per skrip sebagai gagal dengan pesan timeout eksplisit,
+  skrip lain tetap dijalankan; `ci --self-test` + `main()` mencetak
+  penyebab tiap skrip yang gagal ke stderr/stdout supaya pemanggil
+  bisa menandainya. (c) `COMPARE_TIMEOUT_CI_SELFTEST` 900 → 1500:
+  tahap ci terukur 506 dtk TERPOTONG (inner kill) — penuh bisa ~700
+  dtk, jadi 900 hanya ~1,3x dari itu. (d) `tahap()` di compare kini
+  menandai timeout DI DALAM tahap secara eksplisit di laporan bila
+  output memuat bukti timeout (`TimeoutExpired` atau frasa "— beban
+  mesin, bukan regresi") — di langkah 12 run 2, tahap ci TIDAK
+  ditandai sebagai timeout padahal penyebabnya timeout; kini ditandai.
+- **Sapu timeout hardcoded lain (grep `timeout=` / `TIMEOUT_` /
+  `TimeoutExpired` di semua skrip):** `TIMEOUT_KALIBRASI` (300) dan
+  `TIMEOUT_DIFF_TEST` (1500) TIDAK berubah — probe driver hitungan
+  detik dan tidak pernah timeout; diff_test sudah dinaikkan fix16.
+  `TIMEOUT_LIVE` (600) adalah konstanta MATI (hanya definisi, tidak
+  dipakai di mana pun) — tidak diubah. Timeout pemanggilan judge
+  eksternal di `run_judge.py` (mode live, bukan gerbang baterai) dan
+  timeout jaringan `konoha_usage.py` (120/180 dtk, bukan jalur
+  baterai) DIPERIKSA dan TIDAK diubah — bukan penyebab flake ini.
+- **Koreksi premis (dicatat jujur):** timeout 300 dtk langkah 16
+  (repro parent F-1..F-10) BUKAN dari skrip repro parent —
+  `v14-fix12-repro-parent.py` tidak memanggil `run_judge --self-test`
+  dan tidak punya `timeout=300`; TimeoutExpired berasal dari
+  `ci.run_ci()` in-process (cek F-1) → `step_self_tests` di
+  `scripts/ci_calibration.py:50` (pohon skill). Memperbaiki pohon
+  skill memperbaiki langkah 12 DAN langkah 16 sekaligus; skrip parent
+  TIDAK diubah.
+- **Dokumentasi:** SKILL.md diperbarui — compare self-test 111 → 117
+  pemeriksaan, ci self-test 21 → 27 pemeriksaan, env baru
+  `COMPARE_TIMEOUT_SELFTEST` + `CI_SELFTEST_SCRIPT_TIMEOUT` +
+  default baru JUDGE 900 / CI 1500. Bukti angka + sha di
+  `~/workspace/tmp/MANIFEST-jlpt-v14-fix17.md`.
+
+## 2026-12-01 — v1.4 fix16: 2 DOKUMEN + 6 MINOR Opus #7 (T-73..T-80) + V-8
+
+Ronde perbaikan atas Opus re-validasi #7
+(`~/workspace/tmp/opus-answer-v14-fix7.txt`, verdict TIDAK VALID,
+5,19 kredit; 0 PEMBLOKIR; semua penutupan kode fix12–fix15 DITERIMA).
+Satu kanvas (fix16), digabung parent per berkas ke pohon gabungan
+fix12+fix13+fix14+fix15. Tidak ada perubahan set kalibrasi (tetap 102
+kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap);
+runs.jsonl tetap 2 baris. **BREAKING (3 hal, eksplisit):** (1) T-77 —
+KeyError kini TIDAK LAGI ditangkap generik di `run_judge.main()`: spec
+tanpa title / title bukan string tetap berakhir bersih (ValueError
+dari `build_packet.build()`, exit 3 `stage=konfig`), tetapi KeyError
+dari bug harness kini berakhir sebagai traceback ke stderr +
+`stage=harness-bug` + exit 3 (B-HARNESS; T-83, v1.4 fix19 — sebelumnya
+traceback exit 1, yang salah dibaca sebagai verdict TIDAK VALID),
+bukan lagi dilabeli C-KONFIG; (2) T-80 — default timeout diff_test
+ukur_versi 900 → 1500 detik (tetap bisa diatur lewat env; lihat di
+bawah); (3) T-79 — mengubah severity judul "tidak memblokir" dari
+pemblokir menjadi minor (perilaku yang diminta Opus — teks verdict
+yang sama bisa menghasilkan verdict berbeda lintas versi, seperti
+F-2/F-8 di fix12 yang dicatat BREAKING). **Bukan BREAKING (lainnya):**
+T-78 hanya menambah peringatan (verdict tidak berubah); T-75/T-76
+hanya mengeraskan self-test.
+
+- **T-73 DOKUMEN (SKILL.md tidak diperbarui):** tabel diff_test
+  diperbarui (parse-verdict 24/24 → 37/37, total 53/53 → 66/66);
+  ci self-test 13 → 21; enumerasi self-test `run_judge` dilengkapi
+  (v14-fix2 + v14-fix4); bagian compare menyebut self-test 111
+  pemeriksaan + perilaku baru; 5 perilaku baru didokumentasikan:
+  injection KUAT di isi paket → TIDAK VALID otomatis, default
+  `--overrides` mengikuti `--log`, CI exit 1 bila 0 kasus, `--terima`
+  nama tak dikenal exit 2, aturan negasi "bukan" di parse_verdict.
+  Komentar vektor S7.9 di `compare_harness.py` diperbaiki ("tetap 99"
+  → 111). `references/harness-comparison.md` DIPERIKSA dan TIDAK
+  menyebut `--terima` salah ketik sebagai no-op — tidak ada perubahan
+  di sana.
+- **T-74 DOKUMEN (catatan BREAKING fix12 tidak lengkap):** entri fix12
+  di bawah dilengkapi 4 butir (F-6 kunci tambahan, F-5 run_judge
+  exit 1→3, F-2/F-8 verdict lintas versi, F-4 lokasi overrides).
+- **T-75 MINOR (vektor F-4 monitor gagal bila overrides nyata ada):**
+  vektor kini mencatat status berkas `runs/overrides.jsonl` SEBELUM
+  berjalan (ada/tidak + sha256) lalu menuntut statusnya TIDAK BERUBAH
+  sesudahnya — bukan lagi menuntut berkas tidak ada.
+- **T-76 MINOR (E2E 2 compare mungkin lolos tanpa menguji):** setiap
+  panggilan `jalankan_perbandingan` di self-test kini memakai workdir
+  BARU (E2E 1 dan E2E 2 tidak lagi berbagi wd); alasan E2E 2 harus
+  menyebut penolakan non-harness ("bukan tree harness") dan TIDAK
+  memuat "sudah ada". Diikat live-proof T-76 (penolakan non-harness
+  dirusak sementara → E2E 2 gagal; pola wd bersama yang lama → alasan
+  "sudah ada" dan lolos diam-diam di bawah asersi lama).
+- **T-77 MINOR (KeyError ditangkap terlalu luas di run_judge.main()):**
+  `build_packet.build()` kini memvalidasi title dengan ValueError yang
+  jelas, cerminan Rust (`spec tidak punya 'title'` / `title bukan
+  string` — Rust sudah begitu sejak awal, `build_packet.rs`); KeyError
+  dihapus dari daftar exception `main()`. S4.1/S4.3/S4.5/S4.7 tetap
+  berakhir bersih (dibuktikan repro tiap jalur).
+- **T-78 MINOR (hash rubrik campuran tanpa peringatan):** bila hash
+  yang cocok disebut bersama hash yang tidak cocok, muncul peringatan
+  `hash rubrik lain ikut disebut dan tidak cocok: <12 hex pertama>`
+  di field `warnings` — verdict TIDAK berubah. Diterapkan di Python
+  DAN Rust (string sama persis) + vektor vc52/vc53 + diff_test vektor
+  35 (urutan benar-dulu).
+- **T-79 MINOR (severity "tidak memblokir" terbaca pemblokir):**
+  `_severity`/`severity` kini memperlakukan "tidak" sebagai negator
+  untuk pemblokir/memblokir SAJA (judul temuan) — "tidak memblokir
+  rilis" → minor. Diterapkan di Python DAN Rust + vektor vc48–vc51
+  (termasuk negatif: frasa verdict "TIDAK VALID" di judul temuan
+  tetap pemblokir) + diff_test vektor 36/37. Keterbatasan yang
+  diketahui: negator hanya berlaku bila "tidak" adalah kata TEPAT
+  SEBELUM pemblokir/memblokir (sama ketatnya dengan "bukan") —
+  "tidak ada yang memblokir" tetap terbaca pemblokir.
+- **T-80 MINOR (gerbang compare gagal acak saat mesin sibuk):**
+  timeout tiap tahap ukur_versi bisa diatur lewat env
+  (`COMPARE_TIMEOUT_JUDGE_SELFTEST` 300, `COMPARE_TIMEOUT_CI_SELFTEST`
+  900, `COMPARE_TIMEOUT_KALIBRASI` 300, `COMPARE_TIMEOUT_DIFF_TEST`
+  1500); default diff_test 900 → 1500 (long pole; EGM fix15 mencatat
+  E2E-1 gagal di 900 detik karena beban). Tahap yang timeout ditandai
+  eksplisit (`timeout: True` + pesan `timeout: tahap ... melebihi N
+  detik — beban mesin, bukan regresi`) dan ditampilkan di laporan
+  ("TIMEOUT tahap (beban mesin, bukan regresi)") supaya dibedakan
+  dari regresi. Vektor self-test: env (tanpa env / angka / bukan
+  angka / ≤ 0) + laporan menyebut/tidak menyebut TIMEOUT.
+- **V-8 (BUKAN temuan — bukti integritas tempel):** dibuktikan dari
+  pohon + file diff di disk, tanpa perubahan kode: string "tidak ada
+  kasus kalibrasi: 0 berkas" tepat 1× di `ci_calibration.py` (baris
+  140, di `run_ci`); "len(lines)" 0× di `yaml.rs`; hunk
+  `_parse_map`/`_parse_list`/`_parse_block` di diff gabungan cocok
+  dengan isi berkas kanvas; cargo build + seluruh self-test hijau.
+  Bukti angka + sha di `~/workspace/tmp/MANIFEST-jlpt-v14-fix16.md`.
+- **Investigasi runs.jsonl (syarat rencana merge butir 2 Opus):**
+  tidak ada vektor self-test/diff_test di pohon skill yang memanggil
+  `run_judge` tanpa `--log` (atau `parse_verdict` tanpa `--no-log`) —
+  12 baris berasal dari pemanggilan manual/baterai parent di luar
+  pohon. Langkah tetap baterai: cek sha runs.jsonl sebelum = sesudah
+  (lihat manifest).
+- Hitungan pemeriksaan berubah: parse_verdict vc1–vc53 (dulu vc1–vc47),
+  diff_test 66/66 (dulu 63/63; +3 vektor parse-verdict 35–37), compare
+  self-test 111 (dulu 104; +1 T-76, +6 T-80); run_judge 134, monitor
+  42, run_calibration 102, ci 21 — tetap.
+
+## 2026-12-01 — v1.4 fix15: 1 temuan EGM atas fix14 (D-1)
+
+Ronde perbaikan atas EGM re-review fix14
+(`~/workspace/tmp/EGM-v14-fix14.md`, verdict TIDAK LOLOS 0/0/1/2).
+Satu kanvas (fix15, `yaml.rs` Rust + `parse_verdict` Python +
+`diff_test`), digabung parent per berkas ke pohon gabungan
+fix12+fix13+fix14. Tidak ada perubahan set kalibrasi (tetap 102
+kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap);
+runs.jsonl tetap 2 baris. **Bukan BREAKING:** perilaku Rust atas
+rubrik tersarang >400 level berubah dari terima (exit 0 VALID) atau
+abort stack overflow (~3000 level, exit -6) menjadi tolak bersih
+exit 1 — menyamakan Rust dengan Python, yang sudah menolak bersih
+sejak fix12b (F-5 S1.8b); input yang sah (rubrik kanonis datar) tidak
+berubah.
+
+- **D-1 MINOR (parser YAML Rust tanpa batas kedalaman):** batas
+  kedalaman 400 dicerminkan di `tools/judge-harness-rs/src/yaml.rs`
+  (`BATAS_KEDALAMAN = 400`, cerminan `yaml_lite.py`): parameter
+  `kedalaman` di-threading melalui `parse_block`/`parse_map`/
+  `parse_list`; cek `kedalaman > 400` HANYA di `parse_block`
+  (persis Python — cek dulu, baru batas baris), tiap penurunan
+  rekursif +1; pesan Err byte-identik dengan Python (`kedalaman
+  nesting YAML melebihi batas 400 level`), sehingga `load_rubric`
+  Rust mengembalikannya lewat `err_exit` yang sama (stderr `galat:
+  ...`, exit 1). Semantik batas dipatok empiris atas Python sebelum
+  implementasi: bentuk EGM (criteria + entri bersarang) n=398
+  diterima / n=399 ditolak; bentuk map murni n=400 terurai / n=401
+  ditolak. `yaml::load` Rust hanya dipakai `load_rubric` (rubrik)
+  dan `score.rs` (kasus kalibrasi + rubrik) — keduanya berkas YAML
+  yang di sisi Python sudah memakai `yaml_lite.load_file` berbatas
+  400, jadi batas baru berlaku simetris; spec `build_packet` adalah
+  JSON, tidak tersentuh. Vektor permanen vc46 (sarang-500 → pesan
+  batas) + vc47 (sarang-398 → exit 0 VALID) + diff_test vektor 34
+  (`34-rubrik-sarang-dalam-ditolak`, mengikat batas kedalaman Rust +
+  paritas stderr). Verifikasi tanpa abort sampai 5000 level di kedua
+  bahasa.
+- Python `yaml_lite.py` tidak diubah (sudah benar sejak fix12b).
+
+## 2026-12-01 — v1.4 fix14: 1 temuan EGM atas fix13 (R-1) + N-1
+
+Ronde perbaikan atas EGM re-review fix13
+(`~/workspace/tmp/EGM-v14-fix13.md`, verdict TIDAK LOLOS 0/0/1/3).
+Satu kanvas (fix14, `parse_verdict` Python + `diff_test`), digabung
+parent per berkas ke pohon gabungan fix12+fix13. Tidak ada perubahan
+set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256
+`4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **Bukan BREAKING:**
+`load_rubric` atas rubrik berbentuk salah kini menolak bersih (dulu
+traceback exit 1 di parse_verdict, traceback di run_judge) — exit
+code parse_verdict tetap 1, run_judge tetap 3 `stage=konfig`.
+
+- **R-1 MINOR (`load_rubric` traceback atas rubrik berbentuk salah):**
+  validasi bentuk DI DALAM `load_rubric` (satu choke point — fungsi
+  ini juga dipakai `run_judge.py:1229`, jadi perbaikan menutup kedua
+  CLI): data harus dict, kunci `criteria` harus ada, `criteria` harus
+  list, tiap entri harus dict dengan `id` string; bila tidak, raise
+  `YamlLiteError` dengan pesan cerminan Rust persis (`rubrik tidak
+  punya 'criteria'` / `'criteria' bukan daftar` / `entri criteria
+  tanpa 'id'`). `main()` parse_verdict menangkap `YamlLiteError`
+  terpisah → `galat: {pesan}` tanpa awalan path (cerminan `err_exit`
+  Rust), agar stderr Python == Rust byte-identik atas galat ISI
+  rubrik; run_judge → `run_judge GAGAL: ...` + `stage=konfig` exit 3
+  (Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=konfig berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada). Vektor permanen vc40–vc45 (list, tanpa `id`, bukan
+  list, kosong, tanpa `criteria`, id angka — semuanya subprocess) +
+  diff_test vektor 33 (`33-rubrik-list-bukan-dict`, mengikat paritas
+  stderr, bukan hanya exit code).
+- **N-1 (keputusan parent, selaras Rust):** rubrik dict TANPA kunci
+  `criteria` kini DITOLAK (`rubrik tidak punya 'criteria'`) —
+  sebelumnya Python lanjut exit 0 dengan `criteria_ids` kosong +
+  peringatan per temuan.
+- Rust tidak diubah (`load_rubric` Rust sudah benar).
+
+## 2026-12-01 — v1.4 fix13: 2 temuan EGM atas fix12 (M-1 + M-2) + N-1
+
+Ronde perbaikan atas EGM merge-level fix12
+(`~/workspace/tmp/EGM-v14-fix12-merge.md`, verdict TIDAK LOLOS 0/0/2/3).
+Koreksi atas entri fix12: F-5 ternyata tertutup 16/18 sesudah fix12 —
+dua jalur `parse_verdict` CLI (S3.8/S3.9) masih traceback; ronde ini
+menutup sisanya. Satu kanvas (fix13, `parse_verdict` Python + Rust),
+digabung parent per berkas ke pohon gabungan fix12. Tidak ada perubahan
+set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256
+`4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **Bukan BREAKING:** exit
+code CLI `parse_verdict` atas masukan rusak tetap 1 (sama seperti saat
+traceback dulu) — yang berubah hanya format stderr (traceback mentah →
+pesan bersih `galat: ...`).
+
+- **M-1 MINOR (F-5 sisa 2/18 jalur):** `main()` `parse_verdict.py`
+  membungkus pembacaan berkas verdict/packet/rubric dengan try/except
+  `(OSError, ValueError)` → pesan bersih `galat: ...` ke stderr +
+  exit 1, cerminan `err_exit` Rust di `cmd_parse_verdict` (exit 1 juga
+  di sana) agar perilaku CLI Python == Rust atas masukan yang sama;
+  packet bukan UTF-8 → pesan `<path> bukan UTF-8 valid` (meniru Rust
+  persis). N-1 (berkas verdict hilang, baris yang sama) ikut tertutup;
+  `--rubric` hilang juga dibungkus (kelas yang sama). Vektor permanen
+  vc35 (S3.8), vc36 (S3.9), vc37 (N-1), vc38 (rubric hilang) —
+  keempatnya memanggil CLI lewat subprocess agar jalur `main()` teruji.
+- **M-2 MINOR (paritas Py/Rust retak di spasi Unicode):** label konflik
+  berisi NBSP/EM SPACE di antara kata kini dibelah Rust dengan
+  `py_is_space` (Unicode, cerminan `str.isspace()` Python — sudah
+  dipakai untuk leading whitespace di fungsi yang sama), bukan spasi/
+  tab ASCII saja — cerminan `str.split()` Python. Situs `' ' || '\t'`
+  lain di berkas yang sama dibiarkan: cerminan regex `[ \t]` Python
+  yang eksplisit, bukan cacat yang sama. Vektor permanen vc39 (NBSP)
+  + diff_test vektor 32 (`32-catatan-nbsp-bukan-konflik`).
+- N-2/N-3 (catatan EGM di luar spesifikasi F-1/F-5) tidak disentuh.
+
+## 2026-11-30 — v1.4 fix12: 10 temuan stress test (F-1..F-10: 4 MAJOR + 6 MINOR)
+
+Ronde perbaikan atas stress test v1.4
+(`~/workspace/tmp/STRESS-v14-REPORT.md`, 86 probe: 30 LOLOS, 30 TEMUAN,
+25 INFO, 1 PROBE-ERROR; 0 kredit Kiro, lokal semua). Parent memverifikasi
+langsung F-1..F-4 (skrip `~/workspace/tmp/v14-verify-stress.py` +
+`v14-verify-stress-2.py`); 6 MINOR diverifikasi lewat reproduksi di
+laporan + ronde perbaikan ini. Aturan user 2026-11-29 21:53 — tanpa sisa,
+semua temuan termasuk MINOR ditutup; tidak ada penundaan ke v1.5. Tidak
+ada perubahan set kalibrasi (tetap 102 kasus) dan rubrik YAML tidak
+disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. Tiga
+kanvas paralel (fix12a parse, fix12b kalibrasi/CI, fix12c
+preflight/run_judge/monitor/compare), digabung parent per berkas;
+satu-satunya berkas tumpang tindih adalah `compare_harness.py`
+(F-7 fix12b + S7.9 fix12c, digabung hunk demi hunk, diverifikasi diff
+dua arah). **BREAKING:** CI atas direktori kasus kosong kini exit 1
+(dulu LOLOS exit 0); `--terima` dengan nama metrik tak dikenal kini
+exit 2 (dulu diam-diam no-op); paket yang isinya mengandung pola
+injection KUAT kini gagal preflight (dulu sampai ke judge). **BREAKING
+(lanjutan, T-74 — dilengkapi v1.4 fix16 atas Opus #7):** (a) F-6 —
+kasus kalibrasi eksternal dengan kunci tambahan kini GAGAL validasi +
+CI (dulu diterima diam-diam; case_id duplikat juga ditolak — denominator
+skor bisa mengembang diam-diam sebelumnya); (b) F-5 — jalur crash
+`run_judge` yang dulu traceback exit 1 (konsumen membacanya sebagai
+TIDAK VALID) kini exit 3 `stage=konfig` (sama kelasnya dengan perubahan
+V-6: exit 1/2 → 3); (c) F-2/F-8 — teks verdict yang sama bisa
+menghasilkan verdict BERBEDA lintas versi (contoh: "TIDAK VALIDASI"
+dulu TIDAK VALID, kini UNCLEAR; hash salah-dulu-lalu-benar dulu
+ditolak, kini cocok) — verdict di run log TIDAK sebanding lintas versi;
+(d) F-4 — lokasi default berkas overrides BERPINDAH: tanpa
+`--overrides`, overrides kini ditulis mengikuti direktori `--log`
+(bukan lagi selalu `runs/overrides.jsonl` di samping skrip); tanpa
+`--log` tetap default lama. Catatan T-74: klaim Opus tentang perubahan
+format hit LEMAH dari refaktor `scan_injection` TIDAK TERBUKTI —
+diff push-clone → fix12c menunjukkan format hit lama
+`{berkas}:{baris} [{label-pola}] {teks}` IDENTIK dengan yang baru
+(hanya nama variabel yang berubah: `f`→`label`, `label`→`label_p`);
+tidak ada perubahan format dan tidak ada bug yang diperbaiki di sana.
+
+- **F-1 MAJOR (CI LOLOS vakum atas 0 kasus):** `run_ci` gagal cepat
+  bila 0 kasus (exit 1, "tidak ada kasus kalibrasi (0 kasus)");
+  `thresholds()` kelengkapan 0/0 = GAGAL (`dinilai == total and
+  total > 0`). Ambang §10 lain atas penyebut 0 tetap "n/a" + lolos
+  (desain lama); gerbang penangkap kekosongan adalah kelengkapan.
+- **F-2 MAJOR (parse_verdict substring tanpa batas kata/negasi):**
+  verdict/severity kini berbatas kata (`\b`) + negasi — hanya "bukan"
+  yang jadi negator ("tidak" sengaja bukan negator: bagian dari frasa
+  "TIDAK VALID" sendiri). "TIDAK VALIDASI" bukan TIDAK VALID; "bukan
+  pemblokir" / "bukan TIDAK VALID" bukan pemblokir/verdict; "pemblokiran"
+  bukan "pemblokir". Helper baru `_kata_sebelumnya` +
+  `_frasa_tanpa_negasi` (Python) / `kata_sebelumnya` + `cocok_kata` +
+  `cocok_tidak_valid` (Rust, cerminan). Vektor permanen vc23–vc34 (12)
+  + bukti vektor hidup 7/7 + repro 14/14 paritas Py==Rs. Perilaku baru
+  diikat permanen lintas bahasa di diff_test.py vektor 25–31 (ditambah
+  parent saat merge, atas rekomendasi fix12a).
+- **F-3 MAJOR (preflight tidak memindai isi paket):** `run_judge.run_flow`
+  kini memindai teks paket yang sudah dibangun via `preflight.scan_text`
+  (baru; `scan_injection` direfaktor memakainya) — satu choke point
+  yang menangkap evidence/context/sections, isi berkas section, dan
+  paket lama `--reuse-packet`. Pola KUAT → jalur preflight-fail yang
+  sama (TIDAK VALID otomatis, exit 1, judge tidak dipanggil,
+  `preflight_failed_checks: pindai-injection-paket`); pola LEMAH →
+  peringatan. Desain divalidasi dulu: 102 paket kalibrasi = 0 KUAT
+  (6 LEMAH, dari isi kasus injection itu sendiri), paket minimal = 0/0.
+- **F-4 MAJOR (monitor --override mencemari laporan kanonis):**
+  default `--overrides` kini mengikuti direktori `--log` (helper
+  `_default_overrides`); tanpa `--log` pakai default lama; eksplisit
+  selalu menang. Diterapkan di CLI dan API `report()`/`do_override()`.
+- **F-5 MINOR (18 jalur crash → traceback exit 1):** semua jalur
+  berakhir dengan pesan bersih + exit code terdokumentasi — `run_judge`
+  menangkap `OSError + KeyError` → exit 3 `stage=konfig` (S4.1/S4.3/
+  S4.5/S4.7); `monitor.load_runs` melewati baris JSON non-objek sebagai
+  `baris_rusak` (S5.2/S5.3); `trend_score` kembalikan None untuk
+  severity non-angka (S5.6); `diff_test.build_rust` dua lapis pesan
+  bersih exit 1 (S6.2b); `compare.validasi_tujuan_salin` menolak tujuan
+  salin yang sudah ada → exit 2 (S7.9); `score()` validasi tipe
+  verdicts (S2.2/S2.3/S2.4); `--verdicts` hilang → pesan bersih exit 1
+  (S2.10b); kasus non-UTF8 → error skema tercatat (S1.4); batas
+  kedalaman YAML eksplisit 400 level (S1.8b; 300 tetap OK, 500 gagal
+  bersih).
+- **F-6 MINOR (skema kasus longgar):** `validate_case` menolak kunci
+  tak dikenal di semua tingkat (kasus/patch/expect/butir);
+  `load_cases` menolak case_id duplikat lintas berkas. 102 kasus
+  kanonis terverifikasi `errors=[]`.
+- **F-7 MINOR (`--terima` nama salah diam-diam no-op):**
+  `bandingkan()` memvalidasi nama sebelum loop T-34 (dikenal = metrik
+  baris gerbang ∪ `rubrik_hash`); nama asing → ValueError berisi nama
+  asing + daftar nama dikenal; `main()` → pesan bersih exit 2.
+- **F-8 MINOR (hash rubrik pertama-menang):** semua hash yang disebut
+  dipertimbangkan; ditolak hanya bila tidak ada yang cocok.
+- **F-9 MINOR (baris catatan tercatat sebagai konflik):** stoplist
+  kata pertama label {catatan, note, notes, keterangan, peringatan,
+  informasi, tambahan} — label tak dikenal tetap tertangkap (recall
+  dipertahankan).
+- **F-10 MINOR (`load_cases` kembalikan `[None]`):** bukan-pemetaan →
+  error tercatat + skip; `score()` menolak daftar cases berisi
+  non-dict.
+- Hitungan pemeriksaan berubah: ci self-test 21 (dulu 17), compare
+  self-test 104 (dulu 99; +5 vektor F-7; vektor S7.9 memakai assert
+  telanjang), diff_test 60/60 IDENTIK (dulu 53/53; +7 vektor
+  parse-verdict 25–31), parse_verdict vc1–vc34, run_judge 134,
+  monitor 42, run_calibration 102, CI LOLOS 102/102.
+
 ## 2026-11-30 — v1.4 fix11: 3 temuan MINOR Opus #5 (T-70 + T-71 + T-72)
 
 Ronde lanjutan atas re-validasi Opus #5
@@ -566,8 +1162,8 @@ runs.jsonl tetap 2 baris.
   `"error:"` di stderr DAN berkas log TIDAK dibuat.
 - **T-50 MINOR (backend-gagal terlalu luas):** `backend-gagal` kini
   HANYA untuk kegagalan perintah eksternal (TimeoutExpired); berkas
-  masukan hilang = C-KONFIG: exit 3 tanpa baris log +
-  `stage=konfig` ke stderr (self-test run_judge cek #44 diperbarui).
+  masukan hilang = C-KONFIG: exit 3 + `stage=konfig` ke stderr
+  (self-test run_judge cek #44 diperbarui). Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=konfig berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada.
 - **T-51 MINOR (paritas truthiness):** Python memakai
   `case.get("dapat_diputuskan") is True` (bukan truthiness) agar sama
   dengan Rust `== true`; field `dapat_diputuskan: bool` ditambahkan
@@ -695,7 +1291,7 @@ Per temuan:
   `backend-gagal` dikeluarkan dari laju + dihitung terpisah; override
   backend-gagal ditolak. `run_judge.py` main(): FileNotFoundError /
   TimeoutExpired → exit 3 + baris `backend-gagal`; ValueError /
-  RuntimeError → exit 3 tanpa baris log.
+  RuntimeError → exit 3 + `stage=konfig` (Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=konfig berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada).
 - **T-14 MINOR** — judul paket kalibrasi kini netral
   ("KALIBRASI — base ...", tanpa case_id; Python + Rust); cek kebocoran
   `LEAK_DENYLIST` + `periksa_kebocoran()` di `run_calibration.py`

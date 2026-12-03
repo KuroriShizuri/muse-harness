@@ -22,7 +22,11 @@ cukup membaca stderr:
 - `menunggu-verdict` / `menunggu-verifikasi-tertarget`: jeda yang bisa
   dilanjutkan (preflight lolos, paket dibangun, menunggu berkas judge).
 - `preflight-wajib` / `paket-berbeda`: penolakan konfigurasi (C-KONFIG)
-  — runner menolak berjalan, tanpa baris log.
+  — runner menolak berjalan: `--preflight` tidak diberikan di mode release
+  (`stage=preflight-wajib`), atau paket di `--packet-out` berbeda tanpa
+  `--reuse-packet` (`stage=paket-berbeda`). Exit 3 `stage=preflight-wajib` /
+  `stage=paket-berbeda`; runner berhenti sebelum run apa pun dicatat,
+  sehingga pemanggilan ini tidak menulis baris log.
 - `paket-terlalu-besar` (desain, T-53, v1.4 fix4): paket melebihi batas
   token dan tidak bisa dipecah — exit 3, tanpa verdict; pengemasan
   ulang oleh manusia (lihat tabel kelas error). Belum ada jalur kode
@@ -31,27 +35,30 @@ cukup membaca stderr:
   --packet-out berbeda).
 - Usage error argparse (F-V14-3, v1.4 fix1; T-43, v1.4 fix2): flag tak
   dikenal, argumen hilang/bertentangan, pilihan tidak valid — exit 3,
-  tanpa verdict dan tanpa baris log, DAN mencetak `stage=usage` ke
+  tanpa verdict, DAN mencetak `stage=usage` ke
   stderr (penanda mesin — argparse bawaan exit 2 akan salah dibaca CI
-  sebagai verdict UNCLEAR).
+  sebagai verdict UNCLEAR). Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=usage berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada.
 - Kegagalan backend (timeout perintah eksternal): exit 3 + baris log
   kind `backend-gagal` (verdict None) — bukan run judge, monitor
   mengecualikannya dari laju (T-13). Berkas masukan yang hilang BUKAN
-  backend-gagal — itu C-KONFIG: exit 3 tanpa baris log + `stage=konfig`
-  ke stderr (T-50, v1.4 fix2).
-  ValueError/RuntimeError (konfigurasi/pemakaian): exit 3, tanpa baris
-  log + `stage=konfig` ke stderr.
+  backend-gagal — itu C-KONFIG: exit 3 + `stage=konfig`
+  ke stderr (T-50, v1.4 fix2). Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=konfig berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada.
+  ValueError/RuntimeError (konfigurasi/pemakaian): exit 3 + `stage=konfig` ke stderr. Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=konfig berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada.
+- Bug harness (B-HARNESS, T-83, v1.4 fix19): exception tak terduga di
+  kode harness (mis. KeyError) — exit 3, tanpa verdict, traceback lengkap ke stderr + `stage=harness-bug`. Handler tidak menulis baris log; baris run yang sudah tercatat sebelum exception TIDAK di-rollback — exit 3 stage=harness-bug berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada. Bukan
+  C-KONFIG (bukan kesalahan pemakaian) dan bukan verdict TIDAK VALID
+  (exit 1 sudah berarti verdict) — stage tersendiri supaya CI
+  membedakannya tanpa membaca log.
 
 **Aturan retry untuk exit 3 (T-43, v1.4 fix2): CI TIDAK BOLEH mengulang
 exit 3 tanpa membaca stage.** Stage `menunggu-*` (jeda yang bisa
 dilanjutkan) boleh diulang setelah berkas judge tersedia; stage
 `usage` / `konfig` / `preflight-wajib` / `paket-berbeda` /
-`paket-terlalu-besar` / `backend-gagal` TIDAK BOLEH diulang otomatis — perbaiki dulu penyebabnya
-(typo flag, berkas hilang, konfigurasi, paket), lalu jalankan ulang
+`paket-terlalu-besar` / `backend-gagal` / `harness-bug` TIDAK BOLEH diulang otomatis — perbaiki dulu penyebabnya
+(typo flag, berkas hilang, konfigurasi, paket, bug harness), lalu jalankan ulang
 sekali secara manual. Mengulang exit 3 tanpa membaca stage berisiko
 loop selamanya pada typo flag: usage error selalu exit 3, selalu tanpa
-verdict, dan selalu tanpa baris log — tidak ada yang berubah di ulangan
-berikutnya.
+verdict — Handler tidak menulis baris log; baris run yang sudah tercatat sebelum error TIDAK di-rollback — exit 3 stage=usage berarti seluruh pemanggilan tidak sah, termasuk baris yang sudah ada. Tidak ada yang berubah di ulangan berikutnya.
 
 ## Tabel kelas error
 

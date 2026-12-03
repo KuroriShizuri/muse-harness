@@ -117,15 +117,49 @@ CORE_FILES = [
 ]
 CORE_DIRS = ["calibration/cases"]
 
-TIMEOUT_JUDGE_SELFTEST = 300
-TIMEOUT_CI_SELFTEST = 900
-TIMEOUT_KALIBRASI = 300
-TIMEOUT_DIFF_TEST = 900
-TIMEOUT_LIVE = 600
+# T-80 (v1.4 fix16): timeout tiap tahap ukur_versi bisa diatur lewat
+# env COMPARE_TIMEOUT_<NAMA> (detik, bilangan bulat positif). Nilai env
+# yang tidak valid (bukan angka / <= 0) diam-diam memakai default —
+# gerbang tidak boleh crash karena salah ketik env. Default: lihat
+# catatan fix16/fix17 di bawah; nama env + default didokumentasikan
+# di SKILL.md bagian compare.
+# fix17: default JUDGE_SELFTEST 300 -> 900 dan CI_SELFTEST 900 -> 1500
+# (BREAKING — lihat CHANGELOG fix17). Bukti ukur, bukan tebakan:
+# run_judge --self-test diukur 75 dtk (load ~6, RC=0) TETAPI dibunuh
+# tepat 300,0/300,1 dtk tiga kali di baterai fix16 run 2 saat load
+# 8-11 (langkah 12 A+B + langkah 16 via ci) — 300 terbukti terlalu
+# ketat saat mesin sibuk; 900 = 12x waktu terukur. Tahap ci terukur
+# 506 dtk TERPOTONG (inner kill di 300 dtk) — penuh bisa ~700 dtk,
+# jadi 900 hanya ~1,3x dari itu; 1500 memberi ~2x headroom.
+# TIMEOUT_KALIBRASI (300) dan DIFF_TEST (1500) TIDAK berubah: probe
+# driver hitungan detik dan tidak pernah timeout; diff_test sudah
+# dinaikkan fix16.
+def _timeout_env(nama, default):
+    try:
+        nilai = int(os.environ.get("COMPARE_TIMEOUT_" + nama, ""))
+    except (TypeError, ValueError):
+        return default
+    return nilai if nilai > 0 else default
+
+
+TIMEOUT_JUDGE_SELFTEST = _timeout_env("JUDGE_SELFTEST", 900)
+TIMEOUT_CI_SELFTEST = _timeout_env("CI_SELFTEST", 1500)
+TIMEOUT_KALIBRASI = _timeout_env("KALIBRASI", 300)
+# T-80: default DIFF_TEST 900 -> 1500. Tahap ini long pole (self-test
+# diff_test ~340-370 dtk normal, s.d. ~12 mnt saat mesin sibuk); EGM
+# fix15 mencatat E2E-1 gagal tepat di timeout 900 dtk karena beban.
+# Perubahan default ini dicatat eksplisit di CHANGELOG fix16 + SKILL.md
+# (bukan diam-diam); tetap bisa diatur lewat COMPARE_TIMEOUT_DIFF_TEST.
+TIMEOUT_DIFF_TEST = _timeout_env("DIFF_TEST", 1500)
 # T-67: satu run compare --self-test penuh (dipakai vektor sabotase
 # yang menjalankan self-test anak sebagai subprocess; ~8 menit normal,
 # longgar untuk mesin sibuk).
-TIMEOUT_SELFTEST = 1500
+# fix17: env-configurable seperti tahap ukur_versi (T-80) — kontrol
+# T-67 dibunuh TEPAT 1500 detik di baterai fix16 run 2 saat beban
+# (load ~6,4). Default TETAP 1500: waktu normal ~8 menit memberi ~3x
+# headroom; mesin sibuk memakai COMPARE_TIMEOUT_SELFTEST yang lebih
+# besar (baterai fix17 memakai 3600 — lihat MANIFEST fix17).
+TIMEOUT_SELFTEST = _timeout_env("SELFTEST", 1500)
 
 # Driver penskor kalibrasi — dijalankan sebagai subprocess terpisah per
 # versi (isolasi import: tiap versi memakai run_calibration-nya sendiri).
@@ -331,7 +365,11 @@ def validasi_tujuan_salin(workdir, a_dir, b_dir):
     ke INDUK A. copytree menolak dst yang sudah ada — tapi dengan
     traceback, bukan penolakan yang jelas — jadi tolak eksplisit di
     sini, sebelum baterai berjalan. Kembalikan pesan kesalahan, atau
-    None bila boleh."""
+    None bila boleh.
+    S7.9 (v1.4 fix12c): tujuan salin yang SUDAH ADA (sisa run
+    sebelumnya yang memakai --workdir yang sama) juga ditolak di sini
+    — copytree akan FileExistsError dengan traceback bila dibiarkan
+    sampai salin_tree; penolakan di sini memberi exit 2 yang bersih."""
     wd = Path(workdir).resolve()
     for label, d in (("A", a_dir), ("B", b_dir)):
         asal = Path(d).resolve()
@@ -342,6 +380,11 @@ def validasi_tujuan_salin(workdir, a_dir, b_dir):
                         f"tree {label} ({asal}) — A/B berada di dalam "
                         f"--workdir pada jalur tujuan salin; pakai "
                         f"--workdir di luar A dan B.")
+    for tujuan in ((wd / "tree-A"), (wd / "tree-B")):
+        if tujuan.exists():
+            return (f"tujuan salinan '{tujuan.resolve()}' sudah ada "
+                    f"(sisa run sebelumnya?) — hapus isi --workdir "
+                    f"'{wd}' atau pakai --workdir baru.")
     return None
 
 
@@ -385,6 +428,15 @@ def jalankan(cmd, timeout, cwd=None):
         out = (exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         err = (exc.stderr or b"").decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         return None, out, err, time.perf_counter() - t0
+
+
+def _pesan_timeout_bersarang(tahap, timeout_detik, env):
+    # fix17: pesan timeout eksplisit untuk run bersarang (kontrol T-67,
+    # probe driver) — cerminan penanda T-80 di tahap() ukur_versi:
+    # timeout beban harus terlihat sebagai timeout, bukan sebagai asersi
+    # berikutnya yang gagal tanpa penjelasan.
+    return (f"timeout: {tahap} dibunuh setelah {timeout_detik} detik — "
+            f"beban mesin, bukan regresi; naikkan via {env}")
 
 
 def validasi_tree(d):
@@ -486,10 +538,40 @@ def ukur_versi(label, tree_asli, workdir):
         terakhir = baris[-1] if baris else ""
         entri = {"exit": rc, "detik": round(detik, 1),
                  "baris_terakhir": terakhir[:300]}
+        # T-80 (v1.4 fix16): jalankan() mengembalikan rc None bila
+        # timeout — tandai eksplisit supaya kegagalan beban bisa
+        # dibedakan dari regresi di laporan (bukan sekadar lolos=False).
+        if rc is None:
+            entri["timeout"] = True
+            entri["error"] = (f"timeout: tahap {nama} melebihi {timeout} detik "
+                              f"— beban mesin, bukan regresi; naikkan via "
+                              f"COMPARE_TIMEOUT_{nama.upper()} atau ulangi "
+                              f"saat mesin longgar")
         if pola:
             entri["jumlah"] = _angka_pemeriksaan(out, pola)
         entri["lolos"] = (rc == 0 and
                           (entri.get("jumlah") is not None if pola else True))
+        # fix17: timeout DI DALAM tahap (mis. ci_calibration membunuh
+        # run_judge --self-test bersarang karena
+        # CI_SELFTEST_SCRIPT_TIMEOUT) tidak membuat rc None — tahap
+        # gagal dengan rc 1 + pesan timeout di output. Tandai eksplisit
+        # bila output memuat bukti timeout, supaya laporan membedakannya
+        # dari regresi seperti halnya timeout luar. Detektor memakai
+        # dua penanda yang hanya muncul dari timeout sungguhan:
+        # traceback TimeoutExpired, atau frasa "— beban mesin, bukan
+        # regresi" dari pesan timeout eksplisit (nama check tidak
+        # mengandung keduanya — diverifikasi grep).
+        if rc is not None and not entri["lolos"] and "timeout" not in entri:
+            _gabung_t = (out or "") + "\n" + (err or "")
+            if ("TimeoutExpired" in _gabung_t
+                    or "— beban mesin, bukan regresi" in _gabung_t):
+                entri["timeout"] = True
+                entri["error"] = (
+                    f"timeout: tahap {nama} gagal karena timeout di dalamnya "
+                    f"— beban mesin, bukan regresi; naikkan via "
+                    f"COMPARE_TIMEOUT_{nama.upper()} (tahap luar) atau "
+                    f"CI_SELFTEST_SCRIPT_TIMEOUT (self-test bersarang di "
+                    f"dalam ci)")
         hasil["tahap"][nama] = entri
         return entri
 
@@ -512,14 +594,24 @@ def ukur_versi(label, tree_asli, workdir):
     entri = {"exit": rc, "detik": round(detik, 1),
              "baris_terakhir": (out + err).strip().splitlines()[-1][:300]
              if (out + err).strip() else ""}
+    # T-80: penanda timeout eksplisit (rc None dari jalankan()).
+    if rc is None:
+        entri["timeout"] = True
+        entri["error"] = (f"timeout: tahap kalibrasi melebihi "
+                          f"{TIMEOUT_KALIBRASI} detik — beban mesin, bukan "
+                          f"regresi; naikkan via COMPARE_TIMEOUT_KALIBRASI "
+                          f"atau ulangi saat mesin longgar")
     try:
         entri["data"] = json.loads(out)
         entri["lolos"] = (rc == 0)
     except (ValueError, IndexError):
         entri["data"] = None
         entri["lolos"] = False
-        entri["error"] = (err.strip().splitlines()[-1][:300]
-                          if err.strip() else "driver kalibrasi gagal")
+        # T-80: pesan timeout di atas TIDAK BOLEH ditimpa pesan umum —
+        # bedakan kegagalan beban dari driver yang rusak.
+        if "timeout" not in entri:
+            entri["error"] = (err.strip().splitlines()[-1][:300]
+                              if err.strip() else "driver kalibrasi gagal")
     hasil["tahap"]["kalibrasi"] = entri
 
     # diff_test: paritas Python/Rust. Biner sudah ada -> --no-build
@@ -536,6 +628,13 @@ def ukur_versi(label, tree_asli, workdir):
     entri = {"exit": rc, "detik": round(detik, 1),
              "baris_terakhir": (out + err).strip().splitlines()[-1][:300]
              if (out + err).strip() else ""}
+    # T-80: penanda timeout eksplisit (rc None dari jalankan()).
+    if rc is None:
+        entri["timeout"] = True
+        entri["error"] = (f"timeout: tahap diff_test melebihi "
+                          f"{TIMEOUT_DIFF_TEST} detik — beban mesin, bukan "
+                          f"regresi; naikkan via COMPARE_TIMEOUT_DIFF_TEST "
+                          f"atau ulangi saat mesin longgar")
     if cocok:
         identik, total = cocok[-1]
         entri["identik"] = int(identik)
@@ -546,7 +645,9 @@ def ukur_versi(label, tree_asli, workdir):
         entri["total"] = None
         entri["lolos"] = False
         entri["tidak_tersedia"] = True
-        entri["error"] = "diff_test tidak menghasilkan baris DIFERENSIAL"
+        # T-80: pesan timeout di atas TIDAK BOLEH ditimpa pesan umum.
+        if "timeout" not in entri:
+            entri["error"] = "diff_test tidak menghasilkan baris DIFERENSIAL"
     hasil["tahap"]["diff_test"] = entri
 
     hasil["runs_jsonl_sesudah"] = (sha256_file(runs_log_asli)
@@ -794,6 +895,21 @@ def bandingkan(ha, hb, terima=None):
                                db_.get("identik") is not None, "naik_baik",
                                "tidak tersedia di satu versi bila None"))
 
+    # F-7 (v1.4 fix12b): nama --terima yang tidak dikenal HARUS gagal
+    # keras — sebelumnya typo nama metrik diam-diam no-op (celah bawaan):
+    # penerimaan yang dimaksud operator diabaikan dan regresi tetap
+    # dilaporkan tanpa penjelasan. Nama yang dikenal = metrik baris
+    # gerbang yang dibangun di atas + kunci khusus "rubrik_hash"
+    # (ditangani terpisah di atas, bukan metrik baris).
+    dikenal = {b["metrik"] for b in baris} | {"rubrik_hash"}
+    asing = sorted(set(terima or {}) - dikenal)
+    if asing:
+        raise ValueError(
+            "--terima: nama metrik tidak dikenal: "
+            + ", ".join(repr(a) for a in asing)
+            + " — nama yang dikenal: "
+            + ", ".join(sorted(dikenal)))
+
     # Penerimaan eksplisit (T-34): baris yang memburuk menjadi "sama"
     # bila --terima "<metrik>=<nilai>" cocok persis dengan nilai B.
     # (Baris rubrik ditangani di atas dengan hash lengkap.)
@@ -823,6 +939,15 @@ def bandingkan(ha, hb, terima=None):
             hb.get("peta_berkas_asli_tidak_berubah")),
         "diff_test_tidak_berlaku": not ada_rs,
         "terima": dict(terima or {}),
+        # T-80: tahap yang timeout (beban mesin) di kedua sisi —
+        # ditampilkan eksplisit di laporan supaya dibedakan dari regresi.
+        "timeout_tahap": (
+            [(ha.get("label"), nama)
+             for nama, e in (ha.get("tahap") or {}).items()
+             if isinstance(e, dict) and e.get("timeout")]
+            + [(hb.get("label"), nama)
+               for nama, e in (hb.get("tahap") or {}).items()
+               if isinstance(e, dict) and e.get("timeout")]),
     }
     return baris, info
 
@@ -957,6 +1082,15 @@ def bangun_laporan(label_a, label_b, ha, hb, baris, info, put, exit_code,
     if info.get("diff_test_tidak_berlaku"):
         garis.append("- diff_test: tidak berlaku "
                      "(tools/judge-harness-rs tidak ada di kedua tree)")
+    # T-80: tahap yang timeout ditampilkan eksplisit — kegagalan beban
+    # (bukan regresi). Tanpa baris ini, gerbang yang tidak terukur
+    # karena timeout terlihat sama dengan gerbang yang gagal.
+    if info.get("timeout_tahap"):
+        garis.append("- TIMEOUT tahap (beban mesin, bukan regresi): "
+                     + ", ".join(f"{label}/{nama}"
+                                 for label, nama in info["timeout_tahap"])
+                     + " — naikkan timeout via env COMPARE_TIMEOUT_* "
+                       "atau ulangi saat mesin longgar")
     if terima:
         garis.append("- Penerimaan eksplisit (--terima): "
                      + ", ".join(f"{k}={v}" for k, v in terima.items()))
@@ -1161,6 +1295,129 @@ def self_test():
           not _sabotase_terbukti(
               1, "", _tb67(_ASERSI_SAMA) + _tb67("cek lain")))
 
+    # T-80 (v1.4 fix16): timeout tahap ukur_versi bisa diatur lewat env
+    # + ditandai eksplisit di laporan.
+    _env_lama80 = dict(os.environ)
+    try:
+        os.environ.pop("COMPARE_TIMEOUT_DIFF_TEST", None)
+        check("T-80 timeout env: tanpa env -> default 1500",
+              _timeout_env("DIFF_TEST", 1500) == 1500)
+        os.environ["COMPARE_TIMEOUT_DIFF_TEST"] = "60"
+        check("T-80 timeout env: env angka dipakai",
+              _timeout_env("DIFF_TEST", 1500) == 60)
+        os.environ["COMPARE_TIMEOUT_DIFF_TEST"] = "bukan-angka"
+        check("T-80 timeout env: env bukan angka -> default",
+              _timeout_env("DIFF_TEST", 1500) == 1500)
+        os.environ["COMPARE_TIMEOUT_DIFF_TEST"] = "0"
+        check("T-80 timeout env: env <= 0 -> default",
+              _timeout_env("DIFF_TEST", 1500) == 1500)
+    finally:
+        os.environ.clear()
+        os.environ.update(_env_lama80)
+    # T-80: laporan menyebut tahap yang timeout secara eksplisit.
+    # Label "S" = label hasil sintetis _hasil_sintetis() (bukan "A":
+    # bangun_laporan memakai label dari ha/hb, dan ukur_versi nyata
+    # memakai "A"/"B" — lihat jalankan_perbandingan).
+    _ha80 = _hasil_sintetis()
+    _hb80 = _hasil_sintetis()
+    _ha80["tahap"]["diff_test"] = dict(_ha80["tahap"]["diff_test"])
+    _ha80["tahap"]["diff_test"]["timeout"] = True
+    _ha80["tahap"]["diff_test"]["error"] = (
+        "timeout: tahap diff_test melebihi 1500 detik")
+    _baris80, _info80 = bandingkan(_ha80, _hb80)
+    _lap80 = bangun_laporan("A", "B", _ha80, _hb80, _baris80, _info80,
+                            "TIDAK DAPAT DIBANDINGKAN", 2, "cmd", 1.0)
+    check("T-80 laporan menyebut TIMEOUT tahap eksplisit",
+          "TIMEOUT tahap (beban mesin, bukan regresi)" in _lap80
+          and "S/diff_test" in _lap80)
+    # Negatif: tanpa timeout, laporan tidak menyebut TIMEOUT tahap.
+    _baris80b, _info80b = bandingkan(_hasil_sintetis(), _hasil_sintetis())
+    _lap80b = bangun_laporan("A", "B", _hasil_sintetis(), _hasil_sintetis(),
+                             _baris80b, _info80b, "SAMA", 0, "cmd", 1.0)
+    check("T-80 laporan tanpa timeout tidak menyebut TIMEOUT tahap",
+          "TIMEOUT tahap" not in _lap80b)
+
+    # fix17: TIMEOUT_SELFTEST (T-67) env-configurable + pesan timeout
+    # bersarang eksplisit (kontrol dibunuh tepat 1500 dtk di baterai
+    # fix16 run 2 — asersi telanjang "kontrol lolos" tidak menjelaskan
+    # timeout beban).
+    _env_lama17 = dict(os.environ)
+    try:
+        os.environ.pop("COMPARE_TIMEOUT_SELFTEST", None)
+        check("fix17 timeout env SELFTEST: tanpa env -> default 1500",
+              _timeout_env("SELFTEST", 1500) == 1500)
+        os.environ["COMPARE_TIMEOUT_SELFTEST"] = "60"
+        check("fix17 timeout env SELFTEST: env angka dipakai",
+              _timeout_env("SELFTEST", 1500) == 60)
+        os.environ["COMPARE_TIMEOUT_SELFTEST"] = "bukan-angka"
+        check("fix17 timeout env SELFTEST: env bukan angka -> default",
+              _timeout_env("SELFTEST", 1500) == 1500)
+        os.environ["COMPARE_TIMEOUT_SELFTEST"] = "0"
+        check("fix17 timeout env SELFTEST: env <= 0 -> default",
+              _timeout_env("SELFTEST", 1500) == 1500)
+    finally:
+        os.environ.clear()
+        os.environ.update(_env_lama17)
+    check("fix17 pesan timeout bersarang menyebut timeout + env + detik",
+          "timeout:" in _pesan_timeout_bersarang(
+              "uji", 1500, "COMPARE_TIMEOUT_SELFTEST")
+          and "COMPARE_TIMEOUT_SELFTEST" in _pesan_timeout_bersarang(
+              "uji", 1500, "COMPARE_TIMEOUT_SELFTEST")
+          and "1500" in _pesan_timeout_bersarang(
+              "uji", 1500, "COMPARE_TIMEOUT_SELFTEST")
+          and "beban mesin" in _pesan_timeout_bersarang(
+              "uji", 1500, "COMPARE_TIMEOUT_SELFTEST"))
+    # jalankan() mengembalikan rc None bila timeout — premis yang
+    # dipakai semua penanda timeout bersarang (simulasi murah: tidur
+    # 5 detik dengan batas 1 detik).
+    check("fix17 jalankan timeout -> rc None (simulasi beban)",
+          jalankan([sys.executable, "-c", "import time; time.sleep(5)"],
+                   1)[0] is None)
+
+    # fix18 (M-1 EGM): wiring konstanta timeout modul harus diikat
+    # vektor permanen — keenam vektor fix16/fix17 hanya menguji
+    # helper _timeout_env(), bukan konstantanya: hardcode
+    # TIMEOUT_SELFTEST = 1500 lolos 117/117 (LP-F EGM). Vektor ini
+    # mengimpor ulang modul di subprocess segar dengan env
+    # terkontrol, lalu mengasersi nilai konstantanya.
+    def _konstanta_timeout_modul(env_tambahan):
+        _probe = (
+            "import sys, json; sys.path.insert(0, sys.argv[1]); "
+            "import compare_harness as ch; print(json.dumps({"
+            "'SELFTEST': ch.TIMEOUT_SELFTEST, "
+            "'JUDGE_SELFTEST': ch.TIMEOUT_JUDGE_SELFTEST, "
+            "'CI_SELFTEST': ch.TIMEOUT_CI_SELFTEST, "
+            "'KALIBRASI': ch.TIMEOUT_KALIBRASI, "
+            "'DIFF_TEST': ch.TIMEOUT_DIFF_TEST}))")
+        _env_simpan = dict(os.environ)
+        try:
+            for _k in list(os.environ):
+                if _k.startswith("COMPARE_TIMEOUT_") \
+                        or _k == "CI_SELFTEST_SCRIPT_TIMEOUT":
+                    os.environ.pop(_k)
+            os.environ.update(env_tambahan)
+            _rc_k, _out_k, _err_k, _ = jalankan(
+                [sys.executable, "-c", _probe, str(CANVAS / "scripts")],
+                60)
+        finally:
+            os.environ.clear()
+            os.environ.update(_env_simpan)
+        assert _rc_k == 0, _err_k[-500:]
+        return json.loads(_out_k)
+    check("fix18 wiring konstanta timeout: default terdokumentasi",
+          _konstanta_timeout_modul({}) == {
+              "SELFTEST": 1500, "JUDGE_SELFTEST": 900,
+              "CI_SELFTEST": 1500, "KALIBRASI": 300, "DIFF_TEST": 1500})
+    check("fix18 wiring konstanta timeout: env dipakai",
+          _konstanta_timeout_modul({
+              "COMPARE_TIMEOUT_SELFTEST": "60",
+              "COMPARE_TIMEOUT_JUDGE_SELFTEST": "61",
+              "COMPARE_TIMEOUT_CI_SELFTEST": "62",
+              "COMPARE_TIMEOUT_KALIBRASI": "63",
+              "COMPARE_TIMEOUT_DIFF_TEST": "64"}) == {
+              "SELFTEST": 60, "JUDGE_SELFTEST": 61,
+              "CI_SELFTEST": 62, "KALIBRASI": 63, "DIFF_TEST": 64})
+
     # T-69: kosakata status yang dikenal + pendeteksi baris tak dikenal.
     _STATUS_DIKENAL = ("membaik", "memburuk", "sama",
                        "tidak_dapat_dinilai")
@@ -1321,6 +1578,12 @@ def self_test():
             [sys.executable, str(_probe),
              str(_salinan_probe / "scripts")],
             TIMEOUT_KALIBRASI, cwd=_salinan_probe)
+        # fix17: probe driver yang timeout harus gagal dengan pesan
+        # timeout eksplisit — bukan "probe tidak terbaca" yang
+        # menyesatkan (rc None = dibunuh TIMEOUT_KALIBRASI).
+        assert _rc_p is not None, _pesan_timeout_bersarang(
+            "probe driver E2E-1", TIMEOUT_KALIBRASI,
+            "COMPARE_TIMEOUT_KALIBRASI")
         try:
             _data_p = json.loads(_out_p)
         except ValueError:
@@ -1338,7 +1601,13 @@ def self_test():
         _kunci_baru = (_data_p is not None
                        and _data_p.get("mentah", {}).get("abstain_nonkonflik") is True
                        and _data_p.get("mentah", {}).get("konflik_dapat_salah") is True)
-        code, lap = jalankan_perbandingan(CANVAS, CANVAS, Path(wd), live=False)
+        # T-76 (v1.4 fix16): workdir BARU untuk setiap panggilan
+        # jalankan_perbandingan — E2E 1 dan E2E 2 TIDAK BOLEH berbagi
+        # wd: E2E 1 meninggalkan tree-A di wd, dan E2E 2 dengan wd yang
+        # sama akan ditolak dengan alasan "sudah ada" — lolos exit 2
+        # tanpa pernah menguji penolakan non-harness.
+        code, lap = jalankan_perbandingan(CANVAS, CANVAS, Path(wd) / "e2e1",
+                                          live=False)
         if _kunci_baru:
             check(_ASERSI_SAMA, code == 0)
             check("kanvas vs kanvas baris abstain sama",
@@ -1379,10 +1648,17 @@ def self_test():
         (bukan / "scripts").mkdir()
         ok, _ = validasi_tree(bukan)
         check("tree sintetis bukan tree harness", not ok)
-        code2, alasan = jalankan_perbandingan(CANVAS, bukan, Path(wd),
+        code2, alasan = jalankan_perbandingan(CANVAS, bukan, Path(wd) / "e2e2",
                                               live=False)
         check("kanvas vs non-harness -> TIDAK DAPAT DIBANDINGKAN (exit 2)",
               code2 == 2 and alasan)
+        # T-76 (v1.4 fix16): tuntut alasan menyebut penolakan
+        # non-harness dan TIDAK memuat "sudah ada" — bila penolakan
+        # non-harness rusak, E2E 2 harus GAGAL (bukan lolos diam-diam
+        # lewat tabrakan workdir). Diikat live-proof T-76.
+        check("kanvas vs non-harness alasan menyebut penolakan non-harness",
+              code2 == 2 and "bukan tree harness" in alasan
+              and "sudah ada" not in alasan)
 
         # Vektor T-67 (sabotase permanen): salah ketik kunci di
         # ringkas() atas tree v1.4 HARUS membuat self-test GAGAL.
@@ -1395,6 +1671,39 @@ def self_test():
         # melewati blok ini via env COMPARE_T67_NONAKTIF (anak tetap
         # menjalankan semua vektor lain).
         if os.environ.get("COMPARE_T67_NONAKTIF") != "1":
+            # fix18 (M-2 EGM): detektor timeout-dalam tahap() harus
+            # diikat vektor permanen end-to-end — hapus blok detektor
+            # (LP-G G2) lolos 117/117 diam-diam. Tree B: salinan
+            # kanvas yang ci --self-test-nya gagal cepat dengan pesan
+            # timeout eksplisit (stub yang sama dengan LP-G EGM);
+            # ukur_versi atas tree itu HARUS menandai tahap ci
+            # timeout=True + "beban mesin, bukan regresi". tahap()
+            # bersarang di ukur_versi() sehingga tidak bisa diuji-unit
+            # lewat import — vektor ini sengaja end-to-end, dan
+            # sengaja di dalam guard T-67 supaya self-test anak
+            # (COMPARE_T67_NONAKTIF=1) melewatinya.
+            _b_m2 = salin_tree(CANVAS, Path(wd) / "m2-tree")
+            _ci_m2 = _b_m2 / "scripts" / "ci_calibration.py"
+            _teks_m2 = _ci_m2.read_text(encoding="utf-8")
+            _jangkar_m2 = 'if __name__ == "__main__":'
+            assert _jangkar_m2 in _teks_m2, \
+                "fix18 M-2: jangkar stub ci tidak ditemukan"
+            _ci_m2.write_text(_teks_m2.replace(_jangkar_m2, "\n".join([
+                'if "--self-test" in sys.argv:',
+                '    print("timeout: run_judge --self-test melebihi 900 detik '
+                '— beban mesin, bukan regresi; naikkan via '
+                'CI_SELFTEST_SCRIPT_TIMEOUT", file=sys.stderr)',
+                '    raise SystemExit(1)',
+                ]) + "\n" + _jangkar_m2, 1), encoding="utf-8")
+            _h_m2 = ukur_versi("M2-sabotase", _b_m2, Path(wd) / "m2-work")
+            _e_m2 = (_h_m2.get("tahap") or {}).get(
+                "self_test_ci_calibration") or {}
+            check("fix18 detektor timeout-dalam menandai tahap ci "
+                  "(end-to-end)",
+                  _e_m2.get("timeout") is True
+                  and isinstance(_e_m2.get("error"), str)
+                  and _e_m2["error"].startswith("timeout:")
+                  and "beban mesin, bukan regresi" in _e_m2["error"])
             _v14 = _buat_tree_v14(CANVAS, Path(wd) / "t67-v14-tree")
             # (i) kunci mentah terukur di tree v1.4 konstruksi — probe
             # driver yang sama dengan E2E 1.
@@ -1403,6 +1712,11 @@ def self_test():
             _rc67, _out67, _err67, _ = jalankan(
                 [sys.executable, str(_probe67), str(_v14 / "scripts")],
                 TIMEOUT_KALIBRASI, cwd=_v14)
+            # fix17: sama seperti probe E2E-1 — timeout harus gagal
+            # dengan pesan timeout eksplisit.
+            assert _rc67 is not None, _pesan_timeout_bersarang(
+                "probe driver T-67", TIMEOUT_KALIBRASI,
+                "COMPARE_TIMEOUT_KALIBRASI")
             try:
                 _data67 = json.loads(_out67)
             except ValueError:
@@ -1425,6 +1739,13 @@ def self_test():
                     os.environ.pop("COMPARE_T67_NONAKTIF", None)
                 else:
                     os.environ["COMPARE_T67_NONAKTIF"] = _lama67
+            # fix17: kontrol yang timeout (rc None = dibunuh
+            # TIMEOUT_SELFTEST) harus gagal dengan pesan timeout
+            # eksplisit — bukan AssertionError telanjang "kontrol
+            # lolos". Diikat vektor fix17 + live-proof (env kecil).
+            assert _rc_k67 is not None, _pesan_timeout_bersarang(
+                "self-test bersarang T-67 kontrol", TIMEOUT_SELFTEST,
+                "COMPARE_TIMEOUT_SELFTEST")
             check("T-67 kontrol: self-test tree v1.4 konstruksi lolos",
                   _rc_k67 == 0)
             # (iii) sabotase: salah ketik kunci di ringkas() salinan.
@@ -1450,6 +1771,13 @@ def self_test():
                     os.environ.pop("COMPARE_T67_NONAKTIF", None)
                 else:
                     os.environ["COMPARE_T67_NONAKTIF"] = _lama67
+            # fix17: sabotase yang timeout bukan bukti sabotase —
+            # gagal dengan pesan timeout eksplisit (predikat T-68
+            # sudah menolak rc None, tetapi tanpa pesan ini penyebabnya
+            # tak terlihat).
+            assert _rc_s67 is not None, _pesan_timeout_bersarang(
+                "self-test bersarang T-67 sabotase", TIMEOUT_SELFTEST,
+                "COMPARE_TIMEOUT_SELFTEST")
             check("T-67 sabotase salah ketik ringkas() di tree v1.4 -> self-test GAGAL",
                   _sabotase_terbukti(_rc_s67, _out_s67, _err_s67))
 
@@ -1662,6 +1990,54 @@ def self_test():
     check("T-34 penurunan diterima -> SAMA",
           putusan(baris)[0] == "SAMA")
 
+    # Vektor F-7 (v1.4 fix12b): --terima dengan nama metrik tak dikenal
+    # HARUS gagal keras (ValueError yang menyebut nama asing + daftar
+    # nama yang dikenal) — sebelumnya typo nama diam-diam no-op.
+    try:
+        bandingkan(ha34, hb34, terima={"metrik_yang_salah": 117})
+    except ValueError as exc:
+        check("F-7 terima nama salah -> ValueError",
+              "metrik_yang_salah" in str(exc))
+        check("F-7 pesan menyebut nama yang dikenal",
+              "self-test run_judge.py (pemeriksaan)" in str(exc)
+              and "rubrik_hash" in str(exc))
+    else:
+        raise AssertionError("F-7: terima nama salah lolos diam-diam")
+    # Nama yang dikenal tetap diterima: kunci khusus rubrik_hash dan
+    # metrik baris yang sedang memburuk.
+    baris, _ = bandingkan(ha34, hb34, terima={
+        "self-test run_judge.py (pemeriksaan)": 117,
+        "rubrik_hash": "b" * 64})
+    check("F-7 terima nama dikenal -> tidak error + baris jadi sama",
+          _status(baris, "self-test run_judge.py (pemeriksaan)") == "sama")
+    # Jalur CLI (main): nama --terima tak dikenal -> exit 2 dengan pesan
+    # bersih, tanpa traceback. Diuji in-process dengan jalankan_perbandingan
+    # yang ditambal (tanpa menjalankan baterai penuh).
+    import io
+    _argv_simpan = sys.argv
+    _jalankan_simpan = jalankan_perbandingan
+    try:
+        def _jalankan_palsu(*a, **k):
+            raise ValueError("--terima: nama metrik tidak dikenal: 'x'")
+        globals()["jalankan_perbandingan"] = _jalankan_palsu
+        with tempfile.TemporaryDirectory() as d_a, tempfile.TemporaryDirectory() as d_w:
+            sys.argv = ["compare_harness.py", "--a", d_a, "--b", d_a,
+                        "--terima", "x=1", "--workdir", d_w]
+            _err = io.StringIO()
+            _err_lama = sys.stderr
+            sys.stderr = _err
+            try:
+                _code_cli = main()
+            finally:
+                sys.stderr = _err_lama
+        check("F-7 CLI terima nama salah -> exit 2", _code_cli == 2)
+        check("F-7 CLI terima nama salah -> pesan bersih tanpa traceback",
+              "--terima:" in _err.getvalue()
+              and "Traceback" not in _err.getvalue())
+    finally:
+        globals()["jalankan_perbandingan"] = _jalankan_simpan
+        sys.argv = _argv_simpan
+
     # Vektor T-29: validasi --out (unit, tanpa menjalankan baterai).
     check("T-29 --out di dalam A ditolak",
           validasi_out("/tmp/xx/tree-A/laporan.md", "/tmp/xx/tree-A",
@@ -1752,6 +2128,37 @@ def self_test():
               "bertabrakan" in _alasan_v1)
         check("V-1 e2e tree-A tidak berubah",
               peta_berkas(_xx / "tree-A") == _sebelum)
+
+    # S7.9 (v1.4 fix12c): --workdir yang dipakai ulang dan sudah berisi
+    # tree-A (sisa run sebelumnya) ditolak bersih exit 2 — bukan
+    # FileExistsError traceback dari salin_tree. Vektor memakai assert
+    # telanjang (bukan check()) supaya jumlah pemeriksaan tetap 120.
+    with tempfile.TemporaryDirectory(prefix="compare-s79-") as _wd79:
+        _a79 = Path(_wd79) / "A"
+        _b79 = Path(_wd79) / "B"
+        for _t in (_a79, _b79):
+            for _rel in CORE_FILES:
+                (_t / _rel).parent.mkdir(parents=True, exist_ok=True)
+                (_t / _rel).write_text("# stub\n", encoding="utf-8")
+            (_t / "calibration" / "cases").mkdir(parents=True, exist_ok=True)
+            (_t / "calibration" / "cases" / "CAL-001.yaml").write_text(
+                "case_id: CAL-001\n", encoding="utf-8")
+        _wd79p = Path(_wd79) / "kerja"
+        (_wd79p / "tree-A").mkdir(parents=True)
+        assert validasi_tujuan_salin(str(_wd79p), str(_a79), str(_b79)) is not None
+        assert "sudah ada" in validasi_tujuan_salin(str(_wd79p), str(_a79),
+                                                    str(_b79))
+        _code79, _alasan79 = jalankan_perbandingan(str(_a79), str(_b79),
+                                                   str(_wd79p), live=False)
+        assert _code79 == 2 and "sudah ada" in _alasan79, (_code79, _alasan79)
+        # Workdir kosong tetap diterima validasinya (bukan penolakan
+        # membabi-buta): jalankan_perbandingan lanjut melewati tahap
+        # salin — di sini cukup dibuktikan validasi_tujuan_salin-nya
+        # None; perbandingan penuh atas stub tree tidak dijalankan
+        # karena stub tidak punya baterai lengkap.
+        _wd79b = Path(_wd79) / "kerja-kosong"
+        _wd79b.mkdir()
+        assert validasi_tujuan_salin(str(_wd79b), str(_a79), str(_b79)) is None
 
     # Vektor V-2: himpunan kasus_hash == himpunan kasus yang dimuat
     # driver. Driver (run_calibration.load_cases) memuat top-level
@@ -2013,8 +2420,18 @@ def main():
         if err_out:
             print(err_out, file=sys.stderr)
             return 2
-        code, hasil = jalankan_perbandingan(args.a, args.b, workdir,
-                                            live=args.live, terima=terima)
+        code, hasil = None, None
+        try:
+            code, hasil = jalankan_perbandingan(args.a, args.b, workdir,
+                                                live=args.live, terima=terima)
+        except ValueError as exc:
+            # F-7 (v1.4 fix12b): nama --terima tak dikenal -> error bersih
+            # exit 2 (bukan traceback). Hanya ValueError dari validasi
+            # --terima yang ditangkap di sini; yang lain diteruskan.
+            if not str(exc).startswith("--terima:"):
+                raise
+            print(str(exc), file=sys.stderr)
+            return 2
     finally:
         if tmp is not None:
             tmp.cleanup()

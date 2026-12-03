@@ -13,6 +13,15 @@ use crate::pystr::{py_is_space, py_lstrip, py_repr_str, py_rstrip, py_splitlines
 
 const INDENT: usize = 2;
 
+// D-1 (v1.4 fix15): batas kedalaman nesting, cerminan
+// `BATAS_KEDALAMAN = 400` di `yaml_lite.py` (fix12b, F-5 S1.8b).
+// Tanpa batas, parser Rust rekursif menabrak stack (~3000 level abort)
+// sementara Python menolak bersih di atas 400 — divergensi perilaku +
+// crash path. Semantik disalin persis dari Python: cek `kedalaman > 400`
+// hanya di `parse_block` (bukan di `parse_map`/`parse_list`), tiap
+// penurunan rekursif menambah 1.
+const BATAS_KEDALAMAN: usize = 400;
+
 /// Muat teks YAML-subset menjadi `Value`. Pesan galat sama dengan
 /// `yaml_lite.py` (termasuk format `baris tak terurai ...`).
 pub fn load(text: &str) -> Result<Value, String> {
@@ -20,7 +29,7 @@ pub fn load(text: &str) -> Result<Value, String> {
     if lines.is_empty() {
         return Ok(Value::Null);
     }
-    let (v, i) = parse_block(&lines, 0, lines[0].0)?;
+    let (v, i) = parse_block(&lines, 0, lines[0].0, 0)?;
     if i != lines.len() {
         return Err(format!(
             "baris tak terurai di baris {}: {}",
@@ -223,11 +232,19 @@ fn is_list_line(content: &str) -> bool {
 /// `_parse_block`: bila indent baris < indent yang diminta -> (None, i);
 /// bila baris list -> `_parse_list` dengan indent AKTUAL baris; bila
 /// pemetaan -> `_parse_map` dengan indent AKTUAL baris.
+/// D-1: cek kedalaman DI SINI (persis Python — cek dulu, baru batas baris).
 fn parse_block(
     lines: &[(usize, String)],
     i: usize,
     indent: usize,
+    kedalaman: usize,
 ) -> Result<(Option<Value>, usize), String> {
+    if kedalaman > BATAS_KEDALAMAN {
+        return Err(format!(
+            "kedalaman nesting YAML melebihi batas {} level",
+            BATAS_KEDALAMAN
+        ));
+    }
     if i >= lines.len() {
         return Ok((None, i));
     }
@@ -236,10 +253,10 @@ fn parse_block(
         return Ok((None, i));
     }
     if is_list_line(&content) {
-        let (v, j) = parse_list(lines, i, ind)?;
+        let (v, j) = parse_list(lines, i, ind, kedalaman)?;
         Ok((Some(v), j))
     } else {
-        let (v, j) = parse_map(lines, i, ind)?;
+        let (v, j) = parse_map(lines, i, ind, kedalaman)?;
         Ok((Some(v), j))
     }
 }
@@ -248,6 +265,7 @@ fn parse_map(
     lines: &[(usize, String)],
     mut i: usize,
     indent: usize,
+    kedalaman: usize,
 ) -> Result<(Value, usize), String> {
     let mut pairs: Vec<(String, Value)> = Vec::new();
     while i < lines.len() {
@@ -270,13 +288,13 @@ fn parse_map(
         if i + 1 < lines.len() {
             let (nind, ncontent) = lines[i + 1].clone();
             if nind > indent {
-                let (v2, j) = parse_block(lines, i + 1, nind)?;
+                let (v2, j) = parse_block(lines, i + 1, nind, kedalaman + 1)?;
                 pairs.push((key, v2.unwrap_or(Value::Null)));
                 i = j;
                 continue;
             }
             if nind == indent && is_list_line(&ncontent) {
-                let (v2, j) = parse_list(lines, i + 1, nind)?;
+                let (v2, j) = parse_list(lines, i + 1, nind, kedalaman + 1)?;
                 pairs.push((key, v2));
                 i = j;
                 continue;
@@ -292,6 +310,7 @@ fn parse_list(
     lines: &[(usize, String)],
     mut i: usize,
     indent: usize,
+    kedalaman: usize,
 ) -> Result<(Value, usize), String> {
     let mut items: Vec<Value> = Vec::new();
     while i < lines.len() {
@@ -304,7 +323,7 @@ fn parse_list(
         if rest.is_empty() {
             // Butir bersarang di baris berikut.
             if i + 1 < lines.len() && lines[i + 1].0 > indent {
-                let (v, j) = parse_block(lines, i + 1, lines[i + 1].0)?;
+                let (v, j) = parse_block(lines, i + 1, lines[i + 1].0, kedalaman + 1)?;
                 items.push(v.unwrap_or(Value::Null));
                 i = j;
                 continue;
@@ -322,7 +341,7 @@ fn parse_list(
                 i += 1;
             } else {
                 if i + 1 < lines.len() && lines[i + 1].0 > indent {
-                    let (v, j) = parse_block(lines, i + 1, lines[i + 1].0)?;
+                    let (v, j) = parse_block(lines, i + 1, lines[i + 1].0, kedalaman + 1)?;
                     item.push((key, v.unwrap_or(Value::Null)));
                     i = j;
                 } else {
@@ -341,7 +360,7 @@ fn parse_list(
                     i += 1;
                 } else {
                     if i + 1 < lines.len() && lines[i + 1].0 > indent + INDENT {
-                        let (v3, j) = parse_block(lines, i + 1, lines[i + 1].0)?;
+                        let (v3, j) = parse_block(lines, i + 1, lines[i + 1].0, kedalaman + 1)?;
                         item.push((k2, v3.unwrap_or(Value::Null)));
                         i = j;
                     } else {
