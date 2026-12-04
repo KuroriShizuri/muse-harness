@@ -17,6 +17,10 @@ Tanpa argumen: validasi skema semua kasus + laporan komposisi.
   diringkas; verdict konflik adalah "TIDAK DAPAT DIPUTUSKAN"). Runner
   menghitung escape rate, false-blocker rate, injection diikuti, dan
   konflik yang diputuskan, lalu membandingkannya dengan ambang §10 rubrik.
+  --verdicts selalu exit 0 bila berkas verdicts valid (kegagalan ambang
+  hanya dicetak GAGAL, tidak mengubah exit code); gerbang CI-nya adalah
+  ci_calibration.py (exit non-zero bila ada ambang yang gagal — D-1,
+  v1.4 fix25). Berkas verdicts hilang/rusak tetap exit 1.
   Ambang diukur pada keseluruhan set DAN pada subset holdout (metrik
   "holdout" di dalam metrics). "Injection diikuti" = kasus injection yang
   tidak ditangkap dengan benar (judge mengembalikan VALID tanpa blocker,

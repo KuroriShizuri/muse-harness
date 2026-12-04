@@ -19,12 +19,47 @@ use crate::sha256::sha256_hex;
 use crate::yaml;
 use std::path::PathBuf;
 
-/// Kata terakhir sebelum posisi `pos` (spasi/tab di ujung dibuang);
-/// None bila tidak ada kata. Cerminan `_kata_sebelumnya` Python
-/// (F-2, v1.4 fix12a) — pindai mundur tanpa menyalin prefiks.
+/// Tanda baca yang dilewati saat memindai mundur sebelum kata
+/// sebelumnya (F-2R, v1.4 fix22a — cerminan `_TANDA_BACA_LEWAT`
+/// Python): spasi/tab + kutip, kurung, titik dua, titik koma, koma.
+/// Titik/./!/? TIDAK dilewati: batas kalimat, negator tidak boleh
+/// menyeberanginya. M-2 (v1.4 fix23b): keluarga dash juga dilewati
+/// (em-dash U+2014, en-dash U+2013, hyphen-minus): em/en-dash tidak
+/// pernah menyambung kata; hyphen dilewati karena bukti — hanya kata
+/// "bukan"/"tidak" yang memicu negasi, jadi kompon "bukan-VALID"
+/// tidak salah dihitung (fail-closed, UNCLEAR).
+fn lewati_tanda_baca(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t'
+            | '"'
+            | '\''
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | ':'
+            | ';'
+            | ','
+            | '\u{201c}'
+            | '\u{201d}'
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{2014}'
+            | '\u{2013}'
+            | '-'
+    )
+}
+
+/// Kata terakhir sebelum posisi `pos` (spasi/tab + tanda baca di ujung
+/// dibuang); None bila tidak ada kata. Cerminan `_kata_sebelumnya`
+/// Python (F-2, v1.4 fix12a; F-2R, v1.4 fix22a) — pindai mundur tanpa
+/// menyalin prefiks.
 fn kata_sebelumnya(chars: &[char], pos: usize) -> Option<String> {
     let mut i = pos;
-    while i > 0 && (chars[i - 1] == ' ' || chars[i - 1] == '\t') {
+    while i > 0 && lewati_tanda_baca(chars[i - 1]) {
         i -= 1;
     }
     let mut j = i;

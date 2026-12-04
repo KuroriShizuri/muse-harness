@@ -1228,7 +1228,15 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     # hari berjalan dihitung dari pasangan snapshot ini.
     konoha_before, konoha_error_before = _konoha_snapshot()
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
-    rubric_path = spec.get("rubric") or str(DEFAULT_RUBRIC)
+    # M-1 (v1.4 fix23a): spec top-level harus dict + rubric harus
+    # string — cerminan build_packet.build(). Tanpa ini, spec null/int/
+    # list dan rubric int meledak AttributeError/TypeError DI SINI
+    # (sebelum build() sempat menolak bersih) dan lolos ke catch-all
+    # T-83 (stage=harness-bug), padahal ini galat bentuk spec.
+    if not isinstance(spec, dict):
+        raise ValueError("spec tidak punya 'title'")
+    _rubric = spec.get("rubric")
+    rubric_path = _rubric if isinstance(_rubric, str) and _rubric else str(DEFAULT_RUBRIC)
     rubric_name, rubric_hash = build_packet.rubric_sha256(rubric_path)
     _, criteria_ids = parse_verdict.load_rubric(rubric_path)
     cost_unit = "kiro-credit" if backend == "kiro-web" else None
@@ -2735,6 +2743,114 @@ def self_test():
             and "Traceback" in buf_t83.getvalue() \
             and "KeyError" in buf_t83.getvalue() \
             and not log_t83.exists(), (_code83, buf_t83.getvalue()[-300:])
+        # M-1 (v1.4 fix23a, CLI): 19 bentuk spec EGM + ekstra -> exit 3
+        # stage=konfig, tanpa traceback, tanpa baris log baru; bentuk
+        # yang dirender Rust (start/end non-string, change_test_map
+        # entri bukan-dict, rubric int, seed 7.0, sources string) ->
+        # jalan sampai menunggu-verdict dengan paket terbangun. Vektor
+        # ini memakai assert telanjang (bukan check()) seperti vektor
+        # F-3/F-5 di atas, supaya jumlah pemeriksaan yang dicetak
+        # tetap 134. M-1 fix24a (EGM merge-level fix23): seed int di
+        # luar i64 (2**63, -2**63-1) juga ditolak; batas i64 tetap
+        # diterima.
+        _doc_m1 = Path(d) / "doc-m1.md"
+        _doc_m1.write_text("# Judul\n\n## A. Putusan\n\n1. X benar.\n\n## B. Lain\n\n2. Y salah.\n", encoding="utf-8")
+        _m1_cli_err = [
+            ({"title": "T", "sections": [{"file": 123}]}, "section file bukan string"),
+            ({"title": "T", "sections": [{"file": str(_doc_m1), "heading": 123}]}, "heading bukan string"),
+            ({"title": "T", "conflicts": [{"id": "C1", "sources": 123}]}, "nilai bukan daftar/string"),
+            ({"title": "T", "conflicts": [{"id": "C1", "sources": None}]}, "nilai bukan daftar/string"),
+            ({"title": "T", "change_test_map": "string"}, "change_test_map bukan daftar"),
+            ({"title": "T", "change_test_map": [{"change": "C", "tests": 123}]}, "nilai bukan daftar/string"),
+            ({"title": "T", "evidence": 123}, "evidence bukan daftar"),
+            ({"title": "T", "evidence": None}, "evidence bukan daftar"),
+            ({"title": "T", "context": 123}, "nilai bukan daftar/string"),
+            ({"title": "T", "context": None}, "nilai bukan daftar/string"),
+            ({"title": "T", "battery": 123}, "nilai bukan daftar/string"),
+            ({"title": "T", "open_items": 123}, "nilai bukan daftar/string"),
+            ({"title": "T", "questions": 123}, "nilai bukan daftar/string"),
+            ({"title": "T", "battery_file": 123}, "No such file"),
+            ({"title": "T", "battery_file": 0}, "No such file"),
+            ({"title": "T", "conflict_seed": {"a": 1}, "conflicts": [{"id": "C1", "sources": ["A"]}]}, "conflict_seed tidak didukung"),
+            ({"title": "T", "conflict_seed": None, "conflicts": [{"id": "C1", "sources": ["A", "B"]}]}, "conflict_seed tidak didukung"),
+            ({"title": "T", "conflict_seed": "7", "conflicts": [{"id": "C1", "sources": ["A", "B"]}]}, "conflict_seed tidak didukung"),
+            ({"title": "T", "conflict_seed": 2.5, "conflicts": [{"id": "C1", "sources": ["A", "B"]}]}, "conflict_seed bukan int"),
+            ({"title": "T", "conflict_seed": 2**63, "conflicts": [{"id": "C1", "sources": ["A", "B"]}]}, "conflict_seed bukan int"),
+            ({"title": "T", "conflict_seed": -2**63 - 1, "conflicts": [{"id": "C1", "sources": ["A", "B"]}]}, "conflict_seed bukan int"),
+            (None, "spec tidak punya 'title'"),
+            (123, "spec tidak punya 'title'"),
+            (["T-X"], "spec tidak punya 'title'"),
+            # M-3 (v1.4 fix25c, EGM sapuan penuh fix24): file kosong /
+            # direktori -> ValueError, exit 3 stage=konfig.
+            ({"title": "T", "sections": [{"file": ""}]}, "section file kosong"),
+            ({"title": "T", "sections": [{"file": str(d)}]}, "section file adalah direktori"),
+            ({"title": "T", "battery_file": str(d)}, "battery_file adalah direktori"),
+            # N-1 (v1.4 fix25c): entri conflicts bukan-dict ditolak.
+            ({"title": "T", "conflicts": [123]}, "entri konflik bukan pemetaan"),
+            ({"title": "T", "conflicts": ["x"]}, "entri konflik bukan pemetaan"),
+            ({"title": "T", "conflicts": [None]}, "entri konflik bukan pemetaan"),
+        ]
+        for _i, (_spec_m1, _frag) in enumerate(_m1_cli_err):
+            _sp = Path(d) / f"spec-m1-{_i}.json"
+            _sp.write_text(json.dumps(_spec_m1, ensure_ascii=False), encoding="utf-8")
+            _lg = Path(d) / f"log-m1-{_i}.jsonl"
+            _pr = subprocess.run([sys.executable, script_path, str(_sp),
+                                  "--preflight", str(pf_good), "--backend", "manual",
+                                  "--packet-out", str(Path(d) / f"paket-m1-{_i}.txt"),
+                                  "--log", str(_lg)],
+                                 capture_output=True, text=True, cwd=d)
+            assert _pr.returncode == 3 and "stage=konfig" in _pr.stderr \
+                and _frag in _pr.stderr and "Traceback" not in _pr.stderr \
+                and not _lg.exists(), (_i, _pr.returncode, _pr.stderr[-300:])
+        _m1_cli_ok = [
+            {"title": "T", "sections": [{"file": str(_doc_m1), "start": 123}]},
+            {"title": "T", "sections": [{"file": str(_doc_m1), "end": 123}]},
+            {"title": "T", "change_test_map": [123]},
+            {"title": "T", "context": [123]},
+            {"title": "T", "rubric": 123},
+            {"title": "T", "conflict_seed": 7.0,
+             "conflicts": [{"id": "C1", "sources": ["A", "B"]}]},
+            {"title": "T", "conflicts": [{"id": "C1", "sources": "abc"}]},
+            {"title": "T", "conflict_seed": 2**63 - 1,
+             "conflicts": [{"id": "C1", "sources": ["A", "B"]}]},
+            {"title": "T", "conflict_seed": -2**63,
+             "conflicts": [{"id": "C1", "sources": ["A", "B"]}]},
+            {"title": "T", "context": [2**63, 10**100]},
+            {"title": "T", "conflicts": [{"id": 10**30, "sources": ["A"]}]},
+        ]
+        for _j, _spec_m1 in enumerate(_m1_cli_ok):
+            _sp = Path(d) / f"spec-m1-ok-{_j}.json"
+            _sp.write_text(json.dumps(_spec_m1, ensure_ascii=False), encoding="utf-8")
+            _pk = Path(d) / f"paket-m1-ok-{_j}.txt"
+            _lg = Path(d) / f"log-m1-ok-{_j}.jsonl"
+            _pr = subprocess.run([sys.executable, script_path, str(_sp),
+                                  "--preflight", str(pf_good), "--backend", "manual",
+                                  "--packet-out", str(_pk),
+                                  "--log", str(_lg)],
+                                 capture_output=True, text=True, cwd=d)
+            assert _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \
+                and _pk.is_file(), (_j, _pr.returncode, _pr.stderr[-300:])
+        # M-1 (v1.4 fix25a, EGM sapuan penuh fix24): int di luar i64
+        # dirender digit eksak (bukan notasi ilmiah) di paket CLI —
+        # repro EGM: context [2^63] sha paket 34655d66c234 (dulu Rust
+        # 9609962909ff). Assert telanjang, hitungan tetap 134.
+        _sp = Path(d) / "spec-m1-bigint.json"
+        _sp.write_text(json.dumps({"title": "T", "context": [2**63]},
+                                  ensure_ascii=False), encoding="utf-8")
+        _pk = Path(d) / "paket-m1-bigint.txt"
+        _pr = subprocess.run([sys.executable, script_path, str(_sp),
+                              "--preflight", str(pf_good), "--backend", "manual",
+                              "--packet-out", str(_pk),
+                              "--log", str(Path(d) / "log-m1-bigint.jsonl")],
+                             capture_output=True, text=True, cwd=d)
+        assert _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \
+            and _pk.is_file(), (_pr.returncode, _pr.stderr[-300:])
+        _pkt_big = _pk.read_text(encoding="utf-8")
+        assert "9223372036854775808" in _pkt_big \
+            and "9.223372036854776e+18" not in _pkt_big, \
+            "M-1 fix25a: context [2^63] harus digit eksak di paket CLI"
+        assert hashlib.sha256(_pkt_big.encode()).hexdigest()[:12] == "34655d66c234", \
+            "M-1 fix25a: sha paket context [2^63] berubah dari repro EGM"
 
     print(f"self-test: OK (run_judge: {len(checks)} pemeriksaan — preflight, "
           f"menunggu-verdict, N=1, N=3 (a/b/c/d), verifikasi tertarget "

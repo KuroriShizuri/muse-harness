@@ -2,6 +2,484 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-04 — v1.4 fix28: tutup M-1 + D-1 EGM merge-level fix27
+
+Ronde perbaikan atas EGM MERGE-LEVEL fix27 (`~/workspace/tmp/EGM-v14-fix27-merge.md`, vonis TIDAK LOLOS 0/1/1/7). Keduanya pra-ada (binari push `b7b99e4` berperilaku identik), bukan regresi fix27. Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (1 hal, eksplisit):** (1) M-1 — Rust preflight kini MENERIMA `change_test_map` `""`/`{}` yang sebelumnya ditolak exit 1 (Python rc 0 ok=True). Python TIDAK berubah perilakunya — hanya vektor `diff_test` baru.
+
+- **M-1 MINOR (`check_map` menolak `change_test_map` `""` dan `{}` yang Python iterasi kosong):** `{"change_test_map": ""}` / `{}` → Python rc 0 JSON ok=True "0 perubahan, semua punya tes", Rust rc 1 "galat: change_test_map bukan daftar". Pra-ada (binari push `b7b99e4` identik), bukan regresi. Akar: `tools/judge-harness-rs/src/preflight.rs::check_map` cabang `Some(_) => Err(...)` — Python `scripts/preflight.py:118-121` langsung `for e in entries` tanpa cek daftar. Perbaikan — cerminkan iterasi Python persis (~10 baris): string → iterasi karakter (tiap karakter masuk guard entri bukan-dict yang sudah ada → Err, kecuali `""` nol iterasi → ok True); dict → iterasi kunci (sama, kecuali `{}` → ok True); nilai bukan-iterable (int/float/bool) → Err (Python crash TypeError). Kontrol yang tetap sepakat (dikunci skrip verifikasi `~/workspace/tmp/m1-verify-fix28.py`): "abc"/"a"/{"a": 1}/0/0.0/False/5/1.5/True → kedua sisi rc 1; [] → rc 0; None → dilewati. Docstring modul dilengkapi (catatan N-7 EGM): penerimaan iterable-kosong ""/{} di `check_map` kini disebut supaya klaim cerminan tidak terbaca mutlak.
+- **Vektor baru:** `diff_test.py` preflight 33 → 35 masukan (34-change-empty-str, 35-change-empty-dict — keduanya menghasilkan JSON, rc + stdout byte-identik). SKILL.md: tabel diferensial preflight 33/33 → 35/35, total 135/135 → 137/137.
+- **D-1 DOKUMEN (dua nomor baris di CHANGELOG salah satu baris):** "Koreksi fix27" (butir "Koreksi pencatatan N-1" di entri fix27 + "**Koreksi fix27:**" in-place di entri fix26) menulis `main.rs:111` dan `parse_verdict.rs:941`; yang benar (diukur dari disk: `grep -n`) `fn read_json_file` di `main.rs:110` dan `pub fn load_rubric` di `parse_verdict.rs:940`. Diperbaiki di kedua baris. Substansinya sudah benar (`read_json_file` memang dipakai masukan preflight + `--verdicts`; `load_rubric` memang di `parse_verdict.rs`).
+- **Klarifikasi doks (saran EGM N-1, satu kalimat):** butir divergensi M-1 entri fix27 dilengkapi — bila Python kemudian gagal di pemeriksaan lain, stdout-nya tetap JSON sementara Rust tanpa JSON (contoh `-1e30`).
+
+Paragraf parent (merge): satu koreksi label oleh parent — `diff_test.py` mencetak `== preflight (33) ==` padahal kanvas fix28 menambah 2 vektor (total 35); label diperbaiki ke `(35)` di pohon merged (isi hitungan tidak berubah, diff_test tetap 137/137). Ditemukan baterai parent fix28 langkah 20u. Preseden: koreksi label build-packet (3)→(9) di merge fix26. Koreksi parent kedua (EGM merge-level fix28, 2026-12-04 ~22:52): dua nomor baris salah di CHANGELOG diperbaiki — entri fix28 `preflight.py:112-113` → `118-121` (iterasi `for e in entries` ada di 118/120, bukan di def+assignment 112–113) dan entri fix27 `preflight.rs:590-596` → `612-618` (arm `_ => Vec::new()` di baris 617, terbukti dari kanvas fix26b + hunk diff fix27 `@@ -609,12`).
+
+## 2026-12-04 — v1.4 fix27: tutup M-1 + M-2 + M-3 MINOR EGM merge-level fix26
+
+Ronde perbaikan atas EGM MERGE-LEVEL fix26 (`~/workspace/tmp/EGM-v14-fix26-merge.md`, vonis TIDAK LOLOS 0/0/3/8). Ketiganya di `preflight.rs` (satu klaster), satu kanvas. Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (3 hal, eksplisit):** (1) M-1 — Rust preflight kini MENERIMA float pecahan dalam-i64 yang sebelumnya ditolak exit 1; (2) M-2 — Rust preflight kini MENOLAK bundle_files bukan-daftar yang sebelumnya diterima ok=True (fail-open ditutup); (3) M-3 — Rust preflight kini mengembalikan galat tanpa JSON (rc 1) untuk 6 bentuk EGM + 3 lubang sekelas yang sebelumnya mengembalikan JSON ok=False (rc 1) — stdout berubah, rc tetap. Python TIDAK berubah perilakunya — hanya vektor `self_test()` baru.
+
+- **M-1 MINOR (`py_int` menolak float pecahan yang `int()` Python potong):** `{\"tests\": {\"passed\": 1.5, \"failed\": 0, \"skipped\": 0, \"xfail\": 0, \"total\": 1}, \"prev\": {\"total\": 1, \"skipped\": 0, \"xfail\": 0}}` → Python rc 0 ok=True, Rust rc 1 "galat: int() gagal untuk nilai 1.5" (sama untuk 1.9, xfail 0.9, prev.total 311.5, skipped 2.5). Pra-ada (binari push `b7b99e4` berperilaku identik — Rust lama juga rc 1, pesannya merender f64), bukan regresi fix26. Akar: `tools/judge-harness-rs/src/preflight.rs::py_int` cabang `Value::Float` menolak bila `f.fract() != 0.0`, sementara `preflight.py:72-75` memakai `int()` mentah yang memotong ke nol. Perbaikan — mengikuti usulan EGM persis: terima float pecahan bila `trunc(f)` muat i64 (`i64::MIN as f64 <= t < 9.223372036854776e18`), lalu `t as i64` (eksak dalam rentang itu — spacing f64 ≤ 1024 di sana; `as` hanya saturasi di luar rentang); tolak bila tidak (NaN/inf, 1e30 tetap ditolak). Float integral (3.0, 312.0) sudah sepakat sebelumnya dan tetap sepakat.
+- **Vektor baru:** `diff_test.py` preflight 17 → 33 masukan (18-frac-1.5, 19-frac-1.9, 20-frac-xfail-0.9, 21-frac-prev-311.5, 22-frac-skip-2.5, 23-frac-neg-1.5, 24-float-integral-312.0); `preflight.py --self-test` blok M-1 fix27 (pecahan di atas + kontrol integral + crash NaN/inf + penerimaan Python atas 1e30 dan 2**63.0 sebagai dokumentasi batas). SKILL.md: tabel diferensial preflight 17/17 → 33/33, total 119/119 → 135/135.
+- **Divergensi yang diketahui (bukan temuan, dilengkapi):** butir divergensi float di entri fix26 hanya mendokumentasikan "float di luar i64 tetap ditolak Rust (`int(1e30)`…)" — benar untuk 1e30, tapi tidak menyebut pecahan dalam-i64 sama sekali; pecahan dalam-i64 kini DITERIMA (M-1 di atas). Yang TETAP divergen: float yang `trunc`-nya tepat 2^63.0 (mis. `9223372036854775808.0`) — Python `int()` = 2^63, Rust tetap menolak (sudah begitu sebelum fix27; konversi f64→digit eksak penuh adalah opsi terpisah, di luar lingkup). Juga tetap divergen: `int(1e30)` dan float besar lain di luar i64 (Python menerima nilai eksak, Rust menolak). Bila Python kemudian gagal di pemeriksaan lain, stdout-nya tetap JSON sementara Rust tanpa JSON (contoh `-1e30`).
+
+- **M-2 MINOR (`bundle_files` bukan-daftar lolos di Rust, fail-open — satu-satunya fail-open yang ditemukan EGM):** `{\"bundle_files\": \"x.md\"}` → Python rc 1 ok=False (berkas hilang: `x`, `.`, `m`, `d`), Rust rc 0 ok=True; `5` → Python rc 1 crash (TypeError), Rust rc 0; `{\"a\": 1}` → Python rc 1 ok=False (berkas hilang: `a`), Rust rc 0. Pra-ada (binari push `b7b99e4` identik), bukan regresi. Akar: `preflight.rs:612-618` `_ => Vec::new()` — nilai bukan-daftar diperlakukan sebagai daftar kosong. Perbaikan — cerminkan Python persis di `run()`, BUKAN alternatif minimal (tolak semua bukan-daftar dengan Err menutup rc tapi menyisakan perbedaan stdout kelas M-3): string → iterasi karakter sebagai nama berkas (tiap karakter dipindai; berkas hilang → ok=False JSON rc 1); dict → iterasi kunci; nilai falsy (None/0/0.0/False/""/[]) → daftar kosong (Python `files or []`); daftar → elemen harus string; selain itu (int/float/bool truthy) → Err tanpa JSON rc 1 (Python crash TypeError). Helper baru `py_truthy` (semantik `bool()` Python) dipakai di sini dan di `entry_tests_truthy` (sebelumnya duplikasi match 9 cabang).
+- **Vektor baru:** `diff_test.py` preflight +4 masukan (25-bundle-str, 26-bundle-dict, 27-bundle-empty-str, 28-bundle-false); `preflight.py --self-test` blok M-2 fix27 (string/dict → ok False; int/float/bool → crash; falsy → ok True; elemen daftar bukan-string → crash). Bentuk crash (bundle_files int/float/bool, elemen bukan-string) BUKAN vektor diff_test — `check()` menuntut rc + stdout + stderr byte-identik, dan traceback Python tidak mungkin sama dengan `galat:` Rust; dikunci skrip verifikasi `~/workspace/tmp/m1-verify-fix27.py` (rc + stdout byte-identik + kelas stderr: traceback vs galat), mengikuti kerangka probe EGM.
+
+- **M-3 MINOR (lubang paritas crash di `preflight.rs`, stdout saja, rc sama 1):** klaim docstring modul `preflight.rs:1-4` ("Bila Python akan crash …, Rust mengembalikan galat ke stderr dengan exit 1 (tanpa JSON di stdout)") SALAH untuk 6 bentuk; rc tetap 1 di kedua sisi (fail-closed), tapi stdout berbeda dan satu vektor diff_test untuk bentuk ini akan gagal. Bentuk: h1 `"tests": 5` + prev ada → Python traceback (TypeError di `check_total_not_down`), Rust JSON ok=False; h2 `"tests": null` + prev ada → sama; h6 `"bundle_files": [5]` → Python traceback (`Path(5)` TypeError), Rust JSON ok=False; h9 `change_test_map=[{"change": 5, "tests": []}]` → Python traceback (`", ".join([5])` TypeError), Rust JSON ok=False; h7 `… "note": 0` → Python JSON ok=False (`(0 or "")` → `""`), Rust galat tanpa JSON; h8 `… "note": []` → sama. Kontrol yang sepakat (bukan temuan): h10 (`change_test_map=5`) → keduanya rc 1 tanpa JSON; h11 (`prev=5`) → keduanya rc 1 tanpa JSON; h12 (`prev` tanpa `"total"`, total kini turun-tidak) → keduanya rc 1 tanpa JSON. Pra-ada (binari push `b7b99e4` identik), bukan regresi. Perbaikan mekanis, 4 titik cermin: (a) `check_total_not_down`/`check_skip_not_up`: tests bukan-dict + prev ada → Err (kunci tests yang tidak ada = `{}` di Python, jadi tidak crash — dibedakan dari tests HADIR bukan-dict); (b) `entry_note_stripped`: nilai FALSY non-string (0/0.0/False/[]/{}) → `""` seperti `(v or "")` Python — nilai truthy non-string tetap Err (Python crash `.strip()`); (c) `check_map`: nilai `change` bukan-string di daftar kosong/bercatatan → Err (`", ".join` crash di Python) — `change_name` kini mengembalikan `Result`; (d) `run()`: elemen `bundle_files` bukan-string → Err (`Path(5)` crash di Python). Setelah perbaikan, klaim docstring modul menjadi benar — diverifikasi tiap dari 6 bentuk + 3 kontrol di skrip verifikasi.
+- **Tiga lubang sekelas M-3 TAMBAHAN (ditemukan saat membaca kode, di luar 6 bentuk EGM — diperbaiki juga + diungkapkan di sini, mengikuti preseden fix23a):** (1) elemen `change_test_map` bukan-dict (mis. `5`) — Python crash `e.get` AttributeError, Rust mengembalikan JSON ok=False; (2) `prev` truthy bukan-dict + tests tanpa kunci `"total"` — Python crash di `check_skip_not_up` (`prev.get` AttributeError), Rust mengembalikan JSON ok=False (total-not-down dilewati, skip memakai default 0); (3) data top-level bukan-dict (mis. `[1,2]` atau `5`) — Python `run()` crash di `.get` AttributeError, Rust mengembalikan JSON ok=False. Ketiganya membuat klaim docstring tetap salah bila tidak diperbaiki; masing-masing 2–4 baris di fungsi yang sama. Perbaikan: guard `!matches!(e, Value::Obj(_))` di loop `check_map`; guard `!matches!(prev, Some(Value::Obj(_)))` di `check_skip_not_up` (sengaja TIDAK di `check_total_not_down` — Python tidak crash di sana untuk prev bukan-dict bila total tidak ada; crash-nya di skip-not-up; dan bila total ada, Rust sudah Err lewat `ok_or`); guard `!matches!(data, Value::Obj(_))` di awal `run()`. **Koreksi struktur `check_map` (diperlukan oleh (b), ditemukan saat implementasi):** kode lama menghitung `entry_note_stripped(e)?` untuk SEMUA entri sebelum memeriksa `has_tests` — untuk entri yang PUNYA tes dengan note=5, Rust Err padahal Python lolos (komprehensi Python short-circuit: `not (tests or [])` False → note tidak pernah disentuh; terverifikasi dari disk sebelum perbaikan). Loop kini `continue` bila entri punya tes, dan note hanya dihitung untuk entri tanpa tes — persis urutan evaluasi Python.
+- **Vektor baru:** `diff_test.py` preflight +5 masukan (29-note-0, 30-note-list, 31-note-5-with-tests, 32-change-5-with-tests, 33-note-false) — hanya bentuk yang menghasilkan JSON di kedua sisi; 6 bentuk crash + 3 kontrol h10/h11/h12 + 3 lubang tambahan dikunci skrip verifikasi (rc + stdout byte-identik + kelas stderr). `preflight.py --self-test` blok M-3 fix27 (tests bukan-dict 5 bentuk, prev bukan-dict + tests tanpa total, data top-level bukan-dict 4 bentuk, note falsy/truthy, change bukan-string dengan/tanpa tes, entri bukan-dict). Docstring modul dilengkapi satu kalimat yang menyebut situs crash yang dicerminkan.
+
+- **Koreksi pencatatan N-1 (EGM fix26, bukan temuan):** enumerasi divergensi argumen path CLI di entri fix26 tidak lengkap — lihat "**Koreksi fix27:**" yang ditambahkan in-place pada butir tersebut (masukan preflight + `--verdicts` via `read_json_file`, `main.rs:110`; `--rubric` via `load_rubric`, `parse_verdict.rs:940`, bukan `main.rs`). Kelasnya sudah benar; hanya enumerasinya yang dilengkapi. N-2 digit Unicode ("١٢٣") tetap di luar lingkup (dicatat EGM, bukan temuan); konversi f64→digit eksak penuh tetap di luar lingkup (lihat butir divergensi M-1 di atas); argumen path CLI trailing slash tetap di luar lingkup (terdokumentasi, tidak menghalangi).
+
+## 2026-12-04 — v1.4 fix26: tutup M-1 + M-2 MINOR EGM merge-level fix25
+
+Ronde perbaikan atas EGM MERGE-LEVEL fix25 (`~/workspace/tmp/EGM-v14-fix25-merge.md`, vonis TIDAK LOLOS 0/0/2/6). M-1 (kanvas A) + M-2 (kanvas B), digabung parent. Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (2 hal, eksplisit):** (1) M-1 — Rust kini MENERIMA spec dengan path trailing slash yang sebelumnya ditolak; (2) M-2 — Rust preflight kini MENERIMA hitungan di luar i64 yang konsisten (sebelumnya ditolak exit 1). SKILL.md total 109/109 → 119/119 (preflight +7, build-packet +3).
+
+- **M-1 MINOR (pathlib Python menghapus trailing slash, `std::fs::read` Rust tidak):** `{"title": "T", "sections": [{"file": "/tmp/<d>/file.txt/"}]}` → Python rc 0 (paket terbangun, isi benar) vs Rust rc 1 `galat: tidak bisa membaca ...: Not a directory (os error 20)`; bentuk sama untuk `file.txt/.`, `file.txt//`, dan `battery_file`. Pra-ada (binari push `b7b99e4` identik), fail-closed sisi Rust. Akar: `Path("file.txt/")` ternormalisasi saat konstruksi di CPython, sementara `fs::read` memakai string mentah. Perbaikan — dipilih arah (a) Rust menormalisasi seperti pathlib, BUKAN arah (b) Python menolak: (b) akan membuat Python menolak spec sah yang sebelumnya terbangun — kehilangan kapabilitas, BREAKING untuk input valid; mengikuti preseden arah (a) fix25 M-1 (Rust menyimpan digit, bukan Python menolak). Helper baru `normalize_path_like_pathlib` (`tools/judge-harness-rs/src/build_packet.rs`): buang segmen akhir '/' dan '/.' yang berulang; path normal tidak berubah; "" tetap ""; "/" (semua slash) tetap "/"; "/.." TIDAK disentuh (Python `Path("berkas/..")` → "." = direktori, ditolak; `fs::read` mentah pun ditolak ENOTDIR — outcome sama). Dipakai di `read_text_strict` (mencakup sections via `slice_file` DAN `battery_file`) dan `rubric_sha256` — situs rubrik akar yang sama (Python memakai `Path(path)` di sana juga; EGM tidak mengujinya, tapi membiarkannya berarti menyisakan divergensi sekelas yang sudah diketahui). Pesan galat tetap memakai path ASLI (seperti Python: OSError membawa string yang diberikan), jadi tidak ada perubahan teks galat untuk path normal. Python TIDAK berubah.
+- **Vektor baru:** `diff_test.py` build-packet 6 → 9 spec (07-path-trailing-slash: 4 bentuk sections "/" "/." "//" "/./" atas berkas yang sama; 08-battery-trailing-slash: `battery_file` "/"; 09-rubrik-battery-trailing: `rubric` "/" + `battery_file` "/."). SKILL.md: tabel diferensial build-packet 6/6 → 9/9, total 109/109 → 112/112 di kanvas A (gabungan: 119/119).
+- **Divergensi yang diketahui (bukan temuan):** argumen path CLI di `main.rs` (`fs::read_to_string` untuk berkas spec/verdict/paket) TIDAK dinormalisasi — lapisan berbeda dari `build()`, di luar lingkup M-1; bila dipanggil dengan trailing slash, Rust CLI menolak sementara CLI Python (`Path(...).read_text`) menerima. Dicatat di sini supaya tidak hilang; keputusan cakupannya di tangan parent. **Koreksi fix27:** enumerasi tidak lengkap — divergensi yang sama juga mencakup masukan preflight + `--verdicts` (keduanya `read_json_file`, `main.rs:110`) dan `--rubric` (`load_rubric`, `parse_verdict.rs:940`, bukan `main.rs`). Kelasnya sudah benar; hanya enumerasinya yang dilengkapi.
+- **Kontrol yang dipertahankan (bukan vektor diff_test — kedua sisi menolak, stderr beda by design):** sections file direktori (termasuk "dir/") tetap ditolak bersih kedua sisi; file "" tetap ditolak; "dir/../file.txt" tetap byte-identik — ketiganya dikunci skrip verifikasi `~/workspace/tmp/m1-verify-fix26a.py`.
+
+- **M-2 MINOR (`py_int` preflight Rust terbatas i64, `int()` Python
+  arbitrer):** `{"tests": {"passed": 9223372036854775808, "failed": 0,
+  "skipped": 0, "xfail": 0, "total": 9223372036854775808}}` → Python
+  `run()` ok=True rc 0, Rust rc 1 "galat: int() gagal untuk nilai
+  9223372036854775808" (sama untuk 10**30). Akar:
+  `tools/judge-harness-rs/src/preflight.rs::py_int` cabang `_`
+  menolak `Value::BigInt`. Perbaikan — dipilih arah (a) Rust
+  menerima BigInt untuk perbandingan, BUKAN arah (b) Python menolak:
+  (b) akan membuat Python menolak berkas preflight sah yang
+  sebelumnya lolos — kehilangan kapabilitas; hitungan preflight hanya
+  dibandingkan (jumlah total, total-tidak-turun, skip-tidak-naik),
+  tidak pernah dipakai sebagai indeks, jadi tidak ada batasan i64 di
+  posisi itu. Tipe baru `PyInt` (digit kanonik: opsional `-` + digit
+  tanpa nol awalan): perbandingan atas tanda → panjang → leksikografis
+  dan penjumlahan atas digit (tambah/kurang nilai absolut) — presisi
+  arbitrer, BUKAN i128 (10**1000 yang konsisten harus lolos, karena
+  posisi render sudah byte-identik sejak fix25 M-1). Cabang string
+  `py_int` ikut presisi arbitrer (sebelumnya `parse::<i64>()` —
+  `int("9223372036854775808")` Python menerima, Rust menolak).
+  Python TIDAK berubah. Wajib dipertahankan dan dikunci: hitungan
+  TIDAK konsisten tetap ditolak kedua sisi; batas i64 tetap lolos.
+- **Vektor baru:** `diff_test.py` preflight 10 → 17 masukan
+  (11-bigint-2p63, 12-bigint-negatif, 13-bigint-1e30,
+  14-bigint-1e1000, 15-bigint-tidak-konsisten,
+  16-bigint-prev, 17-bigint-string); `preflight.py --self-test` blok
+  M-2 fix26 (2^63, -(2^63)-1, 10^30, 10^1000, tidak-konsisten,
+  prev naik/turun/skip-naik besar, string besar). SKILL.md: tabel
+  diferensial preflight 10/10 → 17/17, total 109/109 → 116/116 di kanvas B (gabungan: 119/119).
+- **Divergensi yang diketahui (bukan temuan):** float di luar i64
+  tetap ditolak Rust (`int(1e30)` Python menerima, Rust
+  `py_int(Float)` menolak — cabang float `py_int` tidak diubah,
+  pra-ada, di luar lingkup M-2). Pesan galat untuk nilai yang tetap
+  gagal memakai digit eksak (bukan notasi ilmiah f64) sejak fix25.
+
+- **Paragraf parent (komposisi + koreksi):** entri ini gabungan mekanis entri kanvas A (M-1) dan kanvas B (M-2); intro kanvas diganti intro gabungan di atas (isi bullet tidak diubah, kecuali hitungan total SKILL di kedua bullet vektor yang ditandai kanvas-lokal (gabungan 119/119)). Koreksi parent: label cetak `== build-packet (3) ==` di `scripts/diff_test.py` sudah basi sejak fix25a (6 spec) — diperbaiki menjadi `== build-packet (9) ==` (kosmetik, tidak mengubah hitungan).
+
+## 2026-12-04 — v1.4 fix25: tutup M-1 + M-2 + M-3 + D-1 MINOR/DOKUMEN EGM sapuan penuh fix24 + N-1 (keputusan parent)
+
+Ronde perbaikan atas EGM SAPUAN PENUH fix24 (`~/workspace/tmp/EGM-v14-fix24-sweep.md`, vonis TIDAK LOLOS 0/1/3/6; 652 kasus probe) + stress test #3 (`~/workspace/tmp/STRESS-v14-3-REPORT.md`, 136 probe, 0 temuan) yang konvergen (M-3 = kandidat stress #3 (1), D-1 = kandidat (3), N-1 = kandidat (2); M-1 dan M-2 baru dari EGM). M-1 (kanvas A), M-2 (kanvas B), M-3 + D-1 + N-1 (kanvas C). Hanya paritas render/parser, kelas galat API, satu kalimat dokumen, dan penolakan Rust — tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (4 hal, eksplisit):** (1) M-1 — paket Rust untuk spec berisi int di luar i64 berubah isinya (digit eksak, sebelumnya notasi ilmiah) dan seed `-2**63-1` kini ditolak Rust (sebelumnya diterima via pembulatan f64 ke i64::MIN); (2) M-2 — validitas literal JSON mentah di Rust berubah (10 bentuk non-standar kini ditolak, `-Infinity` kini diterima); (3) M-3 — tiga bentuk spec kini ditolak sebagai ValueError (sebelumnya IsADirectoryError); (4) N-1 — Rust kini menolak entri conflicts bukan-dict (sebelumnya dirender "- ?: "). D-1 bukan BREAKING (dokumen saja).
+
+- **Penggabungan parent:** `json.rs` = grammar ketat B + fallback BigInt A di cabang gagal-i64 (komposisi di satu fungsi `parse_number`); `build_packet.rs` (Rust) = arm BigInt A + pemeriksaan N-1 C; `build_packet.py` = blok self-test M-1 A + validasi M-3 C; `run_judge.py` = vektor CLI A + C; `diff_test.py` = seksi raw-json B + 3 spec BigInt A (total gabungan 81 + 3 + 25 = 109); SKILL.md = baris raw-json B + baris build-packet 6/6 A + kalimat D-1 C (total gabungan 109/109). Koreksi parent di entri ini: hitungan situs truthiness A "6 situs" -> "9 situs" (5 build_packet.rs + 3 preflight.rs + 1 score.rs, dihitung mekanis); butir divergensi N-2 di entri C dikoreksi — seed -2**63-1 TERTUTUP oleh A, bukan tetap divergen.
+
+- **M-1 MINOR (int di luar i64 dirender berbeda Python vs Rust di
+  semua posisi `str()`):** `{"title": "T", "context":
+  [9223372036854775808]}` → Python `9223372036854775808` (sha paket
+  `34655d66c234`) vs Rust `9.223372036854776e+18` (sha `9609962909ff`);
+  `[-9223372036854775809]` → Py `33aae47186f5` vs Rs `bd4f550942cb`.
+  Akar: `tools/judge-harness-rs/src/json.rs::parse_number` mendemosi
+  int yang tidak muat i64 ke f64, lalu `py_repr_float` merender
+  notasi ilmiah; Python `str()` mencetak digit eksak. Jangkauan
+  (probe EGM: 88 pemeriksaan, 80 unik): daftar context/battery/
+  open_items/questions, evidence isi/sumber, change_test_map
+  change/note/tests, conflicts id/title/note/sources (nilai 2**63,
+  -2**63-1, 10**30, 2**64, -10**30, 10**100). Perbaikan — dipilih
+  arah (a) Rust menyimpan token digit mentah, BUKAN arah (b) Python
+  menolak: (b) akan membuat Python menolak spec sah (ID numerik
+  besar, timestamp nanodetik, skor mentah) yang sebelumnya terbangun
+  — kehilangan kapabilitas, BREAKING untuk input valid; posisi render
+  tidak punya batasan i64 (tidak seperti conflict_seed yang harus
+  muat i64 untuk MT19937 — di sanalah penolakan fix24 tepat). Varian
+  baru `Value::BigInt(String)` (digit kanonik: opsional `-` + digit
+  tanpa nol awalan, tanpa `+`; normalisasi defensif untuk token
+  non-kanonik seperti `01`/`+1` — pengetatannya urusan M-2);
+  `py_str`/`py_repr`/`dumps` merender digit itu; `as_int_py`
+  menolak BigInt (`int() gagal untuk …`); 9 situs truthiness
+  (`build_packet.rs` ×5, `preflight.rs` ×3, `score.rs` ×1) memakai aturan
+  `bool()` Python (`s != "0"` / `s == "0"`); `seed_as_int` menolak
+  BigInt (`conflict_seed bukan int: …`, pesan sama seperti cabang
+  float). Python TIDAK berubah — sudah digit eksak.
+- **Efek samping: N-2 EGM fix24 TERTUTUP.** Seed `-2**63-1` kini
+  ditolak Rust juga (exit 1), karena token mentahnya tersedia
+  sebelum `seed_as_int` melihatnya — klaim entri fix24 "band negatif
+  di bawah i64::MIN tidak dapat diperbaiki dari sisi Rust" sudah
+  tidak berlaku (dikoreksi di bawah). Seed 2**63 tetap ditolak kedua
+  bahasa; batas i64 (2**63-1, -2**63) tetap diterima byte-identik.
+- **Vektor baru:** `diff_test.py` build-packet 3 → 6 spec
+  (04-bigint-daftar: 4 posisi daftar × 8 nilai incl. kontrol batas;
+  05-bigint-bukti-peta: evidence isi/sumber + ctm change/note/tests;
+  06-bigint-konflik: conflicts id/title/note/sources + seed 7);
+  `build_packet.py --self-test` blok M-1 fix25a (14 posisi × nilai
+  besar + kontrol batas i64); `run_judge.py --self-test` assert
+  telanjang (2 spec CLI + repro EGM: context [2**63] sha paket
+  `34655d66c234`, digit eksak, tanpa notasi ilmiah — hitungan
+  tercetak TETAP 134). SKILL.md: tabel diferensial build-packet
+  3/3 → 6/6, total 81/81 → 84/84. evidence-id TIDAK dikunci sebagai
+  posisi render: id bukti wajib `^EV-\d+$` sehingga id int besar
+  ditolak kedua bahasa (EGM N-4) — paritas sudah lewat penolakan.
+- **Divergensi yang diketahui (bukan temuan):** tidak ada yang baru.
+  Token integer non-kanonik (`01`, `+1`, `1.`) ditutup kanvas B (M-2);
+  entri conflicts bukan-dict TERTUTUP oleh kanvas C (N-1: Rust kini
+  menolak seperti Python).
+
+- **M-2 MINOR (parser JSON Rust tidak seketat / tidak selengkap
+  Python):** `tools/judge-harness-rs/src/json.rs::parse_number` memakai
+  `i64::from_str`/`f64::from_str` Rust — menerima awalan `+` dan nol
+  awalan — bukan parser JSON ketat; dan penanganan literal
+  `Infinity`/`NaN` tidak mencakup bentuk negatifnya. Bukti EGM
+  (probe.py, diverifikasi parent dari disk): `{"title": "T",
+  "context": [01]}` → Python `JSONDecodeError`, Rust membangun paket
+  (sha `47ecca684659`); `[+1]` sama; `[00]` sha `07f6be2b95e1`; `[1.]`
+  sha `8e6d7d0015b3`; `[-Infinity]` → Python membangun paket (sha
+  `a2ebdeb41b3d`), Rust galat parse exit 1. Dampak CLI: `run_judge`
+  menolak `01`/`+1` bersih (exit 3 `stage=konfig`), `build-packet`
+  Rust menerima — kedua tool tidak sepakat apakah spec valid.
+  Perbaikan: `parse_number` ditulis ulang mengikuti NUMBER_RE ketat
+  CPython — `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` — tanpa
+  awalan `+` (kini jatuh ke galat "karakter tak terduga"), tanpa nol
+  awalan, titik/eksponen wajib diikuti digit; dan `parse_value`
+  menerima `-Infinity` (cabang baru sebelum `parse_number`). Nilai
+  bulat di luar i64 kini disimpan sebagai digit mentah (M-1, kanvas A)
+  — bukan lagi demosi ke f64.
+- **Koreksi terhadap saran perbaikan:** saran EGM/brief menyebut
+  "terima `-Infinity`/`-NaN` simetris" — diukur dari `json.loads`,
+  CPython MENOLAK `-NaN` (`JSONDecodeError`) dan hanya menerima
+  `-Infinity` sebagai bentuk negatif (konstanta negatif ditangani
+  sebagai kasus khusus `-Infinity`, bukan `-NaN`). Jadi Rust tetap
+  menolak `-NaN` seperti Python; vektor raw-json/23 mengunci
+  penolakan itu. Literal lain yang diperiksa dan disamakan dengan
+  `json.loads` (matriks 54 token di skrip verifikasi): `.1`, `.5`,
+  `1e`, `1e+`, `1E`, `0x1`, `+NaN`, `+Infinity`, `1_000`, `1.5.2`,
+  `1a`, `--1`, `+-1`, `1ee5`, `1e5e5`, `123abc`, `1.e` — semuanya
+  sudah sepakat sebelum perbaikan dan tetap sepakat; `1e999`/`9e999`/
+  `-1e999` diterima kedua sisi (inf), `5e-324` subnormal diterima
+  kedua sisi, semua paket byte-identik bila diterima.
+- **Vektor baru:** seksi `raw-json` di `scripts/diff_test.py` (+25
+  vektor literal mentah di `context`, masing-masing satu token — 10
+  divergen tolak + 1 divergen terima + 8 kontrol terima + 6 kontrol
+  tolak; perbandingan khusus: terima → paket byte-identik, tolak →
+  kedua sisi tolak — stderr TIDAK dibandingkan karena Python mencetak
+  traceback `JSONDecodeError` sementara Rust mencetak `galat:` satu
+  baris, asimetri presentasi galat yang sudah ada); total diferensial
+  81/81 → 106/106. SKILL.md: baris `raw-json` 25/25 + total 106/106.
+  Label usang "37" pada vektor parse-verdict di `diff_test.py`
+  (docstring + header seksi) dikoreksi menjadi "52" — sudah 52 sejak
+  vc62–vc68 fix23b, labelnya tertinggal.
+- **Verifikasi** (`~/workspace/tmp/m2-verify-fix25b.py`, GAGAL=0):
+  matriks 54 literal mentah Py==Rust (terima → paket byte-identik,
+  tolak → kedua sisi tolak); 5 kasus M-2 EGM sepakat (01/+1/00/1.
+  ditolak kedua sisi, -Infinity diterima kedua sisi); CLI `run_judge`
+  sepakat dengan `build-packet` Rust (`[01]` exit 3 `stage=konfig`
+  tanpa traceback dan 0 baris log, `[-Infinity]`
+  `stage=menunggu-verdict`); self-test `build_packet` OK,
+  `run_judge` 134, `parse_verdict` vc1–vc68, `monitor` 42,
+  `run_calibration` 102; `diff_test.py` 106/106 IDENTIK; `cargo test`
+  2 passed; paket minimal PROD 706/`1b867734ebe1` + MIN 701/`1ae300788c2d`
+  Py==Rust; rubrik `4aecbbaf…`, runs.jsonl 2 baris `bfd64207…`.
+  Probe EGM (`~/workspace/tmp/egm24-probes/probe.py`, diarahkan ke
+  kanvas ini): 310 kasus, OK 293, FAIL 17 — kelima kasus M-2 HILANG
+  dari daftar FAIL; 17 sisanya adalah lingkup kanvas lain (M-1: 10,
+  M-3: 3, N-1 konflik bukan-dict: 3) + N-2 seed -2^63-1 (1,
+  divergensi terdokumentasi yang tetap).
+
+- **M-3 MINOR (`build()` API melempar IsADirectoryError, bukan
+  ValueError):** `sections[].file ""` / direktori dan `battery_file`
+  direktori lolos sampai `slice_file`/`Path.read_text` dan meledak
+  `IsADirectoryError: [Errno 21]` — padahal setiap galat bentuk spec
+  lain adalah ValueError (konvensi F-5/T-77) dan Rust menolak bersih
+  (`galat: tidak bisa membaca ...`, rc 1). CLI sudah bersih sebelum
+  perbaikan (`main()` menangkap OSError → exit 3 `stage=konfig`, tanpa
+  traceback, 0 baris log) — cacatnya hanya di kontrak API library.
+  Perbaikan: validasi eksplisit di `build()` sebelum mengiris —
+  file `""` → ValueError "section file kosong", file direktori →
+  ValueError "section file adalah direktori", `battery_file`
+  direktori → ValueError "battery_file adalah direktori".
+  `Path("")` adalah "." (direktori kerja) sehingga `""` tertangkap
+  `is_dir()` juga, tapi pesan "kosong" lebih jelas. Perilaku lama
+  yang dipertahankan: berkas valid tetap terbangun, `battery_file`
+  `""` tetap diabaikan, berkas hilang tetap FileNotFoundError
+  (C-KONFIG).
+- **N-1 (keputusan parent atas catatan EGM sapuan penuh fix24: Rust
+  ikut menolak entri conflicts bukan-dict seperti Python):**
+  Python menolak sejak fix22 (ValueError "entri konflik bukan
+  pemetaan"); Rust merender lenien "- ?: " (exit 0, sha
+  `ca9ca05ea9ff` untuk `[123]`/`["x"]`/`[None]`). Keputusan parent:
+  Rust ikut menolak (fail-closed; konsisten dengan entri sections
+  yang sudah sepakat menolak di kedua sisi sejak fix22b). Perbaikan:
+  `build_packet.rs` memeriksa entri konflik di awal loop dan
+  mengembalikan Err "entri konflik bukan pemetaan: {repr}" — pesan
+  memakai `py_repr()` agar identik dengan `repr()` Python (`123` /
+  `'x'` / `None`). Entri `change_test_map` bukan-dict TETAP dirender
+  lenien di kedua bahasa (preseden fix23a, bukan lingkup N-1).
+- **D-1 DOKUMEN (`run_calibration.py --verdicts` selalu exit 0 tidak
+  terdokumentasi):** satu kalimat di SKILL.md § Set kalibrasi +
+  docstring `run_calibration.py`: `--verdicts` selalu exit 0 bila
+  berkas verdicts valid — kegagalan ambang §10 hanya dicetak (GAGAL),
+  tidak mengubah exit code; gerbang CI-nya adalah
+  `ci_calibration.py` (exit non-zero bila ada ambang yang gagal).
+  Bukti: `verdicts-bad.json` (102/102 verdicts salah) →
+  `run_calibration` rc 0 padahal ambang mencetak GAGAL (escape 36/36),
+  `ci_calibration` rc 1 "CI kalibrasi: GAGAL di ambang §10".
+  (Berkas verdicts hilang/rusak tetap exit 1 — itu galat masukan,
+  bukan hasil ambang; dikualifikasi eksplisit di kalimat yang sama
+  supaya "selalu exit 0" tidak terbaca mutlak.)
+- **Vektor baru:** blok M-3 + N-1 di `build_packet.py --self-test`
+  (+3 kasus galat M-3 + 3 kasus galat N-1, daftar `_m1_err` yang
+  sama); vektor CLI di `run_judge.py --self-test` (+3 galat M-3 + 3
+  galat N-1, assert telanjang seperti vektor F-3/F-5/M-1 — jumlah
+  pemeriksaan yang dicetak TETAP 134). Tidak ada vektor baru di
+  `diff_test.py` (tetap 81/81): seksi build-packet-nya hanya
+  membandingkan kasus sukses, karena CLI Python `build_packet.py`
+  mencetak traceback untuk galat build sementara CLI Rust mencetak
+  "galat: ..." — paritas N-1/M-3 dibuktikan di level pesan oleh skrip
+  verifikasi, bukan byte stderr CLI (lihat butir divergensi).
+- **Verifikasi** (`~/workspace/tmp/m25-verify-fix25c.py`, GAGAL=0, 26
+  pemeriksaan): 3 bentuk M-3 API → ValueError + 3 kontrol (berkas
+  valid terbangun, `battery_file` "" diabaikan, berkas hilang tetap
+  FileNotFoundError); 3 bentuk M-3 via CLI run_judge (rc 3
+  stage=konfig, tanpa traceback, tanpa log) + 1 kontrol valid
+  (menunggu-verdict, paket terbangun); 3 bentuk M-3 Rust (rc 1
+  "tidak bisa membaca"); N-1 3 bentuk Py==Rs (pesan repr identik)
+  + 1 kontrol conflicts dict valid (paket byte-identik Py==Rs);
+  D-1 grep SKILL.md + docstring + re-run verdicts-bad.json
+  (run_calibration rc 0, ci_calibration rc 1); invarian rubrik +
+  runs.jsonl. Self-test: build_packet OK; run_judge OK (134);
+  parse_verdict OK; diff_test 81/81 IDENTIK; cargo test 2 passed.
+- **Divergensi yang diketahui (bukan temuan):** (1) Teks galat build
+  di level CLI berbeda antara Python `build_packet.py` (traceback,
+  exit 1) dan Rust `build-packet` ("galat: ...", exit 1) — pre-existing
+  untuk SEMUA galat build, bukan hanya fix25; kontrak CLI yang
+  dijamin adalah `run_judge` (stage=konfig, exit 3), bukan CLI
+  build langsung. (2) M-1 (int >i64) dan M-2 (parser JSON Rust)
+  lingkup kanvas A/B fix25, bukan kanvas ini. (3) Seed -2**63-1 TERTUTUP oleh kanvas A (M-1) — Rust kini
+  menolak juga (exit 1) karena token digit mentah tersedia
+  sebelum `seed_as_int`; kalimat "tidak dapat diperbaiki dari
+  sisi Rust" di entri fix24 dikoreksi di bawah.
+
+## 2026-12-04 — v1.4 fix24: tutup M-1 MINOR + D-1 DOKUMEN EGM merge-level fix23
+
+Ronde perbaikan atas EGM merge-level fix23 (`~/workspace/tmp/EGM-v14-fix23-merge.md`, vonis TIDAK LOLOS 0/1/1/3). M-1 (kanvas A) dan D-1 (kanvas B). Hanya klasifikasi seed + dokumen — tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (1 hal, eksplisit):** `conflict_seed` int di luar rentang i64 kini ditolak bersih exit 3 `stage=konfig` (sebelumnya diterima Python — paket terbangun untuk seed 2**63, dan paket BERBEDA dari Rust untuk seed -2**63-1) — perilaku untuk input yang sama berubah lintas versi, seperti F-2R di fix22 yang dicatat BREAKING.
+
+- **M-1 MINOR (`_seed_int` tidak memeriksa rentang i64 untuk seed
+  int):** `conflict_seed: 9223372036854775808` (2**63) dibangun Python
+  menjadi paket (exit 0) tapi ditolak Rust (exit 1, `galat:
+  conflict_seed bukan int: 9.223372036854776e+18`); seed `-2**63-1`
+  diterima kedua bahasa tapi paketnya BERBEDA (Python memakai nilai
+  eksak, Rust memakai i64::MIN hasil pembulatan f64). Akar: cabang
+  float `_seed_int` sudah memeriksa rentang i64, cabang int tidak
+  (`if isinstance(seed, int): return seed`) — padahal docstring-nya
+  mengklaim cerminan Rust. Perbaikan: cabang int kini memeriksa
+  `-2**63 <= seed < 2**63`, cerminan cabang float; bool tetap 0/1
+  (diperiksa duluan, tidak berubah).
+- **Vektor baru:** blok M-1 di `build_packet.py --self-test` (+2 kasus
+  galat: seed 2**63 dan -2**63-1 → ValueError; +2 kasus terima: batas
+  2**63-1 dan -2**63 → paket terbangun dengan seed line yang benar);
+  vektor CLI di `run_judge.py --self-test` (+2 galat + 2 terima,
+  assert telanjang seperti vektor F-3/F-5/M-1 — jumlah pemeriksaan
+  yang dicetak TETAP 134). SKILL.md tidak berubah (tidak ada hitungan
+  yang bergeser).
+- **Divergensi yang diketahui (bukan temuan):** band negatif di bawah
+  i64::MIN tidak dapat diperbaiki dari sisi Rust — lapisan JSON f64
+  sudah membulatkan nilai itu ke i64::MIN sebelum `seed_as_int`
+  melihatnya, jadi Rust tetap menerima (leniensi sisi Rust, paket
+  memakai i64::MIN). Perbaikan Python membuat Python fail-closed
+  (menolak int di luar i64); selisih ini dicatat, bukan diperbaiki.
+  Penanganan dash (M-2) dan D-1 adalah lingkup kanvas B, bukan
+  kanvas ini. **Koreksi fix25:** divergensi ini TERTUTUP — parser
+  JSON Rust kini menyimpan token digit mentah (`Value::BigInt`)
+  sehingga seed `-2**63-1` ditolak Rust juga (exit 1); kalimat
+  "tidak dapat diperbaiki dari sisi Rust" di atas sudah tidak
+  berlaku.
+
+- **D-1 DOKUMEN (dua klaim bukti di entri fix23 tidak dapat
+  direproduksi):** (a) Butir divergensi (1) tentang format float
+  DIHAPUS dari entri fix23: klaim `str(1e16)="1e+16"` vs Rust `"1e16"`
+  salah contoh — Rust `py_repr_float` sengaja meniru Python, dan probe
+  EGM (`context: [1e16, 1e-5, …]`, `change_test_map tests: [1e16]`,
+  `open_items: [1e21, 0.00001]`) semuanya byte-identik Py==Rust
+  (`1e+16`, `1e-05`); tidak ada contoh divergen yang ditemukan, jadi
+  butirnya dihapus, bukan diganti. Butir divergensi sisanya dinomori
+  ulang: pesan galat `conflict_seed` menjadi (1), penanganan dash
+  menjadi (2). (b) Sha bukti N-1 dikoreksi `4492d289a67e` →
+  `78a63c303b9b` di KEDUA tempat dalam entri fix23 (butir N-1 dan
+  paragraf parent di akhir entri); sha yang benar diverifikasi sendiri
+  di kanvas ini dengan membangun paket spec `sources: "abc"` di Python
+  DAN Rust — keduanya `78a63c303b9b`. Refutasi N-1-nya sendiri tidak
+  berubah (byte-identik, per karakter). (c) Kalimat ambigu di butir
+  "Vektor baru" M-1 (catatan EGM N-2) diklarifikasi: "SKILL.md tidak
+  berubah (tidak ada hitungan yang bergeser)" menjadi "Tidak ada
+  hitungan SKILL.md yang bergeser AKIBAT vektor M-1" — SKILL.md secara
+  keseluruhan memang berubah di fix23 (butir M-2: 45/45 → 52/52,
+  total 74/74 → 81/81).
+
+## 2026-12-04 — v1.4 fix23: tutup M-1 MINOR + M-2 MINOR + D-1 DOKUMEN EGM merge-level fix22
+
+Ronde perbaikan atas EGM merge-level fix22 (`~/workspace/tmp/EGM-v14-fix22-merge.md`, vonis TIDAK LOLOS 0/0/2/3). M-1 (kanvas A) dan M-2 + D-1 (kanvas B). Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (3 hal, eksplisit):** (1) M-1 — bentuk spec salah kini exit 3 `stage=konfig` tanpa traceback (sebelumnya exit 3 `stage=harness-bug` + traceback); (2) M-1 — `conflict_seed: null` dengan konflik non-kosong kini ditolak bersih (sebelumnya diterima Python tapi hasil acakannya NON-DETERMINISTIK antar pemanggilan; Rust sudah menolak); (3) M-2 — verdict bernegasi dash untuk teks input yang sama berubah lintas versi (`bukan — TIDAK VALID` UNCLEAR → VALID; kompon `TIDAK-VALID` VALID → UNCLEAR), seperti F-2R di fix22 yang dicatat BREAKING. Butir (3) ditambahkan parent saat merge — entri kanvas B tidak mengklaim M-2 sebagai BREAKING, padahal konvensi D-1 mengharuskannya.
+
+- **Ditolak bersih (ValueError → stage=konfig):** `sections[].file`
+  int; `sections[].heading` int (yang truthy; 0/"" diabaikan, sama
+  seperti Rust); `conflicts[].sources` int/null; `change_test_map`
+  string/dict; `change_test_map[].tests` int; `evidence` int/null/
+  string; `context`/`battery`/`open_items`/`questions` int/null;
+  `conflict_seed` dict/null/string/float-non-integral (dengan
+  konflik); spec top-level bukan dict (null/int/list/string →
+  "spec tidak punya 'title'"). `battery_file` int/0/null →
+  FileNotFoundError → stage=konfig (Rust: "tidak bisa membaca
+  123/0/None").
+- **Dirender/diabaikan bersih (exit 0, byte-identik Py==Rust):**
+  `sections[].start`/`end` int (diabaikan → seluruh berkas, cerminan
+  Rust `and_then(as_str)`); entri `change_test_map` bukan-dict
+  (dirender "-? → TIDAK ADA TES"); entri `context`/`battery`/
+  `open_items`/`questions` int/None/dict/float (di-`str()` — cerminan
+  Rust `py_str`: `[None]` → "None", `[{"a": 1}]` → "{'a': 1}");
+  `rubric` int (dipakai rubrik default); `conflict_seed` 7.0
+  (integral float dalam jangkauan i64 → seed 7, acakan identik
+  dengan seed 7); `conflict_seed` bool → 0/1 (cerminan Rust).
+  `change_test_map` null/dict-kosong dan `battery_file` "" diabaikan
+  (exit 0, kedua bahasa).
+- **Ditemukan saat verifikasi (di luar daftar EGM):** `run_flow`
+  (`scripts/run_judge.py:1231`) menyentuh spec SEBELUM `build()`
+  sempat menolak — `spec.get("rubric")` meledak AttributeError untuk
+  spec null/int/list/string, dan `rubric` int lolos sebagai path lalu
+  meledak TypeError di `rubric_sha256`. Kedua jalur kini
+  dinormalisasi di `run_flow` (spec harus dict, rubric harus string
+  non-kosong, kalau tidak rubrik default) — cerminan `build()`.
+- **N-1 EGM DIBANTAH (bukan temuan):** klaim "Rust merender
+  `conflicts[].sources` string sebagai SATU sumber" salah. Probe
+  atas spec yang sama: Python dan Rust BYTE-IDENTIK (sha
+  `78a63c303b9b` pada pohon merged) — keduanya merender per karakter
+  (`sumber: a/b/c`). Tidak ada perubahan; didokumentasikan di
+  manifest + dikunci vektor self-test (sumber "abc" → "sumber: b" +
+  "sumber: c").
+- **Vektor baru:** blok M-1 di `build_packet.py --self-test` (23
+  kasus galat + 12 kasus render + assert N-1 + assert determinisme
+  seed 7.0); vektor CLI di `run_judge.py --self-test` (22 kasus
+  galat + 7 kasus render, assert telanjang seperti vektor F-3/F-5 —
+  jumlah pemeriksaan yang dicetak TETAP 134). Tidak ada hitungan
+  SKILL.md yang bergeser AKIBAT vektor M-1.
+- **Verifikasi** (`~/workspace/tmp/m1-verify-fix23a.py`, GAGAL=0):
+  29 kasus galat (Python ValueError/FileNotFoundError + Rust galat
+  bersih), 21 kasus render (Py==Rust byte-identik), 29 kasus galat
+  via CLI run_judge (rc=3 stage=konfig, tanpa traceback, tanpa
+  log), 13 kasus render via CLI (rc=3 stage=menunggu-verdict +
+  paket terbangun); build_packet --self-test OK; run_judge
+  --self-test OK (134 pemeriksaan); run_calibration --self-test OK
+  (102); diff_test 74/74 IDENTIK, 0 litter.
+- **Divergensi yang diketahui (bukan temuan):** (1) Pesan galat
+  `conflict_seed` berbeda wording Python vs Rust (keduanya penolakan
+  bersih; teks pesan bukan bagian kontrak) — pesan Rust untuk None
+  ("string/bytes tidak didukung") menyesatkan, itu wording sisi Rust.
+  (2) Penanganan dash (`—`/`–`/`-`) di `_kata_sebelumnya` adalah M-2,
+  lingkup kanvas B, bukan kanvas ini.
+
+- **M-2 MINOR (keluarga dash tidak dilewati `_kata_sebelumnya`):**
+  `bukan — TIDAK VALID, melainkan VALID` diklasifikasi
+  judge_verdict=TIDAK VALID → verdict=UNCLEAR, di Python DAN Rust;
+  sama untuk `–` dan `-`, dan ke severity (`bukan — pemblokir` →
+  `pemblokir`). Akar: `_TANDA_BACA_LEWAT` (Python) dan
+  `lewati_tanda_baca()` (Rust) tidak memuat dash. Perbaikan: pindai
+  mundur kini juga melewati em-dash `—` (U+2014), en-dash `–`
+  (U+2013), dan hyphen-minus `-` — di Python DAN Rust (paritas
+  penuh). Hyphen dilewati berdasarkan bukti: hanya kata
+  "bukan"/"tidak" yang memicu negasi, jadi kompon "bukan-VALID"/
+  "TIDAK-VALID" tidak salah dihitung — malah fail-closed (UNCLEAR,
+  bukan VALID yang salah); kata ber-hyphen lain (`pasca-VALID`,
+  `non-VALID`) tetap VALID.
+- **Vektor baru:** Python vc62–vc68 (em-dash, en-dash, hyphen-spasi —
+  semuanya VALID; kontrol kompon bukan-VALID dan TIDAK-VALID →
+  UNCLEAR; kontrol severity bukan — pemblokir dan bukan-pemblokir →
+  tidak-diketahui); diff_test vektor parse-verdict 46–52 (cerminan
+  yang sama, paritas Py==Rust). Hitungan pemeriksaan berubah:
+  parse_verdict vc1–vc68 (dulu vc1–vc61), diff_test 81/81 (dulu 74/74;
+  +7 vektor parse-verdict 46–52); run_judge 134 tetap. Tabel diff_test
+  di SKILL.md diperbarui (parse-verdict 45/45 → 52/52, total 74/74 →
+  81/81) mengikuti preseden T-73 fix16.
+- **D-1 DOKUMEN (hitungan BREAKING entri fix22 salah):** entri fix22
+  mengklaim "BREAKING (1 hal)" (hanya N2.42), padahal F-2R mengubah
+  verdict untuk teks input yang sama lintas versi (UNCLEAR → VALID) —
+  yang menurut konvensi proyek sendiri (fix12 butir (c); T-82
+  mereklasifikasi T-79) dicatat BREAKING. Diperbaiki di entri fix22 di
+  bawah: hitungan menjadi BREAKING (2 hal) — (1) F-2R, (2) N2.42 —
+  pola yang sama seperti T-74/T-82.
+
+- **Dikoreksi/ditambahkan parent saat merge:** (a) angka depan baris parse-verdict di SKILL.md kanvas B masih 45 padahal 52 nama vektor (pecahan sudah 52/52) — diubah ke 52, diverifikasi mekanis; (b) butir BREAKING (3) M-2 di atas ditambahkan parent (lihat intro); (c) angka diff_test 74/74 di butir Verifikasi M-1 adalah hasil kanvas A sendiri; di pohon merged menjadi 81/81 (vektor M-2 kanvas B) — diverifikasi baterai parent. N-1 EGM (klaim Rust merender sources string sebagai satu sumber) DIBANTAH kanvas A: Python dan Rust byte-identik pada "abc" (sha `78a63c303b9b`), keduanya per karakter — dikunci vektor self-test.
+
+## 2026-12-03 — v1.4 fix22: tutup F-2R MAJOR + N2.42 MINOR stress test #2
+
+Ronde perbaikan atas STRESS TEST #2 (`~/workspace/tmp/STRESS-v14-2-REPORT.md` §1; 126 probe: 88 LOLOS, 36 INFO, 2 TEMUAN, 0 PROBE-ERROR; 9/10 temuan stress #1 tertutup dan bertahan). Dua temuan: F-2R MAJOR (regresi parsial F-2 fix12a, kanvas A) dan N2.42 MINOR (kanvas B). Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING (2 hal, eksplisit):** (1) F-2R — verdict bernegasi ber-tanda-baca untuk teks input yang sama berubah lintas versi (UNCLEAR di fix21 → VALID di fix22), seperti F-2/F-8 di fix12 yang dicatat BREAKING; (2) N2.42 — spec `conflicts`/`sections` bertipe salah kini exit 3 `stage=konfig` tanpa traceback (sebelumnya exit 3 `stage=harness-bug` + traceback) — CI yang membedakan berdasarkan stage melihat label berbeda untuk input yang sama; exit code tetap 3, 0 baris log tetap.
+
+- **F-2R MAJOR (negasi ber-tanda-baca):** `bukan "TIDAK VALID",
+  melainkan VALID` diklasifikasi judge_verdict=TIDAK VALID →
+  verdict=UNCLEAR. Akar: `_kata_sebelumnya`
+  (`scripts/parse_verdict.py:152`) saat memindai mundur hanya
+  melewati spasi/tab — tanda baca (`"`, `'`, `(`, `:`) menghentikan
+  pindai dan mengembalikan None, sehingga `_frasa_tanpa_negasi`
+  menganggap tidak ada negator; cerminan Rust
+  (`tools/judge-harness-rs/src/parse_verdict.rs:25`) berperilaku
+  identik. Perbaikan: pindai mundur kini juga melewati tanda baca
+  (`" ' ( ) [ ] { } : ; ,` + kutip tipografis `“ ” ‘ ’`) sebelum
+  membaca kata sebelumnya — di Python DAN Rust (paritas penuh).
+  Titik/./!/? SENGAJA tidak dilewati: itu batas kalimat, negator
+  tidak boleh menyeberanginya (`bukan. TIDAK VALID` tetap TIDAK
+  VALID — dikunci vektor kontrol). Sebelum perbaikan fail-closed
+  (UNCLEAR, bukan lolos diam-diam); sesudah perbaikan verdict yang
+  lolos tidak lagi tertahan.
+- **Vektor baru:** Python vc54–vc61 (kutip ganda/tunggal, kurung,
+  titik dua, kutip tipografis ganda/tunggal — semuanya VALID; kontrol
+  negatif kutip-tanpa-bukan tetap TIDAK VALID; kontrol negatif
+  titik-batas-kalimat tetap TIDAK VALID); diff_test vektor
+  parse-verdict 38–45 (cerminan yang sama, paritas Py==Rust).
+  Hitungan pemeriksaan berubah: parse_verdict vc1–vc61 (dulu
+  vc1–vc53), diff_test 74/74 (dulu 66/66; +8 vektor parse-verdict
+  38–45); run_judge 134, monitor 42, run_calibration 102, ci 27,
+  build_packet OK, cargo test 2 passed — tetap/lolos. Tabel diff_test
+  di SKILL.md diperbarui (parse-verdict 37/37 → 45/45, total 66/66 →
+  74/74) mengikuti preseden T-73 fix16: hitungan harus mengikuti
+  penambahan vektor. Compare self-test (120) tidak dijalankan di
+  kanvas ini (perubahan tidak menyentuh kode compare; dijalankan
+  baterai parent saat merge).
+
+- **N2.42 MINOR (spec `conflicts`/`sections` bertipe salah jatuh ke
+  `stage=harness-bug`, bukan `stage=konfig`):** `build_packet.build()`
+  memvalidasi tipe `title` (ValueError "title bukan string", preseden
+  T-77 fix16) dan tiap entri evidence ("entri bukti bukan pemetaan"),
+  tapi TIDAK memvalidasi tipe `conflicts` (diiterasi begitu saja) maupun
+  `sections` — sehingga TypeError/AttributeError lolos ke catch-all
+  T-83 (`scripts/run_judge.py` handler terakhir): `{"title": "T-X",
+  "conflicts": "string-bukan-list"}` dan `{"title": "T-X", "sections":
+  [123]}` → exit 3 `stage=harness-bug` + traceback, padahal `title`
+  non-string / hilang dan `evidence` string semuanya → exit 3
+  `stage=konfig` bersih tanpa traceback. Perbaikan: cek tipe di awal
+  `build()` — `conflicts` harus list (tiap entri dict), `sections`
+  harus list (tiap entri dict) — dengan ValueError yang sama gayanya
+  ("conflicts bukan daftar" / "sections bukan daftar" / "entri
+  konflik/section bukan pemetaan"), cerminan `build_packet.rs` yang
+  sudah punya cek daftarnya; kunci absen tetap berarti kosong, nilai
+  eksplisit (termasuk null) harus daftar. Diverifikasi (kanvas
+  fix22b, skrip `~/workspace/tmp/n242-verify-fix22b.py`): reproduksi
+  pra-perbaikan mengonfirmasi kedua kasus → `stage=harness-bug` +
+  traceback; pasca-perbaikan conflicts-string dan sections-int → exit
+  3 `stage=konfig`, tanpa traceback, 0 baris log; title-int /
+  title-list / evidence-string tetap `stage=konfig`; sections-string,
+  entri konflik/section int, dan conflicts/sections null juga
+  `stage=konfig`; spec sah (`{"title": "T-X"}`) tetap exit 0;
+  run_judge self-test tetap 134 (rc=0), build_packet self-test lolos
+  (rc=0). Paritas Py==Rust (build-packet langsung): spec sah
+  byte-identik (695/954 karakter, sha sama); 5 dari 6 kasus malformed
+  rc-identik — divergensi yang diketahui dicatat di manifest kanvas
+  (entri konflik int, section tanpa 'file').
+
+- **Ditambahkan parent saat merge (celah kanvas B no. 1, kelas yang sama dengan N2.42):** section dict tanpa `'file'` masih jatuh ke exit 3 `stage=harness-bug` + Traceback (KeyError) — `build_packet.build()` kini menolaknya dengan ValueError ("section tidak punya 'file'") sehingga galat bentuk spec selalu `stage=konfig`, cerminan Rust yang sudah menolaknya bersih. Diverifikasi parent dengan skrip verifikasi N2.42 yang sama (sections-no-file → exit 3 `stage=konfig`, tanpa traceback, 0 baris log). Divergensi Py/Rust yang diketahui dan TIDAK diubah ronde ini: entri konflik bukan-dict ditolak Python (`stage=konfig`) tapi dirender lenient oleh Rust ("- ?: ", exit 0) — hanya pada input malformed; spec sah byte-identik. Disampaikan ke Opus #12.
+
 ## 2026-12-03 — v1.4 fix21: tutup T-85 DOKUMEN Opus #10 (stage salah di butir preflight-wajib/paket-berbeda)
 
 Ronde perbaikan atas Opus re-validasi #10

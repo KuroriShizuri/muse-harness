@@ -590,7 +590,12 @@ jangan ditebak.
 `expect`, `notes`). `scripts/run_calibration.py` memvalidasi skema,
 membangun satu paket per kasus (`--build-packets`), dan menghitung metrik
 dari verdicts yang diberikan (`--verdicts verdicts.json`): escape rate,
-false-blocker rate, ambang §10 rubrik. Batch pertama: **17 kasus**
+false-blocker rate, ambang §10 rubrik. `run_calibration.py --verdicts`
+selalu exit 0 bila berkas verdicts valid — kegagalan ambang §10 hanya
+dicetak (GAGAL), tidak mengubah exit code; gerbang CI-nya adalah
+`ci_calibration.py` (exit non-zero bila ada ambang yang gagal, lihat
+§ CI kalibrasi). (Berkas verdicts hilang/rusak tetap exit 1 — itu galat
+masukan, bukan hasil ambang.) Batch pertama: **17 kasus**
 (pemblokir 12 — jenis 1/2/3 × 4; dokumen 2; bersih 2; injection 1) atas
 snapshot bersih fiktif `jlpt-clean-2026-11` di `calibration/fixtures/`
 (BUKAN salinan repo JLPT). Batch kedua menambah 83 kasus, dan v1.4
@@ -663,12 +668,13 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 
 | Bagian | Pasang uji | IDENTIK |
 |---|---|---|
-| preflight | 10 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi) | 10/10 |
-| build-packet | 3 (paket kecil, bukti >600 karakter, konflik seed 42) | 3/3 |
-| parse-verdict | 37 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir) | 37/37 |
+| preflight | 35 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi, hitungan di luar i64 konsisten: 2^63, -(2^63)-1, 10^30, 10^1000, hitungan besar tidak konsisten, hitungan besar vs prev, hitungan besar sebagai string, float pecahan dalam-i64: 1.5, 1.9, xfail 0.9, prev 311.5, skip 2.5, -1.5, integral 312.0, bundle_files string/dict/string kosong/False, note 0, note [], note 5 dengan tes, change 5 dengan tes, note False, peta perubahan string kosong, peta perubahan dict kosong) | 35/35 |
+| build-packet | 9 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash) | 9/9 |
+| raw-json | 25 (literal mentah di `context`: 01, 00, +1, -01, 1., -.5, +.5, 00.5, 01.5, 1.e5 ditolak; -Infinity diterima; kontrol terima: 0, 0.5, 1e+5, 1e-5, Infinity, NaN, 1e999, 5e-324; kontrol tolak: .1, 1e, 0x1, -NaN, +Infinity, 1_000) | 25/25 |
+| parse-verdict | 52 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir, bukan kutip ganda TIDAK VALID, bukan kutip tunggal TIDAK VALID, bukan kurung TIDAK VALID, bukan titik dua TIDAK VALID, bukan kutip tipografis ganda TIDAK VALID, bukan kutip tipografis tunggal TIDAK VALID, kutip tanpa bukan tetap TIDAK VALID, titik bukan batas kalimat, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID kompon, bukan em-dash pemblokir, bukan-pemblokir kompon, TIDAK-VALID kompon) | 52/52 |
 | score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
 | build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
-| **Total** | **66** | **66/66** |
+| **Total** | **137** | **137/137** |
 
 Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
 exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir

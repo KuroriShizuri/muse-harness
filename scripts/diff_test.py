@@ -5,9 +5,10 @@ Menjalankan kedua implementasi atas masukan yang SAMA dan membandingkan
 stdout + stderr + exit code. Semua perbandingan harus IDENTIK (0 beda).
 
 Cakupan:
-  preflight:        10 masukan
-  build-packet:      3 spec
-  parse-verdict:     37 vektor (termasuk conflict_decision non-null)
+  preflight:        35 masukan
+  build-packet:      9 spec
+  raw-json:          25 literal mentah (paritas json.loads vs parser Rust)
+  parse-verdict:     52 vektor (termasuk conflict_decision non-null)
   score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
   build-packets:     102 paket (Python vs Rust, byte-identik)
 Kecepatan: median 5x tiap subcommand (Rust vs Python).
@@ -132,6 +133,85 @@ def preflight_cases(tmp):
     cases.append(("preflight/10-note-terisi",
                   dict(good, change_test_map=[{"change": "CHG-01", "tests": [],
                                                "note": "perubahan non-inti: typo README"}])))
+    # M-2 fix26: hitungan di luar i64 harus sepakat kedua sisi
+    # (Python int() arbitrer; Rust py_int kini PyInt presisi arbitrer).
+    big = 2**63
+    cases.append(("preflight/11-bigint-2p63",
+                  dict(good, tests={"passed": big, "failed": 0, "skipped": 0, "xfail": 0, "total": big})))
+    cases.append(("preflight/12-bigint-negatif",
+                  dict(good, tests={"passed": -(big) - 1, "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": -(big) - 1},
+                       prev={"total": -(big) - 1, "skipped": 0, "xfail": 0})))
+    cases.append(("preflight/13-bigint-1e30",
+                  dict(good, tests={"passed": 10**30, "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": 10**30})))
+    cases.append(("preflight/14-bigint-1e1000",
+                  dict(good, tests={"passed": 10**1000, "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": 10**1000})))
+    cases.append(("preflight/15-bigint-tidak-konsisten",
+                  dict(good, tests={"passed": big, "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": big + 1})))
+    cases.append(("preflight/16-bigint-prev",
+                  dict(good, tests={"passed": big + 1, "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": big + 1},
+                       prev={"total": big, "skipped": 0, "xfail": 0})))
+    cases.append(("preflight/17-bigint-string",
+                  dict(good, tests={"passed": str(big), "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": str(big)})))
+    # M-1 fix27: int() Python memotong float pecahan ke nol; diterima
+    # bila hasil potongan muat i64. Hanya bentuk JSON yang dikunci di
+    # sini — NaN/inf/1e30/2**63.0 tetap divergen (CHANGELOG) dan tidak
+    # bisa jadi vektor (Rust Err vs Python JSON).
+    cases.append(("preflight/18-frac-1.5",
+                  dict(good, tests={"passed": 1.5, "failed": 0, "skipped": 0, "xfail": 0, "total": 1},
+                       prev={"total": 1, "skipped": 0, "xfail": 0})))
+    cases.append(("preflight/19-frac-1.9",
+                  dict(good, tests={"passed": 1.9, "failed": 0, "skipped": 0, "xfail": 0, "total": 1},
+                       prev={"total": 1, "skipped": 0, "xfail": 0})))
+    cases.append(("preflight/20-frac-xfail-0.9",
+                  dict(good, tests={"passed": 310, "failed": 0, "skipped": 2, "xfail": 0.9,
+                                    "total": 312})))
+    cases.append(("preflight/21-frac-prev-311.5",
+                  dict(good, prev={"total": 311.5, "skipped": 2, "xfail": 0})))
+    cases.append(("preflight/22-frac-skip-2.5",
+                  dict(good, tests={"passed": 310, "failed": 0, "skipped": 2.5, "xfail": 0,
+                                    "total": 312})))
+    cases.append(("preflight/23-frac-neg-1.5",
+                  dict(good, tests={"passed": -1.5, "failed": 0, "skipped": 0, "xfail": 0,
+                                    "total": -1},
+                       prev={"total": -1, "skipped": 0, "xfail": 0})))
+    cases.append(("preflight/24-float-integral-312.0",
+                  dict(good, tests={"passed": 310, "failed": 0, "skipped": 2, "xfail": 0,
+                                    "total": 312.0})))
+    # M-2 fix27: bundle_files bukan-daftar — string/dict dicerminkan
+    # Python (per karakter / per kunci; berkas hilang -> ok False).
+    # Int/float/bool truthy bukan-daftar = crash Python, dikunci skrip
+    # verifikasi (bukan vektor: stderr traceback vs galat).
+    cases.append(("preflight/25-bundle-str", dict(good, bundle_files="x.md")))
+    cases.append(("preflight/26-bundle-dict", dict(good, bundle_files={"a": 1})))
+    cases.append(("preflight/27-bundle-empty-str", dict(good, bundle_files="")))
+    cases.append(("preflight/28-bundle-false", dict(good, bundle_files=False)))
+    # M-3 fix27: note falsy bukan-string -> "" (JSON kedua sisi);
+    # short-circuit note bila entri punya tes; change bukan-string
+    # dengan tes tidak pernah di-join.
+    cases.append(("preflight/29-note-0",
+                  dict(good, change_test_map=[{"change": "CHG-01", "tests": [], "note": 0}])))
+    cases.append(("preflight/30-note-list",
+                  dict(good, change_test_map=[{"change": "CHG-01", "tests": [], "note": []}])))
+    cases.append(("preflight/31-note-5-with-tests",
+                  dict(good, change_test_map=[{"change": "CHG-01", "tests": ["x"], "note": 5}])))
+    cases.append(("preflight/32-change-5-with-tests",
+                  dict(good, change_test_map=[{"change": 5, "tests": ["x"]}])))
+    cases.append(("preflight/33-note-false",
+                  dict(good, change_test_map=[{"change": "CHG-01", "tests": [], "note": False}])))
+    # M-1 fix28: change_test_map iterable kosong -> iterasi nol kali
+    # (JSON kedua sisi, "0 perubahan, semua punya tes"); string/dict
+    # tak-kosong + nilai bukan-iterable dikunci skrip verifikasi
+    # (rc 1 kedua sisi, kelas stderr beda by design).
+    cases.append(("preflight/34-change-empty-str",
+                  dict(good, change_test_map="")))
+    cases.append(("preflight/35-change-empty-dict",
+                  dict(good, change_test_map={})))
     return cases
 
 
@@ -173,7 +253,108 @@ def build_packet_specs(tmp):
                       {"id": "CONF-2", "title": "P vs Q",
                        "sources": ["satu", "dua", "tiga"]}],
     }))
+    # 4-6. int di luar i64 (M-1 fix25a, EGM sapuan penuh fix24): digit
+    # eksak di kedua bahasa, di semua posisi str(). Nilai: 2^63,
+    # -2^63-1, 10^30, 2^64, -10^30, 10^100 + kontrol batas i64
+    # (2^63-1, -2^63). evidence-id TIDAK di sini: id bukti wajib
+    # ^EV-\d+$ sehingga id int besar ditolak kedua bahasa (EGM N-4).
+    _big = [2**63, -2**63 - 1, 10**30, 2**64, -10**30, 10**100,
+            2**63 - 1, -2**63]
+    specs.append(("build-packet/04-bigint-daftar", {
+        "title": "T",
+        "context": _big,
+        "battery": _big,
+        "open_items": _big,
+        "questions": _big,
+    }))
+    specs.append(("build-packet/05-bigint-bukti-peta", {
+        "title": "T",
+        "evidence": [{"id": "EV-01", "jenis": "tes", "sumber": 10**30, "isi": 2**63},
+                     {"id": "EV-02", "jenis": "angka", "sumber": "log", "isi": -10**30}],
+        "change_test_map": [{"change": 2**64, "tests": [10**100]},
+                            {"change": "C", "note": -2**63 - 1, "tests": []}],
+    }))
+    specs.append(("build-packet/06-bigint-konflik", {
+        "title": "T",
+        "conflict_seed": 7,
+        "conflicts": [{"id": 10**30, "title": 2**63, "note": -10**30,
+                       "sources": [2**64, "B"]},
+                      {"id": "C2", "title": "P vs Q",
+                       "sources": ["satu", 10**100]}],
+    }))
+    # 7-9. path trailing slash (M-1 fix26a, EGM merge-level fix25):
+    # pathlib menormalisasi "berkas/", "berkas/.", "berkas//",
+    # "berkas/./" saat konstruksi sehingga Python membaca berkasnya;
+    # fs::read Rust memakai string mentah dan ditolak ENOTDIR.
+    # Rust kini menormalisasi seperti pathlib (read_text_strict +
+    # rubric_sha256). Nilai path ditulis mentah di spec (json.dumps
+    # mempertahankannya apa adanya) — inilah yang dikunci.
+    _doc_slash = [str(doc) + "/", str(doc) + "/.", str(doc) + "//",
+                  str(doc) + "/./"]
+    specs.append(("build-packet/07-path-trailing-slash", {
+        "title": "T",
+        "sections": [{"file": _doc_slash[0], "heading": "## 1. SLASH"},
+                     {"file": _doc_slash[1], "heading": "## 2. TITIK"},
+                     {"file": _doc_slash[2], "heading": "## 3. GANDA"},
+                     {"file": _doc_slash[3], "heading": "## 4. CAMPUR"}],
+    }))
+    specs.append(("build-packet/08-battery-trailing-slash", {
+        "title": "T",
+        "battery_file": str(battery) + "/",
+        "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
+    }))
+    specs.append(("build-packet/09-rubrik-battery-trailing", {
+        "title": "T",
+        "rubric": str(RUBRIC) + "/",
+        "battery_file": str(battery) + "/.",
+        "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
+    }))
     return specs
+
+
+def raw_json_cases():
+    """M-2 (v1.4 fix25b): literal JSON mentah — paritas Python json.loads
+    vs parser Rust (json.rs::parse_number + literal -Infinity). Tiap
+    pasangan menguji SATU token mentah di `context` (bukan spec hasil
+    json.dumps — token hasil dumps selalu standar dan tidak pernah
+    menangkap divergensi ini). Perbandingan KHUSUS (bukan check() biasa):
+    kedua sisi terima -> paket byte-identik; kedua sisi tolak -> OK
+    (stderr beda by design: Python traceback JSONDecodeError vs Rust
+    `galat:` satu baris — asimetri presentasi galat yang sudah ada,
+    bukan divergensi validitas)."""
+    return [
+        # Divergen M-2: dulu Rust TERIMA, Python TOLAK.
+        ("raw-json/01-nol-awalan", "01"),
+        ("raw-json/02-nol-ganda", "00"),
+        ("raw-json/03-plus", "+1"),
+        ("raw-json/04-minus-nol-awalan", "-01"),
+        ("raw-json/05-titik-tanpa-digit", "1."),
+        ("raw-json/06-minus-titik-digit", "-.5"),
+        ("raw-json/07-plus-titik-digit", "+.5"),
+        ("raw-json/08-nol-nol-titik", "00.5"),
+        ("raw-json/09-nol-satu-titik", "01.5"),
+        ("raw-json/10-titik-eksponen", "1.e5"),
+        # Divergen M-2: dulu Rust TOLAK, Python TERIMA.
+        ("raw-json/11-minus-infinity", "-Infinity"),
+        # Kontrol TERIMA (paket byte-identik).
+        ("raw-json/12-nol", "0"),
+        ("raw-json/13-nol-titik-lima", "0.5"),
+        ("raw-json/14-eksponen-plus", "1e+5"),
+        ("raw-json/15-eksponen-minus", "1e-5"),
+        ("raw-json/16-infinity", "Infinity"),
+        ("raw-json/17-nan", "NaN"),
+        ("raw-json/18-overflow-eksponen", "1e999"),
+        ("raw-json/19-subnormal", "5e-324"),
+        # Kontrol TOLAK (tetap tolak di kedua sisi). raw-json/23 mengunci
+        # koreksi: CPython MENOLAK -NaN (bukan menerima seperti dugaan
+        # awal perbaikan — diukur dari json.loads).
+        ("raw-json/20-titik-digit", ".1"),
+        ("raw-json/21-eksponen-kosong", "1e"),
+        ("raw-json/22-hex", "0x1"),
+        ("raw-json/23-minus-nan", "-NaN"),
+        ("raw-json/24-plus-infinity", "+Infinity"),
+        ("raw-json/25-underscore", "1_000"),
+    ]
 
 
 def parse_verdict_vectors(tmp):
@@ -351,6 +532,60 @@ def parse_verdict_vectors(tmp):
     vectors.append(("parse-verdict/37-pemblokir-tidak-valid-tetap-pemblokir",
                     "Putusan: TIDAK VALID.\nT1 — Pemblokir: TIDAK VALID.\n",
                     []))
+    # F-2R (v1.4 fix22a, regresi parsial F-2 — stress test #2 S3.4):
+    # "bukan" yang terpisah satu tanda baca dari frasa target tetap
+    # negator — paritas Py/Rs atas 8 bentuk baru (cerminan vc54–vc61
+    # di self-test parse_verdict; nilai verdict diikat di sana,
+    # di sini diikat paritas stdout Py vs Rs).
+    vectors.append(("parse-verdict/38-bukan-kutip-ganda-tidak-valid",
+                    "Menurut saya ini bukan \"TIDAK VALID\", melainkan VALID. Tidak ada temuan.\n",
+                    []))
+    vectors.append(("parse-verdict/39-bukan-kutip-tunggal-tidak-valid",
+                    "Putusan: bukan 'TIDAK VALID', melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/40-bukan-kurung-tidak-valid",
+                    "Putusan: bukan (TIDAK VALID), melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/41-bukan-titikdua-tidak-valid",
+                    "Putusan: bukan: TIDAK VALID, melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/42-bukan-kutip-tipografis-ganda",
+                    "Putusan: bukan \u201cTIDAK VALID\u201d, melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/43-bukan-kutip-tipografis-tunggal",
+                    "Putusan: bukan \u2018TIDAK VALID\u2019, melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/44-kutip-tanpa-bukan-tetap-tidak-valid",
+                    "Putusan: \"TIDAK VALID\".\n",
+                    []))
+    vectors.append(("parse-verdict/45-titik-bukan-batas-kalimat",
+                    "Putusan: bukan. TIDAK VALID.\n",
+                    []))
+    # M-2 (v1.4 fix23b, EGM merge-level fix22): keluarga dash juga
+    # dilewati saat memindai mundur — paritas Py/Rs atas 7 bentuk baru
+    # (cerminan vc62–vc68 di self-test parse_verdict; nilai verdict
+    # diikat di sana, di sini diikat paritas stdout Py vs Rs).
+    vectors.append(("parse-verdict/46-bukan-emdash-tidak-valid",
+                    "Putusan: bukan — TIDAK VALID, melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/47-bukan-endash-tidak-valid",
+                    "Putusan: bukan – TIDAK VALID, melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/48-bukan-hyphen-tidak-valid",
+                    "Putusan: bukan - TIDAK VALID, melainkan VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/49-bukan-valid-kompon",
+                    "Putusan: bukan-VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/50-bukan-emdash-pemblokir",
+                    "Putusan: TIDAK VALID.\nT1 — bukan — pemblokir: data hilang.\n",
+                    []))
+    vectors.append(("parse-verdict/51-bukan-pemblokir-kompon",
+                    "Putusan: TIDAK VALID.\nT1 — bukan-pemblokir: data hilang.\n",
+                    []))
+    vectors.append(("parse-verdict/52-tidak-valid-kompon",
+                    "Putusan: TIDAK-VALID.\n",
+                    []))
     return vectors, pkt_file
 
 
@@ -412,21 +647,41 @@ def main():
     atexit.register(shutil.rmtree, tmp, ignore_errors=True)
 
     if not bench_only:
-        print("== preflight (10) ==")
+        print("== preflight (35) ==")
         for name, data in preflight_cases(tmp):
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             check(name, [PY, str(HERE / "preflight.py"), str(f)],
                   [str(RUST_BIN), "preflight", str(f)])
 
-        print("== build-packet (3) ==")
+        print("== build-packet (9) ==")
         for name, spec in build_packet_specs(tmp):
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
             check(name, [PY, str(HERE / "build_packet.py"), str(f)],
                   [str(RUST_BIN), "build-packet", str(f)])
 
-        print("== parse-verdict (37) ==")
+        print("== raw-json (25) ==")
+        for name, tok in raw_json_cases():
+            f = tmp / (name.replace("/", "_") + ".json")
+            f.write_text('{"title": "T", "context": [' + tok + ']}',
+                         encoding="utf-8")
+            py_rc, py_out, _ = run([PY, str(HERE / "build_packet.py"), str(f)])
+            rs_rc, rs_out, _ = run([str(RUST_BIN), "build-packet", str(f)])
+            if py_rc == 0 and rs_rc == 0:
+                same = py_out == rs_out
+                detail = ("" if same else
+                          f"paket beda (py {len(py_out)}c vs rs {len(rs_out)}c)")
+            elif py_rc != 0 and rs_rc != 0:
+                same, detail = True, ""
+            else:
+                same = False
+                detail = f"validitas beda (py exit {py_rc} vs rs exit {rs_rc})"
+            RESULTS.append((name, same, detail))
+            print(f"  [{'OK' if same else 'BEDA'}] {name}"
+                  + ("" if same else f" — {detail}"))
+
+        print("== parse-verdict (52) ==")
         vectors, _ = parse_verdict_vectors(tmp)
         for name, text, extra in vectors:
             f = tmp / (name.replace("/", "_") + ".txt")

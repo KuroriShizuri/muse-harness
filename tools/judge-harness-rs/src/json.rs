@@ -1,6 +1,10 @@
 //! Parser + serialisasi JSON yang meniru `json` CPython sejauh yang
-//! dipakai harness: `json.load` (terima NaN/Infinity, kunci duplikat
-//! menimpa di tempat) dan `json.dumps(v, indent=2, ensure_ascii=False)`.
+//! dipakai harness: `json.load` (terima NaN/Infinity/-Infinity, kunci
+//! duplikat menimpa di tempat; angka mengikuti NUMBER_RE ketat — tanpa
+//! awalan `+`, tanpa nol awalan, titik/eksponen wajib diikuti digit)
+//! dan `json.dumps(v, indent=2, ensure_ascii=False)`. Integer di luar
+//! i64 disimpan sebagai digit mentah (`Value::BigInt`, M-1 fix25a) agar
+//! rendernya sama dengan `str(int(...))` Python.
 
 use crate::pystr::{py_repr_float, py_repr_str};
 
@@ -9,6 +13,12 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    /// Integer di luar i64: digit mentah dinormalisasi (M-1 v1.4 fix25a,
+    /// EGM sapuan penuh fix24). Python `int` presisi arbitrer — `str()`
+    /// mencetak digit eksak; demosi ke f64 dulu merender notasi ilmiah
+    /// (`9.223372036854776e+18`) sehingga paket Py vs Rs berbeda sha.
+    /// Invarian: opsional `-` + digit tanpa nol awalan, tanpa `+`.
+    BigInt(String),
     Float(f64),
     Str(String),
     Arr(Vec<Value>),
@@ -39,6 +49,7 @@ impl Value {
     pub fn as_int_py(&self) -> Result<i64, String> {
         match self {
             Value::Int(i) => Ok(*i),
+            Value::BigInt(s) => Err(format!("int() gagal untuk {}", s)),
             Value::Float(f) => {
                 if f.is_finite() && f.fract() == 0.0 && *f >= i64::MIN as f64 && *f < 9.223372036854776e18 {
                     Ok(*f as i64)
@@ -62,6 +73,7 @@ impl Value {
                 }
             }
             Value::Int(i) => i.to_string(),
+            Value::BigInt(s) => s.clone(),
             Value::Float(f) => py_repr_float(*f),
             Value::Str(s) => s.clone(),
             Value::Arr(a) => {
@@ -89,6 +101,7 @@ impl Value {
                 }
             }
             Value::Int(i) => i.to_string(),
+            Value::BigInt(s) => s.clone(),
             Value::Float(f) => py_repr_float(*f),
             Value::Str(s) => py_repr_str(s),
             Value::Arr(a) => {
@@ -123,6 +136,7 @@ impl Value {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Int(i) => out.push_str(&i.to_string()),
+            Value::BigInt(s) => out.push_str(s),
             Value::Float(f) => out.push_str(&py_repr_float(*f)),
             Value::Str(s) => out.push_str(&json_escape(s)),
             Value::Arr(a) => {
@@ -154,6 +168,7 @@ impl Value {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Int(i) => out.push_str(&i.to_string()),
+            Value::BigInt(s) => out.push_str(s),
             Value::Float(f) => out.push_str(&py_repr_float(*f)),
             Value::Str(s) => out.push_str(&json_escape(s)),
             Value::Arr(a) => {
@@ -194,6 +209,33 @@ impl Value {
             }
         }
     }
+}
+
+/// Token literal integer di luar i64 -> digit kanonik (M-1 v1.4 fix25a).
+/// Normalisasi supaya rendernya sama dengan `str(int(...))` Python:
+/// buang `+` dan nol awalan; `-0` -> `0`. Token yang bukan literal
+/// integer polos (mis. `-`, `1-2`) -> None, jatuh ke cabang f64 seperti
+/// semula. Bentuk non-kanonik (`01`, `+1`) urusan M-2; di sini
+/// dinormalisasi defensif supaya hasilnya tetap benar apa pun urutan
+/// pengetatan M-2.
+fn normalize_bigint_token(tok: &str) -> Option<String> {
+    let (neg, digits) = match tok.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, tok.strip_prefix('+').unwrap_or(tok)),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        // Semua nol — muat i64, tidak mungkin sampai sini; defensif.
+        return Some("0".to_string());
+    }
+    Some(if neg {
+        format!("-{}", digits)
+    } else {
+        digits.to_string()
+    })
 }
 
 fn json_escape(s: &str) -> String {
@@ -267,7 +309,18 @@ impl Parser {
                 self.expect_lit("Infinity")?;
                 Ok(Value::Float(f64::INFINITY))
             }
-            Some('-') | Some('+') => self.parse_number(),
+            Some('-') => {
+                // `-Infinity` diterima `json.load` CPython (parse_constant);
+                // `-NaN` DITOLAK CPython — jangan samakan dengan positif.
+                // (M-2 fix25b: diukur dari json.loads, bukan dari dugaan.)
+                if self.chars.get(self.i + 1) == Some(&'I') {
+                    self.i += 1;
+                    self.expect_lit("Infinity")?;
+                    Ok(Value::Float(f64::NEG_INFINITY))
+                } else {
+                    self.parse_number()
+                }
+            }
             Some(c) if c.is_ascii_digit() => self.parse_number(),
             Some(c) => Err(format!("karakter tak terduga {:?} pada posisi {}", c, self.i)),
             None => Err("akhir teks saat mem-parsing nilai".to_string()),
@@ -283,29 +336,78 @@ impl Parser {
         Ok(())
     }
     fn parse_number(&mut self) -> Result<Value, String> {
+        // Tata bahasa angka KETAT `json.load` CPython (NUMBER_RE):
+        //   -?(0 | [1-9][0-9]*) (.[0-9]+)? ([eE][+-]?[0-9]+)?
+        // Ditolak: awalan `+`, nol awalan (`01`, `00.5`), titik tanpa
+        // digit (`1.`, `1.e5`, `-.5`), eksponen tanpa digit (`1e`, `1e+`).
+        // (M-2 fix25b: dulu pemindaian rakus + i64/f64::from_str Rust
+        // menerima semua itu.) Integer di luar i64 disimpan sebagai
+        // digit mentah (M-1 fix25a, `Value::BigInt`) — bukan demosi ke
+        // f64 — sehingga rendernya byte-identik dengan Python.
         let start = self.i;
-        if self.peek() == Some('-') || self.peek() == Some('+') {
+        if self.peek() == Some('-') {
             self.i += 1;
         }
-        while let Some(c) = self.peek() {
-            if c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-') {
+        match self.peek() {
+            Some('0') => {
                 self.i += 1;
-            } else {
-                break;
+            }
+            Some(c) if ('1'..='9').contains(&c) => {
+                while matches!(self.peek(), Some(d) if d.is_ascii_digit()) {
+                    self.i += 1;
+                }
+            }
+            _ => return Err(format!("angka tidak valid pada posisi {}", start)),
+        }
+        let mut is_float = false;
+        if self.peek() == Some('.') {
+            is_float = true;
+            self.i += 1;
+            if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                return Err(format!(
+                    "angka tidak valid: digit diharapkan setelah '.' pada posisi {}",
+                    self.i
+                ));
+            }
+            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                self.i += 1;
+            }
+        }
+        if matches!(self.peek(), Some('e') | Some('E')) {
+            is_float = true;
+            self.i += 1;
+            if matches!(self.peek(), Some('+') | Some('-')) {
+                self.i += 1;
+            }
+            if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                return Err(format!(
+                    "angka tidak valid: digit diharapkan setelah eksponen pada posisi {}",
+                    self.i
+                ));
+            }
+            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+                self.i += 1;
             }
         }
         let tok: String = self.chars[start..self.i].iter().collect();
-        if tok.contains('.') || tok.contains('e') || tok.contains('E') {
+        if is_float {
             tok.parse::<f64>()
                 .map(Value::Float)
                 .map_err(|_| format!("angka tidak valid: {}", tok))
         } else {
             match tok.parse::<i64>() {
                 Ok(n) => Ok(Value::Int(n)),
-                Err(_) => tok
-                    .parse::<f64>()
-                    .map(Value::Float)
-                    .map_err(|_| format!("angka tidak valid: {}", tok)),
+                Err(_) => {
+                    // M-1 (v1.4 fix25a): integer di luar i64 — simpan
+                    // token digit mentahnya, jangan demosi ke f64.
+                    if let Some(digits) = normalize_bigint_token(&tok) {
+                        Ok(Value::BigInt(digits))
+                    } else {
+                        tok.parse::<f64>()
+                            .map(Value::Float)
+                            .map_err(|_| format!("angka tidak valid: {}", tok))
+                    }
+                }
             }
         }
     }

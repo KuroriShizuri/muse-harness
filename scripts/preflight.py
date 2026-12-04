@@ -223,6 +223,47 @@ def self_test():
     assert c3["total-tidak-turun"]["ok"] is False, c3
     assert c3["skip-tidak-naik"]["ok"] is True, c3
     assert c3["total-tidak-turun"]["detail"] != c3["skip-tidak-naik"]["detail"], c3
+    # M-2 fix26: hitungan di luar i64 harus lolos bila konsisten
+    # (Python int() arbitrer; Rust py_int kini PyInt presisi arbitrer).
+    big = 2**63
+    good_big = dict(good, tests={"passed": big, "failed": 0, "skipped": 0, "xfail": 0, "total": big})
+    assert run(good_big)["ok"] is True, good_big
+    assert [c for c in run(good_big)["checks"]
+            if c["name"] == "aritmetika-tes"][0]["detail"] == f"{big} = total, konsisten"
+    neg = -(2**63) - 1
+    good_neg = dict(good, tests={"passed": neg, "failed": 0, "skipped": 0, "xfail": 0, "total": neg},
+                    prev={"total": neg, "skipped": 0, "xfail": 0})
+    assert run(good_neg)["ok"] is True, good_neg
+    huge = 10**30
+    good_huge = dict(good, tests={"passed": huge, "failed": 0, "skipped": 0, "xfail": 0, "total": huge})
+    assert run(good_huge)["ok"] is True, good_huge
+    giant = 10**1000
+    good_giant = dict(good, tests={"passed": giant, "failed": 0, "skipped": 0, "xfail": 0, "total": giant})
+    assert run(good_giant)["ok"] is True, good_giant
+    # Hitungan besar yang TIDAK konsisten tetap gagal.
+    bad_big = dict(good, tests={"passed": big, "failed": 0, "skipped": 0, "xfail": 0, "total": big + 1})
+    assert run(bad_big)["ok"] is False
+    assert [c for c in run(bad_big)["checks"]
+            if c["name"] == "aritmetika-tes"][0]["ok"] is False
+    # Perbandingan prev dengan hitungan besar.
+    prev_ok = dict(good, tests={"passed": big + 1, "failed": 0, "skipped": 0, "xfail": 0, "total": big + 1},
+                   prev={"total": big, "skipped": 0, "xfail": 0})
+    assert run(prev_ok)["ok"] is True, prev_ok
+    prev_down = dict(good, tests={"passed": big, "failed": 0, "skipped": 0, "xfail": 0, "total": big},
+                     prev={"total": big + 1, "skipped": 0, "xfail": 0})
+    assert run(prev_down)["ok"] is False
+    assert [c for c in run(prev_down)["checks"]
+            if c["name"] == "total-tidak-turun"][0]["ok"] is False
+    prev_skip = dict(good, tests={"passed": big, "failed": 0, "skipped": huge + 1, "xfail": 0,
+                                  "total": big + huge + 1},
+                     prev={"total": big, "skipped": huge, "xfail": 0})
+    assert run(prev_skip)["ok"] is False
+    assert [c for c in run(prev_skip)["checks"]
+            if c["name"] == "skip-tidak-naik"][0]["ok"] is False
+    # Hitungan besar sebagai string ("int()" Python juga menerimanya).
+    good_str = dict(good, tests={"passed": str(big), "failed": 0, "skipped": 0, "xfail": 0,
+                                 "total": str(big)})
+    assert run(good_str)["ok"] is True, good_str
     bad4 = dict(good, prev={"total": 312, "skipped": 1, "xfail": 0})
     assert run(bad4)["ok"] is False
     c4 = {c["name"]: c for c in run(bad4)["checks"]}
@@ -236,6 +277,122 @@ def self_test():
     c_noted = [c for c in run(noted)["checks"] if c["name"] == "peta-perubahan-tes"][0]
     assert c_noted["ok"] is True and "note" in c_noted["detail"], c_noted
     assert run(noted)["ok"] is True, noted
+    # M-1/M-2/M-3 fix27: cerminan Python yang dikunci Rust.
+    # M-1: int() memotong float pecahan ke nol; diterima bila hasil
+    # potongan muat i64. NaN/inf tetap crash; float di luar i64
+    # (1e30, 2**63.0 tepat) diterima Python tapi ditolak Rust —
+    # divergensi terdokumentasi di CHANGELOG, bukan vektor diff_test.
+    f15 = dict(good, tests={"passed": 1.5, "failed": 0, "skipped": 0, "xfail": 0, "total": 1},
+               prev={"total": 1, "skipped": 0, "xfail": 0})
+    assert run(f15)["ok"] is True, f15
+    f19 = dict(good, tests={"passed": 1.9, "failed": 0, "skipped": 0, "xfail": 0, "total": 1},
+               prev={"total": 1, "skipped": 0, "xfail": 0})
+    assert run(f19)["ok"] is True, f19
+    f09 = dict(good, tests={"passed": 310, "failed": 0, "skipped": 2, "xfail": 0.9, "total": 312})
+    assert run(f09)["ok"] is True, f09
+    f_prev = dict(good, prev={"total": 311.5, "skipped": 2, "xfail": 0})
+    assert run(f_prev)["ok"] is True, f_prev
+    f_skip = dict(good, tests={"passed": 310, "failed": 0, "skipped": 2.5, "xfail": 0, "total": 312})
+    assert run(f_skip)["ok"] is True, f_skip
+    f_neg = dict(good, tests={"passed": -1.5, "failed": 0, "skipped": 0, "xfail": 0, "total": -1},
+                 prev={"total": -1, "skipped": 0, "xfail": 0})
+    assert run(f_neg)["ok"] is True, f_neg
+    f_int = dict(good, tests={"passed": 310, "failed": 0, "skipped": 2, "xfail": 0, "total": 312.0})
+    assert run(f_int)["ok"] is True, f_int
+    try:
+        run(dict(good, tests={"passed": float("nan"), "failed": 0, "skipped": 0, "xfail": 0, "total": 0}))
+        assert False, "NaN harus crash"
+    except ValueError:
+        pass
+    try:
+        run(dict(good, tests={"passed": float("inf"), "failed": 0, "skipped": 0, "xfail": 0, "total": 0}))
+        assert False, "inf harus crash"
+    except OverflowError:
+        pass
+    # int(1e30) dan int(2**63.0) diterima Python (nilai eksak) — Rust
+    # tetap menolak; didokumentasikan, bukan dikunci diff_test.
+    f_1e30 = dict(good, tests={"passed": 1e30, "failed": 0, "skipped": 0, "xfail": 0, "total": 1e30})
+    assert run(f_1e30)["ok"] is True, f_1e30
+    f_2p63 = dict(good, tests={"passed": float(2**63), "failed": 0, "skipped": 0, "xfail": 0,
+                               "total": float(2**63)})
+    assert run(f_2p63)["ok"] is True, f_2p63
+    # M-2: bundle_files bukan-daftar. String -> per karakter, dict ->
+    # per kunci (berkas hilang -> ok False); int/float/bool/null ->
+    # crash TypeError; nilai falsy -> daftar kosong.
+    b_str = run(dict(good, bundle_files="x.md"))
+    assert b_str["ok"] is False, b_str
+    c_bstr = [c for c in b_str["checks"] if c["name"] == "pindai-injection"][0]
+    assert "tidak ditemukan" in c_bstr["detail"], c_bstr
+    b_dict = run(dict(good, bundle_files={"a": 1}))
+    assert b_dict["ok"] is False, b_dict
+    assert "tidak ditemukan" in [c for c in b_dict["checks"]
+                                 if c["name"] == "pindai-injection"][0]["detail"]
+    for b_bad in (5, 1.5, True):
+        try:
+            run(dict(good, bundle_files=b_bad))
+            assert False, f"bundle_files={b_bad!r} harus crash"
+        except TypeError:
+            pass
+    for b_ok in ("", 0.0, 0, False, None, []):
+        assert run(dict(good, bundle_files=b_ok))["ok"] is True, b_ok
+    for b_elem in ([5], [None], [1.5]):
+        try:
+            run(dict(good, bundle_files=b_elem))
+            assert False, f"bundle_files={b_elem!r} harus crash"
+        except TypeError:
+            pass
+    # M-3: paritas crash. tests bukan-dict + prev ada -> crash;
+    # prev bukan-dict + tests tanpa total -> crash; data top-level
+    # bukan-dict -> crash.
+    for t_bad in (5, None, "abc", [1], 1.5):
+        try:
+            run({"tests": t_bad, "prev": {"total": 1, "skipped": 0, "xfail": 0}})
+            assert False, f"tests={t_bad!r} harus crash"
+        except (TypeError, AttributeError):
+            pass
+    try:
+        run({"tests": {"passed": 1, "failed": 0, "skipped": 0, "xfail": 0}, "prev": 5})
+        assert False, "prev bukan-dict + tests tanpa total harus crash"
+    except AttributeError:
+        pass
+    for d_bad in (5, None, "abc", [1, 2]):
+        try:
+            run(d_bad)
+            assert False, f"data={d_bad!r} harus crash"
+        except AttributeError:
+            pass
+    # M-3b: note falsy bukan-string -> "" seperti (note or "").strip();
+    # note truthy bukan-string -> crash; note tidak disentuh bila entri
+    # punya tes (short-circuit).
+    m_note0 = dict(good, change_test_map=[{"change": "CHG-01", "tests": [], "note": 0}])
+    c_m0 = [c for c in run(m_note0)["checks"] if c["name"] == "peta-perubahan-tes"][0]
+    assert c_m0["ok"] is False and "CHG-01" in c_m0["detail"], c_m0
+    m_notel = dict(good, change_test_map=[{"change": "CHG-01", "tests": [], "note": []}])
+    assert [c for c in run(m_notel)["checks"]
+            if c["name"] == "peta-perubahan-tes"][0]["ok"] is False
+    for n_bad in (True, 5, 1.5):
+        try:
+            run(dict(good, change_test_map=[{"change": "CHG-01", "tests": [], "note": n_bad}]))
+            assert False, f"note={n_bad!r} harus crash"
+        except AttributeError:
+            pass
+    m_note5 = dict(good, change_test_map=[{"change": "CHG-01", "tests": ["x"], "note": 5}])
+    assert run(m_note5)["ok"] is True, m_note5
+    # M-3c: change bukan-string di daftar kosong/bercatatan -> crash;
+    # dengan tes -> tidak pernah di-join, lolos.
+    try:
+        run(dict(good, change_test_map=[{"change": 5, "tests": []}]))
+        assert False, "change bukan-string tanpa tes harus crash"
+    except TypeError:
+        pass
+    m_chg5 = dict(good, change_test_map=[{"change": 5, "tests": ["x"]}])
+    assert run(m_chg5)["ok"] is True, m_chg5
+    # Entri peta bukan-dict -> crash.
+    try:
+        run(dict(good, change_test_map=[5]))
+        assert False, "entri bukan-dict harus crash"
+    except AttributeError:
+        pass
     import tempfile
     with tempfile.TemporaryDirectory() as d:
         inj = Path(d) / "data.md"

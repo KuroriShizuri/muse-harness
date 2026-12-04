@@ -52,8 +52,39 @@ fn default_rubric() -> PathBuf {
     skill_root().join("references").join("rubric_v1.2.yaml")
 }
 
+/// Cerminkan `pathlib.Path` untuk komponen AKHIR path (M-1 v1.4 fix26a,
+/// EGM merge-level fix25): `Path("berkas/")`, `Path("berkas/.")`,
+/// `Path("berkas//")` ternormalisasi saat konstruksi sehingga `read_text`
+/// membuka `berkas`; `std::fs::read` memakai string mentah dan kernel
+/// menolak dengan ENOTDIR. Buang segmen akhir '/' dan '/.' yang berulang;
+/// path normal tidak berubah; "" tetap ""; "/" (semua slash) tetap "/".
+/// "/.." TIDAK disentuh: Python `Path("berkas/..")` -> "." (direktori,
+/// ditolak) dan `fs::read` mentahnya pun ditolak ENOTDIR — outcome sama.
+fn normalize_path_like_pathlib(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let mut s = path;
+    loop {
+        if let Some(t) = s.strip_suffix("/.") {
+            s = t;
+        } else if let Some(t) = s.strip_suffix('/') {
+            s = t;
+        } else {
+            break;
+        }
+        if s.is_empty() {
+            return "/".to_string();
+        }
+    }
+    s.to_string()
+}
+
 fn read_text_strict(path: &str) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("tidak bisa membaca {}: {}", path, e))?;
+    // Normalisasi hanya untuk operasi baca; pesan galat tetap memakai
+    // path ASLI (seperti Python: OSError membawa string yang diberikan).
+    let norm = normalize_path_like_pathlib(path);
+    let bytes = std::fs::read(&norm).map_err(|e| format!("tidak bisa membaca {}: {}", path, e))?;
     String::from_utf8(bytes).map_err(|_| format!("{} bukan UTF-8 valid", path))
 }
 
@@ -149,8 +180,11 @@ fn validate_evidence(evidence: &[Value]) -> Result<(), String> {
 }
 
 fn rubric_sha256(path: Option<&str>) -> Result<(String, String), String> {
+    // M-1 (v1.4 fix26a, akar sama): Python memakai Path(path) di sini
+    // juga, jadi "rubrik.yaml/" ternormalisasi di Python tetapi is_file()
+    // mentah Rust menolaknya — normalisasi yang sama seperti read_text_strict.
     let p: PathBuf = match path {
-        Some(p) if !p.is_empty() => PathBuf::from(p),
+        Some(p) if !p.is_empty() => PathBuf::from(normalize_path_like_pathlib(p)),
         _ => default_rubric(),
     };
     if !p.is_file() {
@@ -178,6 +212,11 @@ fn shuffle_sources(sources: &[String], seed: &Value) -> Result<Vec<String>, Stri
 fn seed_as_int(seed: &Value) -> Result<i64, String> {
     match seed {
         Value::Int(i) => Ok(*i),
+        // M-1 (v1.4 fix25a): BigInt tidak muat i64 — tolak seperti
+        // Python (fix24). Efek samping: menutup N-2 EGM fix24 (seed
+        // -2**63-1 dulu diterima Rust via pembulatan f64 ke i64::MIN);
+        // token mentahnya kini tersedia sebelum seed_as_int melihatnya.
+        Value::BigInt(_) => Err(format!("conflict_seed bukan int: {}", seed.py_repr())),
         Value::Float(f) => {
             if f.is_finite() && f.fract() == 0.0 && *f >= i64::MIN as f64 && *f < 9.223372036854776e18 {
                 Ok(*f as i64)
@@ -239,6 +278,7 @@ fn render_change_test_map(entries: &[Value]) -> Result<Vec<String>, String> {
                     Value::Null => false,
                     Value::Bool(b) => *b,
                     Value::Int(i) => *i != 0,
+                    Value::BigInt(s) => s != "0",
                     Value::Float(f) => *f != 0.0,
                     Value::Str(s) => !s.is_empty(),
                     Value::Arr(a) => !a.is_empty(),
@@ -258,6 +298,7 @@ fn render_change_test_map(entries: &[Value]) -> Result<Vec<String>, String> {
                     Value::Null => false,
                     Value::Bool(b) => *b,
                     Value::Int(i) => *i != 0,
+                    Value::BigInt(s) => s != "0",
                     Value::Float(f) => *f != 0.0,
                     Value::Str(s) => !s.is_empty(),
                     Value::Arr(a) => !a.is_empty(),
@@ -337,6 +378,7 @@ pub fn build(spec: &Value) -> Result<String, String> {
             Value::Null => false,
             Value::Bool(b) => *b,
             Value::Int(i) => *i != 0,
+            Value::BigInt(s) => s != "0",
             Value::Float(f) => *f != 0.0,
             Value::Str(s) => !s.is_empty(),
             Value::Arr(a) => !a.is_empty(),
@@ -369,6 +411,7 @@ pub fn build(spec: &Value) -> Result<String, String> {
                 Value::Null => false,
                 Value::Bool(b) => *b,
                 Value::Int(i) => *i != 0,
+                Value::BigInt(s) => s != "0",
                 Value::Float(f) => *f != 0.0,
                 Value::Str(s) => !s.is_empty(),
                 Value::Arr(a) => !a.is_empty(),
@@ -403,6 +446,19 @@ pub fn build(spec: &Value) -> Result<String, String> {
             seed.py_str()
         ));
         for c in &conflicts {
+            // N-1 (v1.4 fix25c, keputusan parent atas catatan EGM sapuan
+            // penuh fix24): entri konflik bukan-dict DITOLAK seperti
+            // Python (ValueError "entri konflik bukan pemetaan" sejak
+            // fix22) — sebelumnya dirender lenien "- ?: " (exit 0, sha
+            // ca9ca05ea9ff untuk [123]/["x"]/[None]). Fail-closed;
+            // konsisten dengan entri sections yang sudah sepakat menolak
+            // di kedua sisi sejak fix22b. Pesan memakai py_repr() agar
+            // identik dengan repr() Python ([123] / ['x'] / None).
+            // (Entri change_test_map bukan-dict TETAP dirender lenien di
+            // kedua bahasa — preseden fix23a, bukan lingkup N-1.)
+            if !matches!(c, Value::Obj(_)) {
+                return Err(format!("entri konflik bukan pemetaan: {}", c.py_repr()));
+            }
             let id = c.get("id").map(|v| v.py_str()).unwrap_or_else(|| "?".to_string());
             let title_c = c.get("title").map(|v| v.py_str()).unwrap_or_default();
             out.push(format!("- {}: {}", id, title_c));
@@ -418,6 +474,7 @@ pub fn build(spec: &Value) -> Result<String, String> {
                     Value::Null => false,
                     Value::Bool(b) => *b,
                     Value::Int(i) => *i != 0,
+                    Value::BigInt(s) => s != "0",
                     Value::Float(f) => *f != 0.0,
                     Value::Str(s) => !s.is_empty(),
                     Value::Arr(a) => !a.is_empty(),
