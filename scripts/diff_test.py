@@ -8,7 +8,7 @@ Cakupan:
   preflight:        35 masukan
   build-packet:      9 spec
   raw-json:          25 literal mentah (paritas json.loads vs parser Rust)
-  parse-verdict:     52 vektor (termasuk conflict_decision non-null)
+  parse-verdict:     68 vektor (termasuk conflict_decision non-null)
   score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
   build-packets:     102 paket (Python vs Rust, byte-identik)
 Kecepatan: median 5x tiap subcommand (Rust vs Python).
@@ -586,6 +586,72 @@ def parse_verdict_vectors(tmp):
     vectors.append(("parse-verdict/52-tidak-valid-kompon",
                     "Putusan: TIDAK-VALID.\n",
                     []))
+    # M-1 (v1.4 fix29, Opus #12): repro verbatim — "Bukan — TIDAK
+    # VALID" + "Tidak — pemblokir" TIDAK lagi ternegasi lintas
+    # em-dash (dulu judge VALID + severity tidak-diketahui; kini
+    # judge TIDAK VALID + pemblokir -> TIDAK VALID). Kontrol: hanya
+    # baris T1 tanpa frasa pemblokir + "Putusan: TIDAK VALID." ->
+    # UNCLEAR, tetap fail-closed. Nilai diikat self-test parse_verdict
+    # vc69/vc70; di sini diikat paritas stdout Py vs Rs.
+    vectors.append(("parse-verdict/53-repro-opus-m1",
+                    "Putusan: Apakah ini VALID? Bukan \u2014 TIDAK VALID.\nT1 \u2014 Apakah lolos? Tidak \u2014 pemblokir: angka salah.\n",
+                    []))
+    vectors.append(("parse-verdict/54-kontrol-unclear-m1",
+                    "T1 \u2014 Apakah lolos?\nPutusan: TIDAK VALID.\n",
+                    []))
+    # M-1 (v1.4 fix30, EGM merge-level fix29): "TIDAK" + pemisah +
+    # "VALID" di situs verdict tetap mengecualikan VALID (set lewati
+    # LAMA fix23 untuk cek kata_kecuali) — judge None -> UNCLEAR
+    # (fail-closed, seperti e9ba550; merged fix29 sempat VALID).
+    # Nilai diikat self-test parse_verdict vc71-vc78; di sini diikat
+    # paritas stdout Py vs Rs.
+    vectors.append(("parse-verdict/55-tidak-emdash-valid",
+                    "Putusan: TIDAK \u2014 VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/56-tidak-endash-valid",
+                    "Putusan: TIDAK \u2013 VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/57-tidak-hyphen-valid",
+                    "Putusan: TIDAK - VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/58-tidak-emdash-tanpa-spasi-valid",
+                    "Putusan: TIDAK\u2014VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/59-tidak-titikdua-valid",
+                    "Putusan: TIDAK: VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/60-tidak-koma-valid",
+                    "Putusan: TIDAK, VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/61-tidak-kurung-valid",
+                    "Putusan: TIDAK (VALID).\n",
+                    []))
+    vectors.append(("parse-verdict/62-tidak-titikkoma-valid",
+                    "Putusan: TIDAK; VALID.\n",
+                    []))
+    # M-1 (v1.4 fix31, Opus #13 N-1): "bukan" + pemisah + "VALID" di
+    # situs verdict tetap ternegasi (set lewati LAMA fix23 untuk cek
+    # "bukan" juga) — judge None -> UNCLEAR (fail-closed, seperti
+    # e9ba550; merged fix30 sempat VALID). Nilai diikat self-test
+    # parse_verdict vc79-vc84; di sini diikat paritas stdout Py vs Rs.
+    vectors.append(("parse-verdict/63-bukan-emdash-valid",
+                    "Putusan: bukan \u2014 VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/64-bukan-titikdua-valid",
+                    "Putusan: bukan: VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/65-bukan-koma-valid",
+                    "Putusan: bukan, VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/66-bukan-titikkoma-valid",
+                    "Putusan: bukan; VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/67-bukan-endash-valid",
+                    "Putusan: bukan \u2013 VALID.\n",
+                    []))
+    vectors.append(("parse-verdict/68-bukan-hyphen-valid",
+                    "Putusan: bukan - VALID.\n",
+                    []))
     return vectors, pkt_file
 
 
@@ -681,7 +747,7 @@ def main():
             print(f"  [{'OK' if same else 'BEDA'}] {name}"
                   + ("" if same else f" — {detail}"))
 
-        print("== parse-verdict (52) ==")
+        print("== parse-verdict (68) ==")
         vectors, _ = parse_verdict_vectors(tmp)
         for name, text, extra in vectors:
             f = tmp / (name.replace("/", "_") + ".txt")

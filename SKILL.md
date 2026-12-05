@@ -561,13 +561,25 @@ bila tidak ada backend judge otomatis. Lengkapnya di
   tidak cocok = verdict DITOLAK, ulangi dengan rubrik benar. Bila hash
   yang cocok disebut bersama hash yang tidak cocok, verdict tetap
   diterima tetapi muncul peringatan hash campuran (T-78, v1.4 fix16).
-- Aturan negasi "bukan" di `parse_verdict` (F-2, v1.4 fix12a): kata
-  yang tepat didahului "bukan" TIDAK dihitung — "bukan pemblokir" bukan
-  pemblokir, "bukan TIDAK VALID" bukan verdict. "tidak" BUKAN negator
-  umum (bagian dari frasa "TIDAK VALID"), KECUALI di `_severity` untuk
-  pemblokir/memblokir saja: "tidak memblokir rilis" bukan pemblokir
-  (T-79, v1.4 fix16) — dan frasa verdict "TIDAK VALID" di judul temuan
-  tetap ditangani benar.
+- Aturan negasi di `parse_verdict` (F-2, v1.4 fix12a; M-1, v1.4 fix29;
+  fix29b; M-1, v1.4 fix30; M-1, v1.4 fix31): kata yang tepat didahului "bukan" TIDAK dihitung — "bukan
+  pemblokir" bukan pemblokir, "bukan TIDAK VALID" bukan verdict —
+  TETAPI "bukan" hanya menyeberangi tanda PEMBUNGKUS (kutip/kurung) +
+  spasi/tab: "bukan: TIDAK VALID", "bukan — TIDAK VALID" TIDAK
+  ternegasi. Pengikat kompon (fix29b): hyphen-minus "-" di antara dua
+  karakter kata DILEWATI sebagai pengikat kompon — "bukan-VALID" tetap
+  ternegasi, "TIDAK-VALID" tetap dikecualikan; "-" ber-spasi / em-dash
+  / en-dash tetap pemisah dan memblokir (di luar situs verdict VALID). "tidak" BUKAN negator umum
+  (bagian dari frasa "TIDAK VALID"), KECUALI di `_severity` untuk
+  pemblokir/memblokir saja — dan di sana "tidak" hanya berlaku bila
+  kata yang TEPAT sebelum target (spasi/tab saja): "tidak memblokir
+  rilis" bukan pemblokir (T-79, v1.4 fix16), tetapi "tidak — pemblokir"
+  tetap pemblokir. Di situs verdict (M-1, v1.4 fix30 + fix31) berlaku aturan terpisah: cek
+  "bukan" MAUPUN kata_kecuali di sana memakai set lewati LAMA fix23 — "TIDAK — VALID"
+  / "TIDAK: VALID" / "TIDAK (VALID)" tetap mengecualikan VALID dan
+  "bukan — VALID" / "bukan: VALID" tetap ternegasi (→ UNCLEAR,
+  fail-closed). Arah aman bergantung target: target severity mana pun (TIDAK VALID/pemblokir/dokumen/minor) → set sempit (pembungkus + spasi/tab), target VALID → set lebar (set lama fix23). Frasa verdict "TIDAK VALID" di judul temuan tetap
+  ditangani benar.
 - Biaya run (bila ada).
 - Bila judge TIDAK BISA memverifikasi sesuatu (mis. tidak ada akses ke
   workspace, halaman sumber 403), ia harus MENYATAKANNYA — klaim yang
@@ -671,10 +683,10 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 | preflight | 35 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi, hitungan di luar i64 konsisten: 2^63, -(2^63)-1, 10^30, 10^1000, hitungan besar tidak konsisten, hitungan besar vs prev, hitungan besar sebagai string, float pecahan dalam-i64: 1.5, 1.9, xfail 0.9, prev 311.5, skip 2.5, -1.5, integral 312.0, bundle_files string/dict/string kosong/False, note 0, note [], note 5 dengan tes, change 5 dengan tes, note False, peta perubahan string kosong, peta perubahan dict kosong) | 35/35 |
 | build-packet | 9 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash) | 9/9 |
 | raw-json | 25 (literal mentah di `context`: 01, 00, +1, -01, 1., -.5, +.5, 00.5, 01.5, 1.e5 ditolak; -Infinity diterima; kontrol terima: 0, 0.5, 1e+5, 1e-5, Infinity, NaN, 1e999, 5e-324; kontrol tolak: .1, 1e, 0x1, -NaN, +Infinity, 1_000) | 25/25 |
-| parse-verdict | 52 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir, bukan kutip ganda TIDAK VALID, bukan kutip tunggal TIDAK VALID, bukan kurung TIDAK VALID, bukan titik dua TIDAK VALID, bukan kutip tipografis ganda TIDAK VALID, bukan kutip tipografis tunggal TIDAK VALID, kutip tanpa bukan tetap TIDAK VALID, titik bukan batas kalimat, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID kompon, bukan em-dash pemblokir, bukan-pemblokir kompon, TIDAK-VALID kompon) | 52/52 |
+| parse-verdict | 68 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir, bukan kutip ganda TIDAK VALID, bukan kutip tunggal TIDAK VALID, bukan kurung TIDAK VALID, bukan titik dua TIDAK VALID, bukan kutip tipografis ganda TIDAK VALID, bukan kutip tipografis tunggal TIDAK VALID, kutip tanpa bukan tetap TIDAK VALID, titik bukan batas kalimat, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID kompon, bukan em-dash pemblokir, bukan-pemblokir kompon, TIDAK-VALID kompon, repro Opus M-1, kontrol UNCLEAR M-1, TIDAK em-dash VALID, TIDAK en-dash VALID, TIDAK hyphen VALID, TIDAK em-dash-tanpa-spasi VALID, TIDAK titik-dua VALID, TIDAK koma VALID, TIDAK kurung VALID, TIDAK titik-koma VALID, bukan em-dash VALID, bukan titik-dua VALID, bukan koma VALID, bukan titik-koma VALID, bukan en-dash VALID, bukan hyphen VALID) | 68/68 |
 | score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
 | build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
-| **Total** | **137** | **137/137** |
+| **Total** | **153** | **153/153** |
 
 Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
 exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir

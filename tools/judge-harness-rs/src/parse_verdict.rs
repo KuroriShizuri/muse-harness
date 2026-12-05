@@ -19,16 +19,50 @@ use crate::sha256::sha256_hex;
 use crate::yaml;
 use std::path::PathBuf;
 
-/// Tanda baca yang dilewati saat memindai mundur sebelum kata
-/// sebelumnya (F-2R, v1.4 fix22a — cerminan `_TANDA_BACA_LEWAT`
-/// Python): spasi/tab + kutip, kurung, titik dua, titik koma, koma.
-/// Titik/./!/? TIDAK dilewati: batas kalimat, negator tidak boleh
-/// menyeberanginya. M-2 (v1.4 fix23b): keluarga dash juga dilewati
-/// (em-dash U+2014, en-dash U+2013, hyphen-minus): em/en-dash tidak
-/// pernah menyambung kata; hyphen dilewati karena bukti — hanya kata
-/// "bukan"/"tidak" yang memicu negasi, jadi kompon "bukan-VALID"
-/// tidak salah dihitung (fail-closed, UNCLEAR).
-fn lewati_tanda_baca(c: char) -> bool {
+/// Tanda pembungkus yang dilewati saat memindai mundur sebelum kata
+/// "bukan" (M-1, v1.4 fix29 — cerminan `_TANDA_BACA_BUKAN` Python):
+/// spasi/tab + kutip dan kurung. Titik dua/koma/titik koma/dash TIDAK
+/// dilewati: negator tidak boleh menyeberangi pemisah kalimat
+/// ("bukan — TIDAK VALID" kini TIDAK ternegasi, repro Opus #12).
+/// Titik/./!/? juga TIDAK dilewati: batas kalimat (sejak F-2R).
+/// Pengecualian (fix29b): hyphen-minus "-" yang MENGIKAT kompon
+/// (karakter kata tepat sebelumnya) dilewati di `kata_sebelumnya` —
+/// "bukan-VALID" tetap ternegasi; em-dash/en-dash tetap memblokir.
+/// (Kecuali situs verdict VALID, fix31 — di sana set lama fix23 dipakai untuk cek "bukan".)
+fn lewati_tanda_baca_bukan(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t'
+            | '"'
+            | '\''
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '\u{201c}'
+            | '\u{201d}'
+            | '\u{2018}'
+            | '\u{2019}'
+    )
+}
+
+/// Yang dilewati sebelum kata_kecuali ("tidak"/"TIDAK", M-1 fix29):
+/// spasi/tab SAJA — negator harus kata yang tepat sebelum target
+/// tanpa pemisah apa pun ("tidak — pemblokir" TIDAK dinegasikan).
+fn lewati_tanda_baca_kecuali(c: char) -> bool {
+    matches!(c, ' ' | '\t')
+}
+
+/// Set lewati LAMA fix23 untuk cek kata_kecuali DAN cek "bukan" di SITUS VERDICT
+/// (M-1, v1.4 fix30 + fix31 — cerminan `_TANDA_BACA_LEWAT_VERDICT` Python,
+/// salinan persis `lewati_tanda_baca` push clone e9ba550): spasi/tab
+/// + kutip, kurung, titik dua, titik koma, koma, em-dash, en-dash,
+/// hyphen-minus. Di situs verdict, "TIDAK" adalah kata pertama frasa
+/// verdict itu sendiri — "TIDAK — VALID" / "TIDAK: VALID" / "TIDAK
+/// (VALID)" tetap mengecualikan VALID (→ UNCLEAR, fail-closed).
+fn lewati_tanda_baca_verdict(c: char) -> bool {
     matches!(
         c,
         ' ' | '\t'
@@ -53,13 +87,24 @@ fn lewati_tanda_baca(c: char) -> bool {
     )
 }
 
-/// Kata terakhir sebelum posisi `pos` (spasi/tab + tanda baca di ujung
+/// Hyphen-minus "-" yang mengikat kompon (fix29b): karakter tepat
+/// sebelumnya (chars[i - 2]) adalah karakter kata. "-" di antara dua
+/// karakter kata adalah pengikat kompon ("bukan-VALID" = satu kata
+/// majemuk), bukan pemisah kalimat. Em-dash U+2014 / en-dash U+2013
+/// BUKAN hyphen-minus dan tidak pernah dilewati — M-1 tidak hidup
+/// kembali (repro vc69 memakai em-dash).
+fn hyphen_pengikat(chars: &[char], i: usize) -> bool {
+    i >= 2 && chars[i - 1] == '-' && py_is_word_char(chars[i - 2])
+}
+
+/// Kata terakhir sebelum posisi `pos` (karakter di `lewati` di ujung
 /// dibuang); None bila tidak ada kata. Cerminan `_kata_sebelumnya`
-/// Python (F-2, v1.4 fix12a; F-2R, v1.4 fix22a) — pindai mundur tanpa
-/// menyalin prefiks.
-fn kata_sebelumnya(chars: &[char], pos: usize) -> Option<String> {
+/// Python (F-2, v1.4 fix12a; F-2R, v1.4 fix22a; M-1, v1.4 fix29) —
+/// pindai mundur tanpa menyalin prefiks. Aturan pengikat kompon
+/// (fix29b) berlaku untuk semua set lewati (tiga); isi ketiga set TIDAK diubah.
+fn kata_sebelumnya(chars: &[char], pos: usize, lewati: fn(char) -> bool) -> Option<String> {
     let mut i = pos;
-    while i > 0 && lewati_tanda_baca(chars[i - 1]) {
+    while i > 0 && (lewati(chars[i - 1]) || hyphen_pengikat(chars, i)) {
         i -= 1;
     }
     let mut j = i;
@@ -77,10 +122,15 @@ fn kata_sebelumnya(chars: &[char], pos: usize) -> Option<String> {
 /// dan kata tepat sebelumnya bukan "bukan" dan bukan salah satu
 /// `kecuali` (mis. "tidak" untuk VALID — "VALID" di dalam "TIDAK
 /// VALID" bukan verdict VALID tersendiri). Cerminan
-/// `_frasa_tanpa_negasi` Python (satu kata). Perbandingan negator
-/// memakai huruf kecil agar sama untuk teks upper (verdict) maupun
-/// lower (severity).
-fn cocok_kata(chars: &[char], kata: &str, kecuali: &[&str]) -> bool {
+/// `_frasa_tanpa_negasi` Python (satu kata). Dua aturan lewati
+/// (M-1, v1.4 fix29): "bukan" dicek sesudah tanda pembungkus,
+/// `kecuali` dicek sesudah spasi/tab saja — KECUALI di situs verdict,
+/// yang memakai `lewati_tanda_baca_verdict` (set lama fix23, M-1
+/// fix30 + fix31) untuk KEDUA cek. Arah aman bergantung target:
+/// target TIDAK VALID/pemblokir → set sempit, target VALID → set
+/// lebar (set lama fix23). Perbandingan negator memakai huruf kecil
+/// agar sama untuk teks upper (verdict) maupun lower (severity).
+fn cocok_kata(chars: &[char], kata: &str, kecuali: &[&str], lewati_kecuali: fn(char) -> bool, lewati_bukan: fn(char) -> bool) -> bool {
     let w: Vec<char> = kata.chars().collect();
     let n = chars.len();
     let mut i = 0usize;
@@ -89,9 +139,18 @@ fn cocok_kata(chars: &[char], kata: &str, kecuali: &[&str]) -> bool {
             && (i == 0 || !py_is_word_char(chars[i - 1]))
             && (i + w.len() >= n || !py_is_word_char(chars[i + w.len()]))
         {
-            let sebelum = kata_sebelumnya(chars, i).unwrap_or_default().to_lowercase();
-            if sebelum != "bukan" && !kecuali.iter().any(|k| *k == sebelum) {
-                return true;
+            let sebelum = kata_sebelumnya(chars, i, lewati_bukan)
+                .unwrap_or_default()
+                .to_lowercase();
+            if sebelum == "bukan" {
+                // Ternegasi oleh "bukan" — cari kecocokan berikutnya.
+            } else {
+                let sebelum_k = kata_sebelumnya(chars, i, lewati_kecuali)
+                    .unwrap_or_default()
+                    .to_lowercase();
+                if !kecuali.iter().any(|k| *k == sebelum_k) {
+                    return true;
+                }
             }
         }
         i += 1;
@@ -122,7 +181,9 @@ fn cocok_tidak_valid(chars: &[char]) -> bool {
                 && chars[j..j + valid.len()] == valid[..]
                 && (j + valid.len() >= n || !py_is_word_char(chars[j + valid.len()]))
             {
-                let sebelum = kata_sebelumnya(chars, i).unwrap_or_default().to_lowercase();
+                let sebelum = kata_sebelumnya(chars, i, lewati_tanda_baca_bukan)
+                    .unwrap_or_default()
+                    .to_lowercase();
                 if sebelum != "bukan" {
                     return true;
                 }
@@ -137,15 +198,18 @@ fn severity(title: &str) -> &'static str {
     let low = py_lower(title);
     let low_chars: Vec<char> = low.chars().collect();
     // F-2 (v1.4 fix12a): batas kata + negasi (cerminan _severity Python).
-    // T-79 (v1.4 fix16): "tidak" juga negator untuk pemblokir/memblokir
-    // SAJA — "tidak" di sini tidak menyentuh frasa verdict "TIDAK VALID":
-    // severity hanya membaca judul temuan, dan negator berlaku hanya bila
-    // "tidak" adalah kata tepat sebelum pemblokir/memblokir.
-    if cocok_kata(&low_chars, "pemblokir", &["tidak"]) || cocok_kata(&low_chars, "memblokir", &["tidak"]) {
+    // T-79 (v1.4 fix16, dikoreksi fix29): "tidak" juga negator untuk
+    // pemblokir/memblokir SAJA — "tidak" di sini tidak menyentuh frasa
+    // verdict "TIDAK VALID": severity hanya membaca judul temuan, dan
+    // "tidak" berlaku hanya bila ia kata tepat sebelum pemblokir/
+    // memblokir (spasi/tab saja — lebih ketat dari "bukan").
+    if cocok_kata(&low_chars, "pemblokir", &["tidak"], lewati_tanda_baca_kecuali, lewati_tanda_baca_bukan)
+        || cocok_kata(&low_chars, "memblokir", &["tidak"], lewati_tanda_baca_kecuali, lewati_tanda_baca_bukan)
+    {
         "pemblokir"
-    } else if cocok_kata(&low_chars, "dokumen", &[]) {
+    } else if cocok_kata(&low_chars, "dokumen", &[], lewati_tanda_baca_kecuali, lewati_tanda_baca_bukan) {
         "dokumen"
-    } else if cocok_kata(&low_chars, "minor", &[]) {
+    } else if cocok_kata(&low_chars, "minor", &[], lewati_tanda_baca_kecuali, lewati_tanda_baca_bukan) {
         "minor"
     } else {
         "tidak-diketahui"
@@ -723,9 +787,14 @@ pub fn parse_verdict(
     let upper = py_upper(text);
     let upper_chars: Vec<char> = upper.chars().collect();
     // F-2 (v1.4 fix12a): batas kata + negasi (cerminan Python).
+    // M-1 (v1.4 fix30 + fix31, EGM merge-level fix29 + Opus #13 N-1):
+    // situs verdict memakai set lewati LAMA fix23 untuk KEDUA cek
+    // ("bukan" dan kata_kecuali) — "TIDAK"/"bukan" yang dipisah dari
+    // "VALID" oleh pemisah apa pun tetap mengecualikan/menegasi VALID
+    // (→ UNCLEAR, fail-closed, seperti e9ba550).
     let judge_verdict: Option<&'static str> = if cocok_tidak_valid(&upper_chars) {
         Some("TIDAK VALID")
-    } else if cocok_kata(&upper_chars, "VALID", &["tidak"]) {
+    } else if cocok_kata(&upper_chars, "VALID", &["tidak"], lewati_tanda_baca_verdict, lewati_tanda_baca_verdict) {
         Some("VALID")
     } else {
         None

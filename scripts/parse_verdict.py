@@ -149,28 +149,63 @@ def _normalisasi_baris_keputusan(ln):
     return s.strip()
 
 
-# F-2R (v1.4 fix22a): tanda baca yang dilewati saat memindai mundur
-# sebelum kata sebelumnya — "bukan" yang terpisah satu tanda baca dari
-# frasa target ("bukan \"TIDAK VALID\"", "bukan: TIDAK VALID") tetap
-# negator. Titik/./!/? SENGAJA tidak dilewati: itu batas kalimat,
-# negator tidak boleh menyeberanginya ("bukan. TIDAK VALID" = dua
-# kalimat; dikunci vektor vc61).
-# M-2 (v1.4 fix23b, EGM merge-level fix22): keluarga dash juga
-# dilewati — em-dash/dash-en tidak pernah menyambung kata, dan
-# hyphen-minus dilewati karena bukti: hanya kata "bukan"/"tidak" yang
-# memicu negasi, jadi kompon "bukan-VALID"/"TIDAK-VALID" tidak salah
-# dihitung — malah fail-closed (UNCLEAR, bukan VALID yang salah);
-# dikunci vektor vc65/vc68.
-_TANDA_BACA_LEWAT = " \t\"'()[]{}:;,\u201c\u201d\u2018\u2019\u2014\u2013-"
+# M-1 (v1.4 fix29, Opus #12): DUA aturan lewati-tanda-baca, bukan satu.
+# Aturan lama (F-2R fix22a + M-2 fix23b) memakai SATU set untuk "bukan"
+# DAN kata_kecuali ("tidak"/"TIDAK") — termasuk titik dua, koma, dan
+# keluarga dash. Akibatnya negator menyeberangi pemisah kalimat:
+# "Bukan — TIDAK VALID" dibaca ternegasi (judge VALID yang salah) dan
+# "Tidak — pemblokir" dibaca bukan pemblokir (severity hilang) — repro
+# Opus #12. Aturan baru, per saran Opus:
+#  - "bukan": hanya tanda PEMBUNGKUS (kutip + kurung) + spasi/tab.
+#    Titik dua/koma/titik koma/dash TIDAK dilewati — "bukan: TIDAK
+#    VALID", "bukan — TIDAK VALID" kini TIDAK ternegasi.
+#  - kata_kecuali ("tidak"/"TIDAK"): spasi/tab SAJA — negator harus
+#    kata yang tepat sebelum target tanpa pemisah apa pun.
+# M-1 (v1.4 fix30, EGM merge-level fix29): set lewati LAMA fix23
+# dipulihkan HANYA untuk cek kata_kecuali di SITUS VERDICT
+# (`_TANDA_BACA_LEWAT_VERDICT`, salinan persis `_TANDA_BACA_LEWAT`
+# push clone e9ba550 — diverifikasi dari disk). fix29 mempersempit
+# cek kata_kecuali menjadi spasi/tab di SEMUA situs, padahal saran
+# Opus (1) eksplisit hanya untuk `_severity` — di situs verdict,
+# "TIDAK" adalah kata pertama frasa verdict itu sendiri, jadi
+# "TIDAK — VALID" / "TIDAK: VALID" / "TIDAK (VALID)" harus tetap
+# mengecualikan VALID (→ UNCLEAR, fail-closed, seperti fix23).
+# `_severity` TETAP memakai spasi/tab (resep Opus, fail-closed).
+# M-1 (v1.4 fix31, Opus #13 N-1): set lewati LAMA fix23 dipulihkan
+# JUGA untuk cek "bukan" di SITUS VERDICT (`lewati_bukan` =
+# `_TANDA_BACA_LEWAT_VERDICT`). Arah aman bergantung target: target
+# TIDAK VALID/pemblokir → set SEMPIT (pembungkus + spasi/tab) aman,
+# target VALID → set LEBAR (lama fix23) aman — kalau negasi salah
+# dilewatkan, penolakan dihitung VALID (fail-open). Saran (2) Opus #12
+# dirumuskan untuk target TIDAK VALID; fix29 menerapkannya juga ke
+# target VALID sehingga arah aman terbalik. Situs lain tetap default.
+_TANDA_BACA_LEWAT_VERDICT = " \t\"'()[]{}:;,\u201c\u201d\u2018\u2019\u2014\u2013-"
+_TANDA_BACA_BUKAN = " \t\"'()[]{}“”‘’"
+_TANDA_BACA_KECUALI = " \t"
 
 
-def _kata_sebelumnya(teks, posisi):
-    """Kata terakhir sebelum posisi (spasi/tab + tanda baca pembuka/
-    penutup di ujung dibuang); None bila tidak ada kata. Pindai mundur
-    tanpa menyalin prefiks (teks verdict bisa sangat panjang — S3.6:
-    100 ribu temuan)."""
+def _hyphen_pengikat(teks, i):
+    """True bila teks[i-1] adalah hyphen-minus "-" yang mengikat kompon
+    (fix29b): karakter tepat sebelumnya (teks[i-2]) adalah karakter
+    kata (huruf/digit/underscore). "-" di antara dua karakter kata
+    adalah pengikat kompon ("bukan-VALID" = satu kata majemuk), bukan
+    pemisah kalimat — jadi pemindaian mundur BOLEH melewatinya.
+    "-" yang diapit spasi ("bukan - TIDAK VALID") atau di awal teks
+    BUKAN pengikat dan tetap memblokir. Em-dash U+2014 / en-dash
+    U+2013 BUKAN hyphen-minus dan tidak pernah dilewati — M-1 tidak
+    hidup kembali (repro vc69 memakai em-dash)."""
+    return i >= 2 and teks[i - 1] == "-" and (teks[i - 2].isalnum() or teks[i - 2] == "_")
+
+
+def _kata_sebelumnya(teks, posisi, lewati):
+    """Kata terakhir sebelum posisi (karakter di `lewati` di ujung
+    dibuang); None bila tidak ada kata. Pindai mundur tanpa menyalin
+    prefiks (teks verdict bisa sangat panjang — S3.6: 100 ribu temuan).
+    Aturan pengikat kompon (fix29b) berlaku untuk semua set lewati (tiga):
+    hyphen-minus "-" dilewati hanya bila mengikat kompon (lihat
+    `_hyphen_pengikat`); isi ketiga set TIDAK diubah."""
     i = posisi
-    while i > 0 and teks[i - 1] in _TANDA_BACA_LEWAT:
+    while i > 0 and (teks[i - 1] in lewati or _hyphen_pengikat(teks, i)):
         i -= 1
     j = i
     while j > 0 and (teks[j - 1].isalnum() or teks[j - 1] == "_"):
@@ -178,28 +213,55 @@ def _kata_sebelumnya(teks, posisi):
     return teks[j:i] or None
 
 
-def _frasa_tanpa_negasi(teks, pola, kata_kecuali=()):
+def _frasa_tanpa_negasi(teks, pola, kata_kecuali=(), lewati_kecuali=None, lewati_bukan=None):
     """True bila `pola` (regex) cocok di `teks` dengan setidaknya satu
-    kecocokan yang TIDAK ternegasi: kata tepat sebelumnya bukan "bukan"
-    dan bukan salah satu `kata_kecuali`. F-2 (v1.4 fix12a): substring
-    polos salah membaca "TIDAK VALIDASI" sebagai TIDAK VALID dan
-    "bukan pemblokir"/"bukan TIDAK VALID" sebagai pemblokir/verdict.
-    F-2R (v1.4 fix22a): "kata tepat sebelumnya" dihitung sesudah
-    tanda baca dilewati — "bukan \"TIDAK VALID\"" juga ternegasi.
-    M-2 (v1.4 fix23b): keluarga dash (`—`/`–`/`-`) juga dilewati —
-    "bukan — TIDAK VALID" juga ternegasi.
+    kecocokan yang TIDAK ternegasi. Dua aturan lewati-tanda-baca
+    (M-1, v1.4 fix29): "bukan" dicek sesudah tanda PEMBUNGKUS
+    (kutip/kurung) + spasi/tab dilewati; kata_kecuali dicek sesudah
+    spasi/tab SAJA — KECUALI di situs verdict, yang memakai set lama
+    fix23 untuk KEDUA cek (`lewati_bukan=lewati_kecuali=
+    _TANDA_BACA_LEWAT_VERDICT`, M-1 fix30 + fix31): di sana "TIDAK"
+    adalah kata pertama frasa verdict itu sendiri, jadi "TIDAK —
+    VALID" / "TIDAK: VALID" / "TIDAK (VALID)" tetap mengecualikan
+    VALID dan "bukan — VALID" / "bukan: VALID" tetap ternegasi
+    (→ UNCLEAR, fail-closed). Arah aman bergantung target: target
+    TIDAK VALID/pemblokir → set sempit, target VALID → set lebar
+    (set lama fix23). Aturan pengikat
+    kompon (fix29b): hyphen-minus "-" dilewati bila mengikat kompon
+    (karakter kata tepat sebelumnya) — "bukan-VALID" tetap ternegasi,
+    "TIDAK-VALID" tetap dikecualikan; "-" ber-spasi / em-dash /
+    en-dash tetap memblokir. F-2 (v1.4 fix12a): substring polos salah membaca
+    "TIDAK VALIDASI" sebagai TIDAK VALID dan "bukan pemblokir"/
+    "bukan TIDAK VALID" sebagai pemblokir/verdict. F-2R (v1.4 fix22a):
+    "kata tepat sebelumnya" dihitung sesudah tanda baca dilewati —
+    "bukan \"TIDAK VALID\"" juga ternegasi. M-2 (v1.4 fix23b):
+    keluarga dash (`—`/`–`/`-`) JUGA dilewati — DIBATALKAN fix29 (untuk target TIDAK VALID/pemblokir; untuk target VALID dipulihkan fix31):
+    "bukan — TIDAK VALID" kini TIDAK ternegasi (repro Opus #12).
     Hanya "bukan" yang diperlakukan sebagai negator secara default
     (bukan "tidak": "tidak" adalah bagian dari frasa verdict itu
     sendiri — "TIDAK VALID" — dan memperlakukannya sebagai negator
     butuh kajian lebih luas; varian yang dilaporkan stress test
-    semuanya memakai "bukan"). T-79 (v1.4 fix16): "tidak" MENJADI
-    negator bila dilewatkan eksplisit lewat `kata_kecuali` — hanya
-    dipakai _severity untuk pemblokir/memblokir, yang hanya membaca
-    judul temuan (bukan frasa verdict)."""
+    semuanya memakai "bukan"). T-79 (v1.4 fix16, dikoreksi fix29):
+    "tidak" MENJADI negator bila dilewatkan eksplisit lewat
+    `kata_kecuali` — sebagai negator hanya dipakai _severity untuk
+    pemblokir/memblokir, yang hanya membaca judul temuan (bukan frasa
+    verdict) — dan hanya bila "tidak" adalah kata yang TEPAT sebelum
+    target (spasi/tab saja; "tidak — pemblokir" TIDAK dinegasikan).
+    Di situs verdict, `kata_kecuali` yang sama ("TIDAK") dipakai sebagai
+    PENGECUALI VALID, bukan negator: "TIDAK — VALID" / "TIDAK: VALID"
+    tetap mengecualikan VALID (→ UNCLEAR)."""
+    if lewati_kecuali is None:
+        lewati_kecuali = _TANDA_BACA_KECUALI
+    if lewati_bukan is None:
+        lewati_bukan = _TANDA_BACA_BUKAN
     for m in re.finditer(pola, teks):
-        kata = _kata_sebelumnya(teks, m.start())
-        if kata is not None and kata.upper() in ("BUKAN",) + tuple(kata_kecuali):
+        kata = _kata_sebelumnya(teks, m.start(), lewati_bukan)
+        if kata is not None and kata.upper() == "BUKAN":
             continue
+        if kata_kecuali:
+            kata_k = _kata_sebelumnya(teks, m.start(), lewati_kecuali)
+            if kata_k is not None and kata_k.upper() in tuple(kata_kecuali):
+                continue
         return True
     return False
 
@@ -217,9 +279,10 @@ def _severity(title):
     # T-79 (v1.4 fix16): "tidak" juga negator untuk pemblokir/memblokir
     # SAJA (judul temuan) — "tidak memblokir rilis" bukan pemblokir.
     # "tidak" di sini TIDAK menyentuh frasa verdict "TIDAK VALID":
-    # _severity hanya membaca judul temuan, dan negator berlaku hanya
-    # bila "tidak" adalah kata TEPAT SEBELUM pemblokir/memblokir
-    # (sama ketatnya dengan "bukan").
+    # _severity hanya membaca judul temuan, dan "tidak" berlaku hanya
+    # bila ia kata TEPAT SEBELUM pemblokir/memblokir (spasi/tab saja,
+    # M-1 fix29 — LEBIH ketat dari "bukan" yang masih boleh
+    # menyeberangi kutip/kurung; "tidak — pemblokir" TIDAK dinegasikan).
     if _frasa_tanpa_negasi(low, r"\bpemblokir\b", ("TIDAK",)) or _frasa_tanpa_negasi(low, r"\bmemblokir\b", ("TIDAK",)):
         return "pemblokir"
     if _frasa_tanpa_negasi(low, r"\bdokumen\b"):
@@ -236,7 +299,13 @@ def parse_verdict(text, packet_text=None, rubric_hash=None, criteria_ids=None):
     # "TIDAK" mengecualikannya).
     if _frasa_tanpa_negasi(upper, r"\bTIDAK[ \t]+VALID\b"):
         judge_verdict = "TIDAK VALID"
-    elif _frasa_tanpa_negasi(upper, r"\bVALID\b", kata_kecuali=("TIDAK",)):
+    # M-1 (v1.4 fix30 + fix31, EGM merge-level fix29 + Opus #13 N-1):
+    # situs verdict memakai set lewati LAMA fix23 untuk KEDUA cek
+    # ("bukan" dan kata_kecuali) — "TIDAK"/"bukan" yang dipisah dari
+    # "VALID" oleh pemisah apa pun tetap mengecualikan/menegasi VALID
+    # (→ UNCLEAR, fail-closed, seperti e9ba550). Situs severity tetap
+    # set sempit (default).
+    elif _frasa_tanpa_negasi(upper, r"\bVALID\b", kata_kecuali=("TIDAK",), lewati_kecuali=_TANDA_BACA_LEWAT_VERDICT, lewati_bukan=_TANDA_BACA_LEWAT_VERDICT):
         judge_verdict = "VALID"
     else:
         judge_verdict = None
@@ -570,8 +639,11 @@ def self_test():
     assert vc55["judge_verdict"] == "VALID" and vc55["verdict"] == "VALID", vc55
     vc56 = parse_verdict("Putusan: bukan (TIDAK VALID), melainkan VALID.")
     assert vc56["judge_verdict"] == "VALID" and vc56["verdict"] == "VALID", vc56
+    # M-1 (v1.4 fix29): titik dua BUKAN pembungkus — "bukan: TIDAK
+    # VALID" tidak lagi ternegasi (dulu VALID/VALID, kini TIDAK VALID
+    # tanpa pemblokir -> UNCLEAR).
     vc57 = parse_verdict("Putusan: bukan: TIDAK VALID, melainkan VALID.")
-    assert vc57["judge_verdict"] == "VALID" and vc57["verdict"] == "VALID", vc57
+    assert vc57["judge_verdict"] == "TIDAK VALID" and vc57["verdict"] == "UNCLEAR", vc57
     # Kutip tipografis (sejenis kutip ASCII) juga dilewati.
     vc58 = parse_verdict("Putusan: bukan \u201cTIDAK VALID\u201d, melainkan VALID.")
     assert vc58["judge_verdict"] == "VALID" and vc58["verdict"] == "VALID", vc58
@@ -586,35 +658,87 @@ def self_test():
     vc61 = parse_verdict("Putusan: bukan. TIDAK VALID.")
     assert vc61["judge_verdict"] == "TIDAK VALID" and vc61["verdict"] == "UNCLEAR", vc61
     # M-2 (v1.4 fix23b, EGM merge-level fix22): keluarga dash juga
-    # dilewati saat memindai mundur — "bukan" yang terpisah satu dash
-    # dari frasa target tetap negator, di Python dan Rust (paritas
-    # diikat diff_test vektor 46-52). Em-dash/en-dash tidak pernah
-    # menyambung kata; hyphen-minus dilewati karena bukti: hanya kata
-    # "bukan"/"tidak" yang memicu negasi, jadi kompon "bukan-VALID"
-    # tidak salah dihitung — malah fail-closed (UNCLEAR).
+    # dilewati saat memindai mundur — DIBATALKAN fix29 (M-1 Opus #12):
+    # dash adalah pemisah kalimat, bukan pembungkus — "bukan" yang
+    # terpisah satu dash dari frasa target TIDAK lagi negator (target TIDAK VALID), di
+    # Python dan Rust (paritas diikat diff_test vektor 46-52).
     vc62 = parse_verdict("Putusan: bukan — TIDAK VALID, melainkan VALID.")
-    assert vc62["judge_verdict"] == "VALID" and vc62["verdict"] == "VALID", vc62
+    assert vc62["judge_verdict"] == "TIDAK VALID" and vc62["verdict"] == "UNCLEAR", vc62
     vc63 = parse_verdict("Putusan: bukan – TIDAK VALID, melainkan VALID.")
-    assert vc63["judge_verdict"] == "VALID" and vc63["verdict"] == "VALID", vc63
+    assert vc63["judge_verdict"] == "TIDAK VALID" and vc63["verdict"] == "UNCLEAR", vc63
     vc64 = parse_verdict("Putusan: bukan - TIDAK VALID, melainkan VALID.")
-    assert vc64["judge_verdict"] == "VALID" and vc64["verdict"] == "VALID", vc64
-    # Kontrol kompon: "bukan-VALID" (tanpa spasi) — "VALID" ternegasi
-    # oleh "bukan", tapi tidak ada verdict lain, jadi UNCLEAR
-    # (fail-closed; teksnya memang menyatakan "tidak valid", jadi
-    # VALID akan salah).
+    assert vc64["judge_verdict"] == "TIDAK VALID" and vc64["verdict"] == "UNCLEAR", vc64
+    # Kontrol kompon (fix29b): "bukan-VALID" (tanpa spasi) — hyphen
+    # adalah PENGIKAT kompon (karakter kata "n" tepat sebelum "-"),
+    # jadi "bukan" tetap negator: judge None -> UNCLEAR (kembali
+    # fail-closed seperti fix23; klaim fix29 bahwa kompon dibaca VALID
+    # dibatalkan — harness dirancang menangani teks judge berantakan).
     vc65 = parse_verdict("Putusan: bukan-VALID.")
     assert vc65["judge_verdict"] is None and vc65["verdict"] == "UNCLEAR", vc65
-    # Kontrol severity: "bukan — pemblokir" dan kompon "bukan-pemblokir"
-    # bukan pemblokir.
+    # Kontrol severity: "bukan — pemblokir" tetap DIHITUNG sebagai
+    # pemblokir (em-dash pemisah, bukan pengikat); kompon
+    # "bukan-pemblokir" tetap TERNEGASI (hyphen pengikat) — severity
+    # tidak-diketahui, dan tanpa pemblokir verdict jatuh UNCLEAR.
     vc66 = parse_verdict("Putusan: TIDAK VALID.\nT1 — bukan — pemblokir: data hilang.")
-    assert vc66["findings"][0]["severity"] == "tidak-diketahui", vc66
+    assert vc66["findings"][0]["severity"] == "pemblokir", vc66
+    assert vc66["verdict"] == "TIDAK VALID", vc66
     vc67 = parse_verdict("Putusan: TIDAK VALID.\nT1 — bukan-pemblokir: data hilang.")
     assert vc67["findings"][0]["severity"] == "tidak-diketahui", vc67
-    # Kontrol kompon: "TIDAK-VALID" — "VALID" dikecualikan oleh "TIDAK"
-    # (kata_kecuali), jadi tidak ada verdict -> UNCLEAR (fail-closed;
-    # sebelumnya, tanpa dash dilewati, ini salah dibaca VALID).
+    assert vc67["verdict"] == "UNCLEAR", vc67
+    # Kontrol kompon (fix29b): "TIDAK-VALID" — hyphen pengikat
+    # (karakter kata "K" tepat sebelum "-"), jadi "VALID" tetap
+    # dikecualikan oleh "TIDAK" lewat kata_kecuali: judge None ->
+    # UNCLEAR (kembali fail-closed seperti fix23).
     vc68 = parse_verdict("Putusan: TIDAK-VALID.")
     assert vc68["judge_verdict"] is None and vc68["verdict"] == "UNCLEAR", vc68
+    # M-1 (v1.4 fix29, Opus #12): repro verbatim — sebelum perbaikan
+    # verdict VALID (salah): "Bukan — TIDAK VALID" ternegasi lintas
+    # em-dash dan "Tidak — pemblokir" ternegasi lintas em-dash.
+    # Sesudah perbaikan: "TIDAK VALID" berdiri (judge TIDAK VALID)
+    # dan "pemblokir" terhitung -> verdict TIDAK VALID.
+    vc69 = parse_verdict("Putusan: Apakah ini VALID? Bukan \u2014 TIDAK VALID.\nT1 \u2014 Apakah lolos? Tidak \u2014 pemblokir: angka salah.")
+    assert vc69["judge_verdict"] == "TIDAK VALID" and vc69["verdict"] == "TIDAK VALID", vc69
+    assert vc69["findings"][0]["severity"] == "pemblokir", vc69
+    # Kontrol repro: hanya baris T1 (tanpa frasa pemblokir) +
+    # "Putusan: TIDAK VALID." -> UNCLEAR, tetap fail-closed.
+    vc70 = parse_verdict("T1 \u2014 Apakah lolos?\nPutusan: TIDAK VALID.")
+    assert vc70["judge_verdict"] == "TIDAK VALID" and vc70["verdict"] == "UNCLEAR", vc70
+    # M-1 (v1.4 fix30, EGM merge-level fix29): "TIDAK" + pemisah +
+    # "VALID" di situs verdict tetap mengecualikan VALID (set lewati
+    # LAMA fix23 untuk cek kata_kecuali) — judge None -> UNCLEAR
+    # (fail-closed, seperti e9ba550; fix29 sempat membaca VALID).
+    vc71 = parse_verdict("Putusan: TIDAK \u2014 VALID.")
+    assert vc71["judge_verdict"] is None and vc71["verdict"] == "UNCLEAR", vc71
+    vc72 = parse_verdict("Putusan: TIDAK \u2013 VALID.")
+    assert vc72["judge_verdict"] is None and vc72["verdict"] == "UNCLEAR", vc72
+    vc73 = parse_verdict("Putusan: TIDAK - VALID.")
+    assert vc73["judge_verdict"] is None and vc73["verdict"] == "UNCLEAR", vc73
+    vc74 = parse_verdict("Putusan: TIDAK\u2014VALID.")
+    assert vc74["judge_verdict"] is None and vc74["verdict"] == "UNCLEAR", vc74
+    vc75 = parse_verdict("Putusan: TIDAK: VALID.")
+    assert vc75["judge_verdict"] is None and vc75["verdict"] == "UNCLEAR", vc75
+    vc76 = parse_verdict("Putusan: TIDAK, VALID.")
+    assert vc76["judge_verdict"] is None and vc76["verdict"] == "UNCLEAR", vc76
+    vc77 = parse_verdict("Putusan: TIDAK (VALID).")
+    assert vc77["judge_verdict"] is None and vc77["verdict"] == "UNCLEAR", vc77
+    vc78 = parse_verdict("Putusan: TIDAK; VALID.")
+    assert vc78["judge_verdict"] is None and vc78["verdict"] == "UNCLEAR", vc78
+    # M-1 (v1.4 fix31, Opus #13 N-1): "bukan" + pemisah + "VALID" di
+    # situs verdict tetap ternegasi (set lewati LAMA fix23 untuk cek
+    # "bukan" juga) — judge None -> UNCLEAR (fail-closed, seperti
+    # e9ba550; merged fix30 sempat membaca VALID).
+    vc79 = parse_verdict("Putusan: bukan \u2014 VALID.")
+    assert vc79["judge_verdict"] is None and vc79["verdict"] == "UNCLEAR", vc79
+    vc80 = parse_verdict("Putusan: bukan: VALID.")
+    assert vc80["judge_verdict"] is None and vc80["verdict"] == "UNCLEAR", vc80
+    vc81 = parse_verdict("Putusan: bukan, VALID.")
+    assert vc81["judge_verdict"] is None and vc81["verdict"] == "UNCLEAR", vc81
+    vc82 = parse_verdict("Putusan: bukan; VALID.")
+    assert vc82["judge_verdict"] is None and vc82["verdict"] == "UNCLEAR", vc82
+    vc83 = parse_verdict("Putusan: bukan \u2013 VALID.")
+    assert vc83["judge_verdict"] is None and vc83["verdict"] == "UNCLEAR", vc83
+    vc84 = parse_verdict("Putusan: bukan - VALID.")
+    assert vc84["judge_verdict"] is None and vc84["verdict"] == "UNCLEAR", vc84
     # Batas kata severity: "pemblokiran" bukan "pemblokir".
     vc28 = parse_verdict("Putusan: VALID.\nT1 — Pemblokiran data tidak lengkap.")
     assert vc28["findings"][0]["severity"] == "tidak-diketahui", vc28

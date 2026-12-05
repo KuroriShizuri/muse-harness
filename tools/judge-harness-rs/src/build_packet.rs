@@ -82,7 +82,10 @@ fn normalize_path_like_pathlib(path: &str) -> String {
 
 fn read_text_strict(path: &str) -> Result<String, String> {
     // Normalisasi hanya untuk operasi baca; pesan galat tetap memakai
-    // path ASLI (seperti Python: OSError membawa string yang diberikan).
+    // path ASLI — beda dari Python: str(Path("x/")) adalah "x", jadi
+    // OSError Python membawa path yang sudah dinormalisasi (M-1 fix29,
+    // catatan Opus #12). Selisih teks galat ini tercakup divergensi
+    // no. 3 yang terdokumentasi (kontrak CLI hanya stage+exit code).
     let norm = normalize_path_like_pathlib(path);
     let bytes = std::fs::read(&norm).map_err(|e| format!("tidak bisa membaca {}: {}", path, e))?;
     String::from_utf8(bytes).map_err(|_| format!("{} bukan UTF-8 valid", path))
