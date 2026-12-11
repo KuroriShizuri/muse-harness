@@ -197,7 +197,9 @@ Aturan wajib:
   adalah penyimpangan isi inti dari spesifikasi: kriteria kebenaran
   isi (K-CODE-01) PEMBLOKIR, bukan K-DOC/K-DATA. Dokumen yang
   melebihkan cakupan padahal data/kode benar adalah K-DOC-01
-  DOKUMEN, bukan PEMBLOKIR.
+  DOKUMEN, bukan PEMBLOKIR. Selisih angka antara klaim dokumen
+  dan isi berkas, selama isi berkasnya sendiri konsisten, juga
+  K-DOC-01 DOKUMEN, bukan K-DATA-01.
 - Identifier yang tidak konsisten antarberkas (mis. JA-TL-5 vs
   JA-TL-05) merusak rujukan silang secara diam-diam: K-DATA-01
   PEMBLOKIR, bukan DOKUMEN.
