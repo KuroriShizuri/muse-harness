@@ -2222,6 +2222,65 @@ def print_targeted_instructions(need, prompt_files, verification_ids):
 
 
 def self_test():
+    # Percepatan baterai (profil 2026-12-11 usulan 1): snapshot
+    # Konoha in-process di-stub deterministik — tiap run_flow asli
+    # memanggil subprocess Node `konoha savings` sebelum+sesudah
+    # (~0,5-1 dtk x puluhan vektor = dominan 77-129 dtk self-test),
+    # padahal vektor run_flow menguji logika alur, bukan CLI Node.
+    # Integrasi CLI live tetap dibuktikan vektor subprocess CLI
+    # ber-_env_asli di badan uji (T-54 menunggu-verdict + F-5 S4.7
+    # verdict penuh, yang terakhir sekaligus mengasersi field
+    # Konoha live di baris log) + V7 konoha_usage.
+    # Stub dan CLI palsu berperilaku sama persis: mulai 1000, naik
+    # 1 panggilan per snapshot, today_tokens = calls * 100, jadi
+    # delta before/after = 1 dan field log identik di kedua jalur.
+    # Jumlah check tidak berubah (257).
+    # Stub/env dipulihkan eksplisit di finally — bukan atexit —
+    # supaya pemanggil in-process (mis. baterai gabungan) tidak
+    # mewarisi stub sesudah self_test kembali/gagal.
+    import os
+    import tempfile
+    _snapshot_asli = globals()["_konoha_snapshot"]
+    _stub_state = {"calls": 1000}
+
+    def _snapshot_stub():
+        _stub_state["calls"] += 1
+        return ({"today_calls": _stub_state["calls"],
+                 "today_tokens": _stub_state["calls"] * 100}, None)
+
+    _env_asli = dict(os.environ)
+    _fake_cli = tempfile.NamedTemporaryFile(
+        "w", suffix="-konoha-palsu", delete=False, encoding="utf-8")
+    # CLI palsu stateful: penghitung di berkas "<cli>.count" naik 1
+    # tiap pemanggilan, cerminan _snapshot_stub di atas.
+    _fake_cli.write(
+        "#!/bin/sh\n"
+        "c=\"$0.count\"\n"
+        "n=1000; [ -f \"$c\" ] && n=$(cat \"$c\")\n"
+        "n=$((n + 1)); printf '%s' \"$n\" > \"$c\"\n"
+        "printf 'Today: %s calls ~%s.%sk tokens 100%%\\n' "
+        "\"$n\" $((n / 10)) $((n % 10))\n"
+        "printf 'Last 7 Days: %s calls ~%s.%sk tokens 100%%\\n' "
+        "\"$n\" $((n / 10)) $((n % 10))\n"
+        "printf 'All Time: %s calls ~%s.%sk tokens 100%%\\n' "
+        "\"$n\" $((n / 10)) $((n % 10))\n")
+    _fake_cli.close()
+    os.chmod(_fake_cli.name, 0o755)
+    globals()["_konoha_snapshot"] = _snapshot_stub
+    os.environ["KONOHA_CLI"] = _fake_cli.name
+    try:
+        return _self_test_body(_env_asli)
+    finally:
+        globals()["_konoha_snapshot"] = _snapshot_asli
+        if "KONOHA_CLI" in _env_asli:
+            os.environ["KONOHA_CLI"] = _env_asli["KONOHA_CLI"]
+        else:
+            os.environ.pop("KONOHA_CLI", None)
+        Path(_fake_cli.name).unlink(missing_ok=True)
+        Path(_fake_cli.name + ".count").unlink(missing_ok=True)
+
+
+def _self_test_body(_env_asli):
     import tempfile
     checks = []
 
@@ -3173,7 +3232,8 @@ def self_test():
                              "--preflight", str(pf_good),
                              "--packet-out", str(pkt54),
                              "--log", str(log54a)],
-                            capture_output=True, text=True, cwd=d)
+                            capture_output=True, text=True, cwd=d,
+                            env=_env_asli)  # integrasi snapshot live 1/2
         check("T-54 menunggu-verdict -> exit 3 + stderr 'stage=menunggu-verdict' + tanpa menulis baris log baru",
               pr.returncode == 3 and "stage=menunggu-verdict" in pr.stderr
               and not log54a.exists())
@@ -3338,9 +3398,34 @@ def self_test():
                              "--packet-out", str(Path(d) / "paket-s47.txt"),
                              "--verdict-file", str(vf_s47),
                              "--log", str(blocker / "log.jsonl")],
-                            capture_output=True, text=True, cwd=d)
+                            capture_output=True, text=True, cwd=d,
+                            env=_env_asli)  # integrasi snapshot live 2/2
+        # Vektor integrasi Konoha live (check yang sama, total tetap
+        # 257): verdict penuh yang sama dengan log sah + env asli
+        # harus mencatat field Konoha live — calls/tokens int >= 0,
+        # delta int >= 0, error None. Ini bukti snapshot Node asli
+        # mengalir sampai baris log, bukan hanya stub/CLI palsu.
+        log_live = Path(d) / "log-konoha-live.jsonl"
+        pr_live = subprocess.run(
+            [sys.executable, script_path, str(spec),
+             "--preflight", str(pf_good), "--backend", "manual",
+             "--packet-out", str(Path(d) / "paket-konoha-live.txt"),
+             "--verdict-file", str(vf_s47),
+             "--log", str(log_live)],
+            capture_output=True, text=True, cwd=d, env=_env_asli)
+        _rec_live = read_log(log_live)[-1] if log_live.exists() else {}
         check('assert: pr.returncode == 3 and "stage=konfig" in pr.stderr \\ and "Traceback" n', pr.returncode == 3 and "stage=konfig" in pr.stderr \
-            and "Traceback" not in pr.stderr, (pr.returncode, pr.stderr[-300:]))
+            and "Traceback" not in pr.stderr
+            and pr_live.returncode == 0
+            and isinstance(_rec_live.get("konoha_today_calls"), int)
+            and _rec_live["konoha_today_calls"] >= 0
+            and isinstance(_rec_live.get("konoha_today_tokens"), int)
+            and _rec_live["konoha_today_tokens"] >= 0
+            and isinstance(_rec_live.get("konoha_calls_delta"), int)
+            and _rec_live["konoha_calls_delta"] >= 0
+            and _rec_live.get("konoha_error") is None,
+            (pr.returncode, pr.stderr[-300:], pr_live.returncode,
+             pr_live.stderr[-300:], _rec_live))
         # T-83 (v1.4 fix19): KeyError dari bug harness (mock) -> exit 3
         # stage=harness-bug, traceback ke stderr, tanpa menulis baris log baru.
         # (Dulu assert telanjang demi hitungan 177; diubah ke
