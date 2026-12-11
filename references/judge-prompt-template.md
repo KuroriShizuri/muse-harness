@@ -199,7 +199,10 @@ Aturan wajib:
   perubahan paket memperparah atau bergantung padanya. Contoh:
   fungsi konteks yang tidak diubah memberi hasil negatif untuk
   masukan di luar domain yang tidak dinyatakan kontraknya bukan
-  PEMBLOKIR paket ini.
+  PEMBLOKIR paket ini. Sebaliknya pemanggil baru yang dapat
+  menghasilkan masukan tepi itu dari masukan normal wajib
+  menangani atau menyatakan kontraknya; crash keras tidak
+  otomatis membebaskan.
 - Satu masalah, satu temuan. Jika satu akar masalah muncul di beberapa
   CHG, buat satu temuan dengan beberapa observasi_ids.
 - Contoh atau isi ajar yang dinyatakan benar/natural padahal salah
