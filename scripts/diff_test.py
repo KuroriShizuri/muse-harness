@@ -6,7 +6,8 @@ stdout + stderr + exit code. Semua perbandingan harus IDENTIK (0 beda).
 
 Cakupan:
   preflight:        35 masukan
-  build-packet:      9 spec
+  build-packet:      25 spec (13 terima byte-identik + 12 tolak
+                     dua sisi, gerbang penanda per-field fix4)
   raw-json:          25 literal mentah (paritas json.loads vs parser Rust)
   parse-verdict:     68 vektor (termasuk conflict_decision non-null)
   score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
@@ -309,7 +310,136 @@ def build_packet_specs(tmp):
         "battery_file": str(battery) + "/.",
         "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
     }))
+    # 10-11. M-11 fix4 + EGM-B-1 fix4-b2: penanda [DARI-RINGKASAN]
+    # di field naratif/kutipan (context/sections/questions) bukan
+    # klaim bukti — Python dan Rust HARUS sama-sama membangun
+    # paketnya (dulu Python ValueError, Rust membangun: paritas rusak
+    # untuk kelas masukan ini tanpa satu pun vektor yang memuatnya).
+    # /10 repro Opus verbatim (context); /11 irisan berkas yang
+    # memuat penanda itu secara literal (kasus "paket berisi diff
+    # repo ini sendiri") + battery/evidence bersih di sampingnya.
+    # Arah sebaliknya (penanda di field bukti DITOLAK kedua sisi)
+    # dikunci build_packet_reject_specs /12-/23.
+    marker_doc = tmp / "marker.md"
+    marker_doc.write_text("baris biasa\n[DARI-RINGKASAN] di dalam berkas\n",
+                          encoding="utf-8")
+    specs.append(("build-packet/10-marker-context", {
+        "title": "T",
+        "context": ["[DARI-RINGKASAN] tidak boleh dipakai sebagai bukti"],
+    }))
+    specs.append(("build-packet/11-marker-iris-sections", {
+        "title": "T",
+        "battery": ["angka 7"],
+        "evidence": [{"id": "EV-01", "jenis": "angka", "sumber": "run",
+                      "isi": "angka 7 dari run langsung"}],
+        "sections": [{"file": str(marker_doc), "heading": "## KUTIPAN"}],
+        "questions": ["apakah [DARI-RINGKASAN] di atas klaim bukti?"],
+    }))
+    # 24-25. EGM-B2-1/B2-2 fix4-b3, arah TERIMA yang dikunci:
+    # penanda di conflicts/open_items lolos (dirender sebagai
+    # konflik terbuka yang harus diputus judge, bukan bukti) dan
+    # varian ternormalisasi di context (naratif) lolos. Arah tolak
+    # (change_test_map + varian di field bukti) dikunci
+    # build_packet_reject_specs /16-/23.
+    specs.append(("build-packet/24-marker-konflik-terbuka", {
+        "title": "T",
+        "conflicts": [{"id": "C1", "title": "P vs Q",
+                       "sources": ["177 [DARI-RINGKASAN]", "B"],
+                       "note": "catatan [DARI-RINGKASAN]"}],
+        "open_items": ["177 [DARI-RINGKASAN] — putuskan"],
+    }))
+    specs.append(("build-packet/25-marker-varian-context", {
+        "title": "T",
+        "context": ["konteks [dari-ringkasan] naratif",
+                    "konteks [DARI-\u200bRINGKASAN] naratif"],
+    }))
     return specs
+
+
+def build_packet_reject_specs(tmp):
+    """EGM-B-1 fix4-b2 + EGM-B2-1/B2-2 fix4-b3: penanda
+    [DARI-RINGKASAN] (termasuk varian case/zero-width/fullwidth) di
+    field BUKTI (battery, battery_file, evidence isi/sumber,
+    change_test_map change/tests/note) harus DITOLAK
+    Python DAN Rust. Perbandingan seperti raw-json: kedua sisi tolak
+    = OK (stderr beda by design — traceback ValueError Python vs
+    `galat:` satu baris Rust, asimetri presentasi galat yang sudah
+    ada); satu sisi terima = divergensi validitas."""
+    marker_battery = tmp / "battery-marker.txt"
+    marker_battery.write_text(
+        "run_judge: 177 pemeriksaan [DARI-RINGKASAN]\n", encoding="utf-8")
+    return [
+        ("build-packet/12-marker-battery-tolak", {
+            "title": "T",
+            "battery": ["run_judge: 177 pemeriksaan [DARI-RINGKASAN]"],
+        }),
+        ("build-packet/13-marker-battery-file-tolak", {
+            "title": "T",
+            "battery_file": str(marker_battery),
+        }),
+        ("build-packet/14-marker-evidence-isi-tolak", {
+            "title": "T",
+            "evidence": [{"id": "EV-01", "jenis": "angka",
+                          "sumber": "ringkasan operator",
+                          "isi": "run_judge: 177 [DARI-RINGKASAN]"}],
+        }),
+        ("build-packet/15-marker-evidence-sumber-tolak", {
+            "title": "T",
+            "evidence": [{"id": "EV-01", "jenis": "angka",
+                          "sumber": "[DARI-RINGKASAN] operator",
+                          "isi": "run_judge: 177 pemeriksaan"}],
+        }),
+        # EGM-B2-1 fix4-b3: penanda di change_test_map
+        # change/tests/note ditolak kedua sisi (seksi bukti
+        # cakupan tes, kelas sama dengan battery/evidence).
+        ("build-packet/16-marker-ctm-tests-tolak", {
+            "title": "T",
+            "change_test_map": [
+                {"change": "CHG-01",
+                 "tests": ["run_judge 177 lolos [DARI-RINGKASAN]"]}],
+        }),
+        ("build-packet/17-marker-ctm-note-tolak", {
+            "title": "T",
+            "change_test_map": [
+                {"change": "CHG-01", "tests": ["t"],
+                 "note": "177 lolos [DARI-RINGKASAN]"}],
+        }),
+        ("build-packet/18-marker-ctm-change-tolak", {
+            "title": "T",
+            "change_test_map": [
+                {"change": "CHG-01 [DARI-RINGKASAN]",
+                 "tests": ["t"]}],
+        }),
+        # EGM-B2-2 fix4-b3: varian case/zero-width/fullwidth
+        # penanda ditolak kedua sisi di field bukti (pencocokan
+        # ternormalisasi harus cerminan persis).
+        ("build-packet/19-marker-battery-lowercase-tolak", {
+            "title": "T",
+            "battery": ["177 [dari-ringkasan]"],
+        }),
+        ("build-packet/20-marker-battery-zerowidth-tolak", {
+            "title": "T",
+            "battery": ["177 [DARI-\u200bRINGKASAN]"],
+        }),
+        ("build-packet/21-marker-battery-fullwidth-tolak", {
+            "title": "T",
+            "battery": ["177 \uff3bDARI-RINGKASAN\uff3d"],
+        }),
+        ("build-packet/22-marker-evidence-isi-lowercase-tolak", {
+            "title": "T",
+            "evidence": [{"id": "EV-01", "jenis": "angka",
+                          "sumber": "run",
+                          "isi": "177 [Dari-Ringkasan]"}],
+        }),
+        ("build-packet/23-marker-ctm-tests-fullwidth-tolak", {
+            "title": "T",
+            "change_test_map": [
+                {"change": "CHG-01",
+                 "tests": ["177 lolos \uff3b\uff24\uff21\uff32\uff29"
+                           "-\uff32\uff29\uff2e\uff27\uff2b\uff21"
+                           "\uff33\uff21\uff2e\uff3d"]}],
+        }),
+    ]
 
 
 def raw_json_cases():
@@ -720,12 +850,25 @@ def main():
             check(name, [PY, str(HERE / "preflight.py"), str(f)],
                   [str(RUST_BIN), "preflight", str(f)])
 
-        print("== build-packet (9) ==")
+        print("== build-packet (25: 13 terima + 12 tolak) ==")
         for name, spec in build_packet_specs(tmp):
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
             check(name, [PY, str(HERE / "build_packet.py"), str(f)],
                   [str(RUST_BIN), "build-packet", str(f)])
+        for name, spec in build_packet_reject_specs(tmp):
+            f = tmp / (name.replace("/", "_") + ".json")
+            f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+            py_rc, _py_out, _ = run([PY, str(HERE / "build_packet.py"),
+                                     str(f)])
+            rs_rc, _rs_out, _ = run([str(RUST_BIN), "build-packet",
+                                     str(f)])
+            same = py_rc != 0 and rs_rc != 0
+            detail = ("" if same else
+                      f"validitas beda (py exit {py_rc} vs rs exit {rs_rc})")
+            RESULTS.append((name, same, detail))
+            print(f"  [{'OK' if same else 'BEDA'}] {name}"
+                  + ("" if same else f" — {detail}"))
 
         print("== raw-json (25) ==")
         for name, tok in raw_json_cases():

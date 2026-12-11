@@ -41,11 +41,30 @@ Tiga hal, semuanya membaca runs/runs.jsonl (tidak pernah mengubahnya):
    runs/overrides.jsonl kanonis. Bila --log juga tidak diberikan
    (log kanonis), dipakai default lama runs/overrides.jsonl. --overrides
    yang diberikan eksplisit selalu menang.
+4. Skor kepercayaan agen (§17.6, KERANGKA Q6 ronde 8 — ambang DITUNDA):
+   `monitor.py --agent` membaca runs/agent_claims.jsonl (jejak TERPISAH
+   dari laju verdict judge): presisi = BERTAHAN / (BERTAHAN + DIBANTAH)
+   atas 20 klaim yang paling akhir DITUTUP (urut ditutup_ts — D-8 fix4:
+   urutan berkas adalah urutan tambah, bukan urutan penutupan) +
+   batas bawah Wilson 95%, celah = CELAH_CAKUPAN dalam 20 klaim yang
+   paling akhir ditutup itu / jumlah klaim dalam jendela 20 itu.
+   TIDAK_TERUJI tidak masuk penyebut.
+   `monitor.py --agent-add` mencatat klaim baru (cakupan wajib diisi);
+   `--agent-close` menutup klaim (ditulis EGM/parent, bukan agen
+   pembuat klaim). Ambang 0,80 / 20 klaim BELUM ditetapkan — butuh
+   riwayat klaim (pengisian ulang manual 29 Nov); laporan menghitung +
+   melaporkan, bukan menegakkan gerbang.
 
 Penggunaan:
   python3 monitor.py [--log runs/runs.jsonl] [--json]
   python3 monitor.py --override --run-id <id-atau-ts> --new-verdict VALID \\
       --reason "terlalu keras: ..." --who "nama" [--old-verdict "TIDAK VALID"]
+  python3 monitor.py --agent [--claims runs/agent_claims.jsonl] [--json]
+  python3 monitor.py --agent-add --klaim-id V-112 --pernyataan "HIJAU" \\
+      --cakupan "selftest:run_judge,kalibrasi:102" [--di-luar-cakupan "isi dokumen"] \\
+      [--artefak-sha <sha>] [--claims ...]
+  python3 monitor.py --agent-close --klaim-id V-112 --status BERTAHAN \\
+      --oleh "EGM" [--jenis-bantahan pohon-salah] [--claims ...]
   python3 monitor.py --self-test
 """
 import argparse
@@ -163,6 +182,215 @@ def _hitung_override(overrides_path, log_path=None):
     if not ov.is_file():
         return 0
     return sum(1 for ln in ov.read_text(encoding="utf-8").splitlines() if ln.strip())
+
+
+# --- §17.6 / Q6 ronde 8: skor kepercayaan verifikasi parent (KERANGKA) ---
+# Satu klaim verifikasi = satu pernyataan HIJAU/LOLOS dengan cakupan yang
+# dideklarasikan. Status penutupan ditulis oleh EGM atau parent yang
+# menerima temuan, BUKAN oleh agen yang membuat klaim. Klaim disimpan di
+# runs/agent_claims.jsonl, terpisah dari runs.jsonl.
+# AMBANG DITUNDA (Opus Q6, "Yang tidak bisa saya putuskan"): ambang 0,80
+# dan jendela 20 klaim belum dikalibrasi — tidak ada riwayat klaim.
+# agent_report() menghitung + melaporkan, tetapi TIDAK menegakkan ambang
+# sebagai gerbang sampai riwayat klaim diisi ulang (manual 29 Nov) dan
+# ambang ditetapkan dari data itu. Peringatan di bawah adalah kerangka.
+import math
+
+DEFAULT_CLAIMS = HERE.parent / "runs" / "agent_claims.jsonl"
+AGENT_STATUS = ("BERTAHAN", "DIBANTAH", "CELAH_CAKUPAN", "TIDAK_TERUJI")
+AMBANG_WILSON = 0.80
+AMBANG_JENDELA = 20
+AMBANG_MIN_TERTUTUP = 10
+
+
+def wilson_lower(k, n, z=1.96):
+    """Batas bawah Wilson 95% untuk k sukses dari n percobaan; None bila
+    n == 0."""
+    if n == 0:
+        return None
+    p = k / n
+    denom = 1 + z * z / n
+    tengah = p + z * z / (2 * n)
+    sebar = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return max(0.0, (tengah - sebar) / denom)
+
+
+def load_agent_claims(claims_path):
+    """Baca runs/agent_claims.jsonl -> list klaim (dict)."""
+    p = Path(claims_path) if claims_path else DEFAULT_CLAIMS
+    if not p.is_file():
+        return []
+    out = []
+    for ln in p.read_text(encoding="utf-8").splitlines():
+        if ln.strip():
+            out.append(json.loads(ln))
+    return out
+
+
+def _urut_tutup(claims):
+    """Klaim tertutup urut PENUTUPAN (ditutup_ts), bukan urut tambah.
+    D-8 fix4: `tertutup[-20:]` atas urutan berkas adalah urutan tambah
+    (klaim ditambah dulu, ditutup belakangan) — "20 klaim tertutup
+    terakhir" harus 20 yang paling akhir DITUTUP. Tanpa ditutup_ts
+    (data lama) -> urutan berkas sebagai fallback (dianggap paling
+    awal). EGM-B-6 fix4-b2: ditutup_ts ADA tapi rusak/tidak terparse
+    BUKAN data lama — dianggap paling BARU (tetap di dalam jendela,
+    fail-closed) dan diperingatkan di agent_report; dulu ia jatuh
+    keluar jendela diam-diam sehingga DIBANTAH bertimestamp rusak
+    tidak menekan presisi. Dipakai jendela presisi/celah, 5 bantahan
+    terakhir, dan 10 klaim terakhir jenis keras."""
+    def kunci(item):
+        idx, c = item
+        dt = _parse_ts(c.get("ditutup_ts"))
+        if dt is None:
+            if c.get("ditutup_ts") is None:
+                dt = datetime.min.replace(tzinfo=timezone.utc)
+            else:
+                dt = datetime.max.replace(tzinfo=timezone.utc)
+        return (dt, idx)
+    return [c for _, c in sorted(enumerate(claims), key=kunci)]
+
+
+def agent_report(claims_path=None):
+    """Presisi + celah atas klaim verifikasi agen (KERANGKA Q6).
+    presisi = BERTAHAN / (BERTAHAN + DIBANTAH) atas 20 klaim yang
+    paling akhir DITUTUP (urut ditutup_ts — D-8 fix4); celah =
+    CELAH_CAKUPAN dalam 20 klaim yang paling akhir ditutup itu /
+    jumlah klaim dalam jendela 20 itu; TIDAK_TERUJI tidak masuk
+    penyebut presisi. CELAH_CAKUPAN bukan bantahan — temuan di luar
+    cakupan dicatat di metrik terpisah."""
+    claims = load_agent_claims(claims_path)
+    tertutup = [c for c in claims
+                if c.get("status") in ("BERTAHAN", "DIBANTAH", "CELAH_CAKUPAN")]
+    tertutup = _urut_tutup(tertutup)
+    jendela = tertutup[-AMBANG_JENDELA:]
+    b = sum(1 for c in jendela if c["status"] == "BERTAHAN")
+    d = sum(1 for c in jendela if c["status"] == "DIBANTAH")
+    celah_n = sum(1 for c in jendela if c["status"] == "CELAH_CAKUPAN")
+    presisi = (b / (b + d)) if (b + d) else None
+    wilson = wilson_lower(b, b + d)
+    celah = (celah_n / len(jendela)) if jendela else None
+    bantahan = [c for c in reversed(tertutup)
+                if c["status"] == "DIBANTAH"][:5]
+    keras_10 = [c for c in tertutup[-10:]
+                if c["status"] == "DIBANTAH"
+                and c.get("jenis_bantahan") in ("pohon-salah", "hijau-palsu")]
+    peringatan = []
+    # EGM-B-6 fix4-b2: timestamp tutup rusak diperingatkan eksplisit
+    # (dan diurutkan paling baru oleh _urut_tutup, bukan dibuang dari
+    # jendela diam-diam).
+    _ts_rusak = [c.get("klaim_id") for c in tertutup
+                 if c.get("ditutup_ts") is not None
+                 and _parse_ts(c.get("ditutup_ts")) is None]
+    if _ts_rusak:
+        peringatan.append(
+            f"{len(_ts_rusak)} klaim tertutup ber-ditutup_ts rusak "
+            f"({', '.join(str(k) for k in _ts_rusak)}): diurutkan "
+            "paling baru (tetap di jendela) — perbaiki datanya.")
+    if len(tertutup) < AMBANG_MIN_TERTUTUP:
+        peringatan.append(
+            f"Data kurang ({len(tertutup)} klaim tertutup, butuh "
+            f">={AMBANG_MIN_TERTUTUP}). Pakai aturan paling ketat: EGM wajib.")
+    peringatan.append(
+        "Ambang 0,80 / 20 klaim BELUM ditetapkan — butuh riwayat klaim "
+        "(pengisian ulang manual 29 Nov); angka di atas kerangka, bukan "
+        "ambang yang ditegakkan.")
+    if wilson is not None and wilson < AMBANG_WILSON:
+        peringatan.append(
+            "Batas bawah Wilson presisi < 0,80: verifikasi parent tidak "
+            "boleh menjadi satu-satunya dasar pengiriman ke Opus. "
+            "EGM wajib lebih dulu.")
+    if keras_10:
+        peringatan.append(
+            f"{len(keras_10)} DIBANTAH jenis pohon-salah/hijau-palsu dalam "
+            "10 klaim terakhir: verifikasi parent tidak boleh menjadi "
+            "satu-satunya dasar pengiriman ke Opus. EGM wajib lebih dulu.")
+    if celah is not None and celah > 0.5:
+        peringatan.append(
+            "celah > 0,5 dalam 20 klaim terakhir: blind self-review (Q9) "
+            "wajib, dengan lensa cakupan.")
+    return {"total": len(claims), "tertutup": len(tertutup),
+            "tak_teruji": sum(1 for c in claims
+                              if c.get("status") == "TIDAK_TERUJI"),
+            "jendela": len(jendela), "bertahan": b, "dibantah": d,
+            "celah_cakupan": celah_n,
+            "presisi": (round(presisi, 3) if presisi is not None else None),
+            "wilson_bawah": (round(wilson, 3) if wilson is not None else None),
+            "celah": (round(celah, 3) if celah is not None else None),
+            "bantahan_terakhir": [
+                {"klaim_id": c.get("klaim_id"),
+                 "jenis_bantahan": c.get("jenis_bantahan"),
+                 "pernyataan": (c.get("pernyataan") or "")[:120]}
+                for c in bantahan],
+            "peringatan": peringatan}
+
+
+def agent_add(claims_path, klaim_id, pernyataan, cakupan, di_luar, artefak_sha):
+    """Tambah klaim verifikasi (status awal TIDAK_TERUJI). Cakupan wajib
+    diisi; kalau kosong, klaim ditolak saat ditulis. Kembalikan (ok, pesan)."""
+    if not klaim_id or not pernyataan:
+        return False, "klaim_id dan pernyataan wajib diisi"
+    if not cakupan:
+        return False, "cakupan wajib diisi — klaim tanpa cakupan ditolak"
+    claims = load_agent_claims(claims_path)
+    if any(c.get("klaim_id") == klaim_id for c in claims):
+        return False, f"klaim_id sudah ada: {klaim_id}"
+    entri = {"klaim_id": klaim_id,
+             "ts": datetime.now(timezone.utc).astimezone().isoformat(),
+             "artefak_sha": artefak_sha, "pernyataan": pernyataan,
+             "cakupan": list(cakupan), "di_luar_cakupan": list(di_luar or []),
+             "status": "TIDAK_TERUJI"}
+    p = Path(claims_path) if claims_path else DEFAULT_CLAIMS
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entri, ensure_ascii=False) + "\n")
+    return True, f"klaim {klaim_id} tercatat (TIDAK_TERUJI)"
+
+
+def agent_close(claims_path, klaim_id, status, oleh, jenis_bantahan=None):
+    """Tutup klaim dengan status BERTAHAN/DIBANTAH/CELAH_CAKUPAN.
+    Ditulis oleh EGM/parent, bukan oleh agen pembuat klaim. Kembalikan
+    (ok, pesan). M-14 fix4: klaim yang sudah tertutup TIDAK BOLEH
+    ditutup ulang — penutupan kedua diam-diam menimpa status (bantahan
+    hilang, presisi naik). Penutupan kedua DITOLAK (ok False); upayanya
+    dicatat di riwayat_penutupan klaim sebagai jejak, status +
+    ditutup_oleh + ditutup_ts TIDAK berubah.
+    Aturan "BUKAN agen pembuat klaim": TIDAK BISA ditegakkan dari data
+    — skema klaim (agent_add) tidak menyimpan pembuat klaim (tidak ada
+    field dibuat_oleh), jadi --oleh tidak bisa dibandingkan dengan
+    apa pun. Batas ini dicatat di manifest fix4-b; penegakannya
+    prosedural (penutup = EGM/parent)."""
+    if status not in ("BERTAHAN", "DIBANTAH", "CELAH_CAKUPAN"):
+        return False, (f"status penutupan harus BERTAHAN/DIBANTAH/"
+                       f"CELAH_CAKUPAN, bukan {status!r}")
+    if not oleh:
+        return False, "--oleh wajib diisi (siapa yang menutup klaim)"
+    p = Path(claims_path) if claims_path else DEFAULT_CLAIMS
+    claims = load_agent_claims(p)
+    target = next((c for c in claims if c.get("klaim_id") == klaim_id), None)
+    if target is None:
+        return False, f"klaim tidak ditemukan: {klaim_id}"
+    if target.get("status") in ("BERTAHAN", "DIBANTAH", "CELAH_CAKUPAN"):
+        upaya = {"status_diminta": status, "oleh": oleh,
+                 "ts": datetime.now(timezone.utc).astimezone().isoformat(),
+                 "ditolak": "klaim sudah tertutup",
+                 "jenis_bantahan": jenis_bantahan}
+        target.setdefault("riwayat_penutupan", []).append(upaya)
+        p.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n"
+                             for c in claims), encoding="utf-8")
+        return False, (f"klaim {klaim_id} sudah ditutup: "
+                       f"{target['status']} (oleh "
+                       f"{target.get('ditutup_oleh')}, "
+                       f"{target.get('ditutup_ts')}) — penutupan kedua "
+                       f"ditolak; percobaan dicatat di riwayat_penutupan")
+    target["status"] = status
+    target["ditutup_oleh"] = oleh
+    target["ditutup_ts"] = datetime.now(timezone.utc).astimezone().isoformat()
+    if jenis_bantahan:
+        target["jenis_bantahan"] = jenis_bantahan
+    p.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n"
+                         for c in claims), encoding="utf-8")
+    return True, f"klaim {klaim_id} ditutup: {status} (oleh {oleh})"
 
 
 def report(log_path=None, overrides_path=None):
@@ -312,12 +540,34 @@ def _print_report(rep):
     print(f"override tercatat: {rep['override_tercatat']}")
 
 
+def _print_agent_report(rep):
+    print(f"klaim verifikasi agen: total {rep['total']} "
+          f"(tertutup {rep['tertutup']}, tak teruji {rep['tak_teruji']}, "
+          f"jendela {rep['jendela']})")
+    print(f"  bertahan {rep['bertahan']}, dibantah {rep['dibantah']}, "
+          f"celah cakupan {rep['celah_cakupan']}")
+    print(f"  presisi: {rep['presisi']} (batas bawah Wilson 95%: "
+          f"{rep['wilson_bawah']}); celah: {rep['celah']}")
+    if rep["bantahan_terakhir"]:
+        print("  5 bantahan terakhir:")
+        for b in rep["bantahan_terakhir"]:
+            print(f"    - {b['klaim_id']} [{b['jenis_bantahan']}] "
+                  f"{b['pernyataan']}")
+    for w in rep["peringatan"]:
+        print(f"  ! {w}")
+
+
 def self_test():
     import tempfile
     checks = []
 
-    def check(name, cond):
-        assert cond, name
+    def check(name, cond, detail=None):
+        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # assert dibuang python -O dan self-test hijau tanpa
+        # menguji (hijau palsu). Semua vektor lewat check().
+        if not cond:
+            raise AssertionError(name if detail is None
+                                 else f"{name} :: {detail!r}")
         checks.append(name)
 
     def mk_run(ts, verdict, sev=None, kind="run", rid=None):
@@ -583,11 +833,9 @@ def self_test():
              "--log", log_s, "--override", "--run-id", "r1",
              "--new-verdict", "VALID", "--reason", "uji F-4", "--who", "penguji"],
             capture_output=True, text=True)
-        assert cli_f4.returncode == 0, cli_f4.stderr
-        assert (scratch / "overrides.jsonl").is_file(), \
-            "override harus tertulis di samping --log"
-        assert _status_berkas(DEFAULT_OVERRIDES) == status_awal, \
-            "override log scratch TIDAK BOLEH mencemari overrides kanonis"
+        check('assert: cli_f4.returncode == 0', cli_f4.returncode == 0, cli_f4.stderr)
+        check('override harus tertulis di samping --log', (scratch / "overrides.jsonl").is_file())
+        check('override log scratch TIDAK BOLEH mencemari overrides kanonis', _status_berkas(DEFAULT_OVERRIDES) == status_awal)
         # F-4: --overrides eksplisit selalu menang atas --log.
         ov_eks = Path(d) / "eksplisit" / "overrides.jsonl"
         cli_f4b = subprocess.run(
@@ -596,15 +844,14 @@ def self_test():
              "--new-verdict", "UNCLEAR", "--reason", "uji F-4b",
              "--who", "penguji", "--overrides", str(ov_eks)],
             capture_output=True, text=True)
-        assert cli_f4b.returncode == 0, cli_f4b.stderr
-        assert ov_eks.is_file(), "override eksplisit harus tertulis di jalurnya"
-        assert len((scratch / "overrides.jsonl").read_text(encoding="utf-8")
-                   .splitlines()) == 1, "jalur eksplisit tidak boleh menambah baris scratch"
-        assert _status_berkas(DEFAULT_OVERRIDES) == status_awal, \
-            "jalur eksplisit juga tidak boleh menyentuh overrides kanonis"
+        check('assert: cli_f4b.returncode == 0', cli_f4b.returncode == 0, cli_f4b.stderr)
+        check('override eksplisit harus tertulis di jalurnya', ov_eks.is_file())
+        check('jalur eksplisit tidak boleh menambah baris scratch', len((scratch / "overrides.jsonl").read_text(encoding="utf-8")
+                   .splitlines()) == 1)
+        check('jalur eksplisit juga tidak boleh menyentuh overrides kanonis', _status_berkas(DEFAULT_OVERRIDES) == status_awal)
         # F-4 (unit): default mengikuti log; tanpa log -> default lama.
-        assert _default_overrides(None) == DEFAULT_OVERRIDES
-        assert _default_overrides(log_s) == scratch / "overrides.jsonl"
+        check('_default_overrides(None) == DEFAULT_OVERRIDES', _default_overrides(None) == DEFAULT_OVERRIDES)
+        check('_default_overrides(log_s) == scratch / "overrides.jsonl"', _default_overrides(log_s) == scratch / "overrides.jsonl")
         # F-5 S5.2/S5.3: baris JSON valid bukan objek (list/string)
         # dilewati sebagai baris rusak — report() tidak AttributeError.
         log_mix = Path(d) / "runs-mix.jsonl"
@@ -615,22 +862,127 @@ def self_test():
                                 rid="r-mix"), ensure_ascii=False) + "\n"
             + "{bukan json\n", encoding="utf-8")
         rep_mix = report(str(log_mix), str(Path(d) / "ov-mix.jsonl"))
-        assert rep_mix["total_baris"] == 1 and rep_mix["baris_rusak"] == 3 \
-            and rep_mix["run_judge"] == 1, rep_mix
+        check('assert: rep_mix["total_baris"] == 1 and rep_mix["baris_rusak"] == 3 \\ and rep_', rep_mix["total_baris"] == 1 and rep_mix["baris_rusak"] == 3 \
+            and rep_mix["run_judge"] == 1, rep_mix)
         # F-5 S5.6: severity_counts berisi string bukan-angka -> skor
         # None (run tidak masuk tren, dicatat tanpa-skor), bukan crash.
-        assert trend_score({"pemblokir": "banyak", "dokumen": 0,
-                            "minor": 0}) is None
-        assert trend_score({"pemblokir": "2", "dokumen": 0,
-                            "minor": 0}) == 50, "string angka tetap diparse"
+        check('trend_score({"pemblokir": "banyak", "dokumen": 0, "minor": 0}) is None', trend_score({"pemblokir": "banyak", "dokumen": 0,
+                            "minor": 0}) is None)
+        check('string angka tetap diparse', trend_score({"pemblokir": "2", "dokumen": 0,
+                            "minor": 0}) == 50)
         log_str = write_log(d, [mk_run("2026-11-29T10:00:00", "VALID",
                                        {"pemblokir": "banyak", "dokumen": 0,
                                         "minor": 0}, rid="r-str")],
                             "runs-str.jsonl")
         rep_str = report(log_str, str(Path(d) / "ov-str.jsonl"))
-        assert rep_str["tanpa_skor"] == 1 and rep_str["tren_bulanan"] == [], rep_str
+        check('assert: rep_str["tanpa_skor"] == 1 and rep_str["tren_bulanan"] == []', rep_str["tanpa_skor"] == 1 and rep_str["tren_bulanan"] == [], rep_str)
+        # §17.6 / Q6 ronde 8 (KERANGKA): Wilson + presisi/celah + tutup.
+        check('wilson_lower(0, 0) is None', wilson_lower(0, 0) is None)
+        check('assert: abs(wilson_lower(20, 20) - 0.839) < 0.01', abs(wilson_lower(20, 20) - 0.839) < 0.01, wilson_lower(20, 20))
+        check('assert: abs(wilson_lower(16, 20) - 0.584) < 0.01', abs(wilson_lower(16, 20) - 0.584) < 0.01, wilson_lower(16, 20))
+        check('wilson_lower(0, 10) == 0.0', wilson_lower(0, 10) == 0.0)
+        klaim_f = Path(d) / "agent_claims.jsonl"
+        ok, _ = agent_add(str(klaim_f), "V-001", "fix2 HIJAU",
+                          ["selftest:run_judge"], ["isi dokumen"], "sha-a")
+        check("§17.6 agent-add cakupan terisi -> ok", ok)
+        ok, _ = agent_add(str(klaim_f), "V-002", "tanpa cakupan", [], [], "sha-a")
+        check("§17.6 agent-add tanpa cakupan -> ditolak", not ok)
+        ok, _ = agent_add(str(klaim_f), "V-001", "duplikat", ["x"], [], "sha-a")
+        check("§17.6 agent-add id duplikat -> ditolak", not ok)
+        for i in range(2, 12):
+            agent_add(str(klaim_f), f"V-{i:03d}", f"klaim {i}",
+                      ["selftest:run_judge"], [], "sha-a")
+        # 11 klaim: tutup 8 BERTAHAN, 2 DIBANTAH (1 pohon-salah), 1 CELAH.
+        for kid in ["V-001", "V-002", "V-003", "V-004", "V-005", "V-006",
+                    "V-007", "V-008"]:
+            ok, _ = agent_close(str(klaim_f), kid, "BERTAHAN", "EGM")
+            check('assert: ok', ok, kid)
+        ok, _ = agent_close(str(klaim_f), "V-009", "DIBANTAH", "Opus",
+                            jenis_bantahan="pohon-salah")
+        check('ok', ok)
+        ok, _ = agent_close(str(klaim_f), "V-010", "DIBANTAH", "EGM")
+        check('ok', ok)
+        ok, _ = agent_close(str(klaim_f), "V-011", "CELAH_CAKUPAN", "EGM")
+        check('ok', ok)
+        rep_a = agent_report(str(klaim_f))
+        check("§17.6 presisi 8/10", rep_a["presisi"] == 0.8)
+        check("§17.6 celah 1/11", rep_a["celah"] == round(1 / 11, 3))
+        check("§17.6 wilson bawah < 0,80 (8/10)",
+              rep_a["wilson_bawah"] is not None
+              and rep_a["wilson_bawah"] < 0.80)
+        check("§17.6 bantahan pohon-salah tercatat",
+              any(b["klaim_id"] == "V-009"
+                  and b["jenis_bantahan"] == "pohon-salah"
+                  for b in rep_a["bantahan_terakhir"]))
+        check("§17.6 ambang ditunda dicatat eksplisit",
+              any("BELUM ditetapkan" in w for w in rep_a["peringatan"]))
+        check("§17.6 wilson <0,80 -> peringatan EGM wajib",
+              any("EGM wajib lebih dulu" in w for w in rep_a["peringatan"]))
+        # M-14 fix4: tutup ulang klaim yang sudah tertutup DITOLAK —
+        # dulu diam-diam menimpa (bantahan hilang, presisi naik:
+        # V-009 DIBANTAH -> BERTAHAN menaikkan presisi 0.8 -> 0.9).
+        ok, msg = agent_close(str(klaim_f), "V-009", "BERTAHAN", "EGM")
+        check("M-14 tutup ulang DIBANTAH -> BERTAHAN ditolak", not ok)
+        _v9 = [c for c in load_agent_claims(str(klaim_f))
+               if c["klaim_id"] == "V-009"][0]
+        check("M-14 status V-009 tetap DIBANTAH",
+              _v9["status"] == "DIBANTAH"
+              and _v9.get("jenis_bantahan") == "pohon-salah")
+        check("M-14 upaya tutup ulang tercatat di riwayat_penutupan",
+              len(_v9.get("riwayat_penutupan", [])) == 1
+              and _v9["riwayat_penutupan"][0]["status_diminta"] == "BERTAHAN"
+              and _v9["riwayat_penutupan"][0]["oleh"] == "EGM")
+        rep_a2 = agent_report(str(klaim_f))
+        check("M-14 tutup ulang ditolak -> presisi tetap 0.8",
+              rep_a2["presisi"] == 0.8)
+        check("§17.6 tutup klaim tak dikenal -> gagal",
+              agent_close(str(klaim_f), "V-999", "BERTAHAN", "EGM")[0] is False)
+        check("§17.6 status penutupan salah -> gagal",
+              agent_close(str(klaim_f), "V-003", "VALID", "EGM")[0] is False)
+        # D-8 fix4: "20 klaim tertutup terakhir" = 20 yang paling akhir
+        # DITUTUP (urut ditutup_ts), bukan 20 terakhir ditambah.
+        # 21 klaim ditambah urut V-201..V-221, ditutup URUT TERBALIK
+        # (V-221 dulu, V-201 terakhir); V-221 DIBANTAH, sisanya
+        # BERTAHAN. Jendela penutupan = V-201..V-220 (20 BERTAHAN) ->
+        # presisi 1.0. Bila jendela memakai urutan berkas, jendelanya
+        # V-202..V-221 (19 BERTAHAN + 1 DIBANTAH) -> presisi 0.95.
+        klaim_w = Path(d) / "agent_claims_w.jsonl"
+        for i in range(201, 222):
+            agent_add(str(klaim_w), f"V-{i}", f"klaim {i}",
+                      ["selftest:run_judge"], [], "sha-a")
+        agent_close(str(klaim_w), "V-221", "DIBANTAH", "Opus",
+                    jenis_bantahan="pohon-salah")
+        for i in range(220, 200, -1):
+            agent_close(str(klaim_w), f"V-{i}", "BERTAHAN", "EGM")
+        rep_w = agent_report(str(klaim_w))
+        check("D-8 jendela = 20 klaim paling akhir ditutup",
+              rep_w["jendela"] == 20 and rep_w["tertutup"] == 21)
+        check("D-8 presisi 1.0 (V-221 DIBANTAH di luar jendela)",
+              rep_w["presisi"] == 1.0 and rep_w["dibantah"] == 0)
+        check("D-8 bantahan terakhir tetap mencatat V-221",
+              len(rep_w["bantahan_terakhir"]) == 1
+              and rep_w["bantahan_terakhir"][0]["klaim_id"] == "V-221")
+        # EGM-B-6 fix4-b2:
+        # DIBANTAH ber-ditutup_ts rusak tidak boleh jatuh keluar
+        # jendela diam-diam — ia diurutkan paling baru (jendela 20 =
+        # 19 BERTAHAN + 1 DIBANTAH, presisi 0.95) + peringatan.
+        klaim_b6 = Path(d) / "agent_claims_b6.jsonl"
+        with klaim_b6.open("w", encoding="utf-8") as _fh:
+            for i in range(20):
+                _fh.write(json.dumps(
+                    {"klaim_id": f"V-3{i:02d}", "status": "BERTAHAN",
+                     "ditutup_ts": f"2026-12-01T00:{i:02d}:00+00:00"},
+                    ensure_ascii=False) + "\n")
+            _fh.write(json.dumps(
+                {"klaim_id": "V-399", "status": "DIBANTAH",
+                 "jenis_bantahan": "pohon-salah",
+                 "ditutup_ts": "bukan-ts"}, ensure_ascii=False) + "\n")
+        rep_b6 = agent_report(str(klaim_b6))
+        check('EGM-B-6: DIBANTAH ts rusak harus tetap di jendela', rep_b6["jendela"] == 20 and rep_b6["dibantah"] == 1 \
+            and rep_b6["presisi"] == 0.95)
+        check('EGM-B-6: ts rusak harus diperingatkan', any("ditutup_ts rusak" in p for p in rep_b6["peringatan"]))
 
-    print(f"self-test: OK (monitor: {len(checks)} pemeriksaan — laju, tren, override)")
+    print(f"self-test: OK (monitor: {len(checks)} pemeriksaan — laju, tren, override, skor agen)")
     return 0
 
 
@@ -647,10 +999,55 @@ def main():
     ap.add_argument("--overrides", default=None,
                     help="berkas overrides (default: mengikuti direktori "
                          "--log — F-4 fix12c; eksplisit selalu menang)")
+    ap.add_argument("--agent", action="store_true",
+                    help="laporan skor kepercayaan agen (§17.6, KERANGKA Q6)")
+    ap.add_argument("--claims", default=None,
+                    help="berkas agent_claims.jsonl (default: "
+                         "runs/agent_claims.jsonl)")
+    ap.add_argument("--agent-add", action="store_true")
+    ap.add_argument("--agent-close", action="store_true")
+    ap.add_argument("--klaim-id", help="id klaim verifikasi (V-112)")
+    ap.add_argument("--status", help="status penutupan klaim "
+                    "(BERTAHAN/DIBANTAH/CELAH_CAKUPAN)")
+    ap.add_argument("--oleh", help="siapa yang menutup klaim (EGM/parent)")
+    ap.add_argument("--jenis-bantahan",
+                    help="jenis bantahan (pohon-salah/hijau-palsu/lain)")
+    ap.add_argument("--pernyataan", help="pernyataan klaim (HIJAU/LOLOS)")
+    ap.add_argument("--cakupan",
+                    help="cakupan klaim, dipisah koma (wajib diisi)")
+    ap.add_argument("--di-luar-cakupan",
+                    help="di luar cakupan, dipisah koma")
+    ap.add_argument("--artefak-sha", help="sha artefak yang diklaim")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.agent_add:
+        if not args.klaim_id or not args.pernyataan or not args.cakupan:
+            ap.error("--agent-add butuh --klaim-id, --pernyataan, --cakupan")
+        ok, msg = agent_add(
+            args.claims, args.klaim_id, args.pernyataan,
+            [c.strip() for c in args.cakupan.split(",") if c.strip()],
+            [c.strip() for c in (args.di_luar_cakupan or "").split(",")
+             if c.strip()],
+            args.artefak_sha)
+        print(msg)
+        return 0 if ok else 1
+    if args.agent_close:
+        if not args.klaim_id or not args.status or not args.oleh:
+            ap.error("--agent-close butuh --klaim-id, --status, --oleh")
+        ok, msg = agent_close(args.claims, args.klaim_id, args.status,
+                              args.oleh,
+                              jenis_bantahan=args.jenis_bantahan)
+        print(msg)
+        return 0 if ok else 1
+    if args.agent:
+        rep_a = agent_report(args.claims)
+        if args.json:
+            print(json.dumps(rep_a, ensure_ascii=False, indent=2))
+        else:
+            _print_agent_report(rep_a)
+        return 0
     # F-4 (v1.4 fix12c): default --overrides mengikuti --log; bila
     # --log tidak diberikan, _default_overrides mengembalikan default
     # lama (runs/overrides.jsonl di samping skrip).

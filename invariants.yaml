@@ -1,0 +1,40 @@
+# Invarian pasca-merge (§17.3 / Q3(c) ronde 8) — disimpan di kanonis,
+# diperbarui setiap kali sebuah perubahan lolos EGM. Hanya boleh diubah
+# lewat entri CHANGELOG yang menyebut ID invarian dan alasannya.
+# Bentuk entri (subset yaml_lite — tanpa flow {..} / [..]):
+#   - {id, cmd, expect}              stdout persis
+#   - {id, cmd, expect_prefix}       awalan stdout
+#   - {id, cmd, regex, expect}       grup 1 regex atas stdout
+#   - {id, file, regex, min}         jumlah cocok di berkas >= min
+#
+# Catatan angka (7 Des 2026, fix1; 8 Des 2026, fix2): Opus ronde 8 Q3(c)
+# menulis expect "117" untuk selftest_run_judge — itu hitungan era v1.3.
+# Hitungan hidup di kanvas ini 177 (134 + 30 cek §17 + 10 cek fix1:
+# M-1 4, M-2 5, M-6 1; + 3 cek fix2 N-M-1; bertambah bersama self-test
+# run_judge.py); invarian memakai angka TERUKUR, bukan angka Opus, dan
+# diperbarui tiap kali self-test run_judge bertambah.
+# 11 Des 2026 fix4-b3 (M-13/EGM-B2-3): 33 assert telanjang self-test
+# run_judge diubah ke check() (80 eksekusi: 30 tunggal + 9 prompt_vids
+# + 30 loop _m1_cli_err + 11 loop _m1_cli_ok) -> 177 + 80 = 257.
+# Koordinator merge WAJIB menyebut ID selftest_run_judge + alasan ini
+# di entri CHANGELOG fix4 (aturan kepala berkas ini).
+- id: antigravity_nol
+  cmd: "grep -ri antigravity SKILL.md references scripts | wc -l"
+  expect: "0"
+- id: selftest_run_judge
+  cmd: "python3 scripts/run_judge.py --self-test"
+  regex: 'run_judge: (\d+)'
+  expect: "257"
+- id: rubric_hash
+  cmd: "sha256sum references/rubric_v1.2.yaml"
+  expect_prefix: "4aecbbaf"
+- id: runs_lines
+  cmd: "wc -l < runs/runs.jsonl"
+  expect: "2"
+- id: pointer_compare
+  file: SKILL.md
+  regex: 'compare_harness\.py'
+  min: 1
+- id: kasus_kalibrasi_102
+  cmd: "find calibration/cases -type f | wc -l"
+  expect: "102"

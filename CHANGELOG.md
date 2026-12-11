@@ -2,6 +2,426 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-11 — v14-distill-s17-fix4: ronde perbaikan Opus #15 (verdict VALID, 8,24 kredit; 0 PEMBLOKIR, 14 MINOR M-1..M-14, 11 DOKUMEN D-1..D-11)
+
+Ronde perbaikan atas pohon distilasi §17 fix3 (yang divalidasi Opus
+#15), tiga kanvas paralel: a (preflight/preflight_agent: M-1..M-7,
+D-7), b (claim/merge/build/run_judge/monitor: M-8..M-14, D-4, D-8),
+c (dokumen: D-1, D-2, D-3, D-5, D-6, D-9, D-10, D-11 + sinkronisasi
+hitungan/redaksi koordinator). Tiap kanvas melewati EGM goldfish
+review blind sebelum merge: a TIDAK LOLOS (3 MINOR) → a2 LOLOS;
+b TIDAK LOLOS (1 PEMBLOKIR M-11) → b2 TIDAK LOLOS (1 MINOR
+change_test_map) → b3 LOLOS; c2 LOLOS. Angka di entri ini adalah
+angka akhir pohon gabungan. Tanpa perubahan set kalibrasi (tetap
+102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap);
+runs.jsonl tetap 2 baris.
+**BREAKING (jujur, eksplisit):** (1) M-1/M-2/M-3 — `check_battery`
+kini menolak invarian null, log basi/run lama, PASS yang dibuang,
+GATE bernama lain, dan grup bernama tak lengkap yang sebelumnya
+lolos; (2) M-8 — `_tree_sha` tidak lagi memakai git HEAD: klaim atas
+pohon ber-`.git` yang isinya berubah tanpa commit kini KEDALUWARSA
+(dulu COCOK); (3) M-9 — `merge_gate post` kini memeriksa sisi kanvas
+(cermin multiset + V-saja sama persis): merge yang membuang
+perbaikan kanvas kini gagal (dulu lolos); (4) M-14 — penutupan klaim
+kedua ditolak (dulu menimpa penutupan pertama dan mengubah presisi);
+(5) M-12 — jalur spec kini menulis `packet_manifest.json` yang dulu
+dibuang diam-diam. M-11 di bawah adalah PEMBALIKAN perilaku fix3
+sekaligus pemulihan paritas Rust — dicatat terpisah karena ia
+membalik keputusan Q7(d).
+
+- **M-1..M-7 + D-7 (kanvas a, `preflight.py`/`preflight_agent.py`):**
+  invarian null ditolak; `check_battery` membaca run TERAKHIR saja
+  (PASS tidak dibuang, log basi tidak lolos, nama GATE dicocokkan);
+  grup bernama harus tepat {RAN,SKIP,PASS} atau {RAN}; D-IDEM uji
+  determinisme 2 run; D-SUBAGENT memeriksa semua send; D-KLAIM tidak
+  lagi salah-positif tanggal/§/versi dan menghitung angka 1 digit;
+  self-test `preflight_agent` benar di luar UTC (konversi zona
+  lokal). Ronde EGM a2: ringkasan ganda kontradiktif di run terakhir
+  ditolak HP-4 (kedua urutan; duplikat identik tetap lolos),
+  `invarian: false/0/true` ditolak HP-5, grup posisional keempat
+  ditolak, `_hash_pohon` memuat direktori kosong/mode/target
+  symlink. Self-test preflight_agent 20 → 37.
+- **M-8..M-14 + D-4/D-8 (kanvas b):** `_tree_sha` selalu hash isi
+  (claim 17 → 24/21); `merge_gate post` simetris dua arah +
+  `canvas_base.json`/`merge-gate-post.json` diabaikan inventaris
+  hanya pada path root persis (merge_gate 18 → 29); manifest spec
+  tidak dibuang; sidecar `.gema-retry` hanya dibersihkan bila
+  manifest ada + gema benar-benar lolos; `agent_close` menolak
+  penutupan kedua + jejak `riwayat_penutupan`, jendela celah menurut
+  urutan penutupan, `ditutup_ts` rusak diurutkan paling baru +
+  peringatan (monitor 54 → 90); konflik biner: merged wajib
+  byte-identik kanonis atau kanvas;
+  `claim-evidence.md` diselaraskan ke kode (status COCOK, bukti
+  inline, regex `run_judge: (\d+)`, output mentah dipotong 500
+  karakter); kalibrasi 100 → 102 di dokumen/help.
+- **M-11 fix4 (gerbang penanda `[DARI-RINGKASAN]` sempit per-field):**
+  penolakan menyeluruh di `build()` (fix3) membuat paket diff repo
+  ini sendiri tidak bisa dibangun dan merusak paritas Rust;
+  penghapusan menyeluruh (kanvas b awal) ditolak EGM sebagai
+  PEMBLOKIR karena klaim ringkasan bisa masuk lewat field bukti.
+  Gerbang akhir, di Python DAN Rust (`memuat_penanda`): penanda
+  ternormalisasi (lowercase, zero-width dibuang, fullwidth dilipat)
+  DITOLAK di field bukti — battery, battery_file,
+  evidence[*].isi/sumber, change_test_map change/tests/note — dan
+  LOLOS di field narasi/konflik terbuka — title, context, sections,
+  questions, conflicts, open_items (dirender "HARUS DIPUTUS JUDGE",
+  bukan bukti). Lapisan bukti `claim.py` tetap menolak penanda
+  sebagai bukti. **PEMBALIKAN Q7(d) dinyatakan eksplisit dan sempit:**
+  keputusan distilasi §17 (Q7(d)) yang menolak penanda di seluruh
+  isi paket DIBALIK menjadi penolakan per-field bukti saja.
+  Paritas dikunci vektor diff_test build-packet 25 (13 terima +
+  12 tolak; diff_test 153 → 169). Residual tercatat: pengaburan di
+  luar tiga kelas ternormalisasi (kurung CJK 【…】, homoglyph,
+  spasi/newline di dalam kurung, underscore, en-dash) masih lolos —
+  menuntut pengaburan disengaja, dinyatakan eksplisit di paket
+  validasi berikutnya, bukan diam-diam.
+- **D-1 label [REKOMENDASI] (kanvas c, rubrik §17.1–§17.8):** butir
+  yang sudah terimplementasi (sentinel, manifest, gema, sanggah,
+  check_battery, merge_gate, claim, alarm disiplin, skor agen,
+  kompaksi, T4b) kini berlabel [ADA]; yang benar-benar ditunda tetap
+  [REKOMENDASI]: penegakan mekanis larangan diff-only, sanggah
+  mekanis N=3, ambang Wilson 0,80/20 klaim.
+- **D-2 "BREAKING: tidak ada" salah (kanvas c):** entri distilasi dan
+  fix1 dianotasi koreksi (sanggah N=1 tanpa manifest exit 3 vs exit 1
+  di 79b1eb0; baris integritas tambahan tiap run berkutipan — tidak
+  ikut laju monitor karena `judge_runs` hanya menghitung
+  `kind=="run"`; `is_fiktif` N=3 berubah; penolakan `[DARI-RINGKASAN]`
+  di build() lalu pembalikannya M-11). Klaim fix2/fix3 tetap berdiri.
+- **D-3 angka self-test basi (kanvas c + sinkron koordinator
+  merge):** angka akhir pohon gabungan — run_judge 257 (177 + 80
+  eksekusi yang sebelumnya assert telanjang, kini `check()` yang
+  raise eksplisit, M-13; invarian `selftest_run_judge` expect
+  177 → 257 karena itu), monitor 90, merge_gate 29, claim 24/21,
+  build_packet 159, preflight_agent 37, diff_test 169/169
+  (build-packet 25). Dokumen disinkronkan ke angka ini.
+- **D-5 istilah merge bertentangan (kanvas c):** rubrik §17.3 dan
+  `merge-gate.md` diselaraskan ke perilaku kode — K-saja
+  jangan-sentuh, V-saja salin (sebelumnya tertulis terbalik);
+  docstring `merge_gate.py` tidak lagi mengklaim `canvas_base.json`
+  "ditulis otomatis oleh skrip pembuat kanvas" (skrip itu tidak ada;
+  ditulis manual koordinator) dan butir (2) post kini menyebut
+  keanggotaan V + isi V-saja sama persis (M-9).
+- **D-6 penomoran tak konsisten (kanvas c):** `blind-self-review.md`
+  tidak lagi "Masalah (K-8)" (K-8 = notifikasi; blind self-review
+  adalah kerangka Q9, bukan K-1..K-8); `notification-policy.md`
+  §17.7 → dirujuk rubrik §17.9; rujukan SKILL.md §17.7–§17.8 →
+  §17.7–§17.9.
+- **D-9 contoh cmd baterai tak jalan (kanvas c):** contoh
+  `false-green-patterns.md` `run_judge.py --self-test --tree {tree}`
+  (flag `--tree` tidak ada) → `cd {tree} && python3
+  scripts/run_judge.py --self-test`, bisa dijalankan apa adanya dan
+  tetap memuat `{tree}` (HP-3).
+- **D-10 rubrik merujuk berkas lokal (kanvas c):** pointer
+  `~/workspace/tmp/opus-answer-ronde-8.txt` dan berkas introspeksi
+  diganti pernyataan arsip lokal non-repo + sha256 paket yang tetap
+  tercatat.
+- **D-11 typo/markdown rusak (kanvas c):** `discipline-alarms.md`
+  backtick pecah "`scripts/` ⏎ preflight_agent.py`" diperbaiki;
+  `merge-gate.md` "Semua 6 lolos saat dicek atas kanvas fix1" (basi)
+  dan "(grup 1)" diperbaiki. Dua titik lain terukur TIDAK rusak di
+  berkas: backtick JSON discipline-alarms tertutup dan help
+  `--claims` monitor.py berkurung tutup lengkap — artefak tempel,
+  tidak diubah.
+- **Catatan koordinator merge (11 Des 2026):** merge manual parent
+  atas a2 + b3 + c2 ke pohon gabungan; satu-satunya tumpang tindih
+  berkas `scripts/merge_gate.py` (kode b3 + docstring c2 D-5)
+  digabung manual. Residual tercatat di luar gerbang ronde ini:
+  `mkfifo` unik tiap run belum masuk `_hash_pohon` (CATATAN EGM a2);
+  assert telanjang masih ada di skrip luar wilayah b
+  (parse_verdict/preflight/run_calibration/compare_harness/
+  konoha_usage/yaml_lite/ci_calibration/diff_test/preflight_agent);
+  N-C-1 (angka berbentuk versi/tanggal/§ lolos D-KLAIM) adalah
+  trade-off eksplisit M-6 yang dinyatakan sah EGM a2.
+
+## 2026-12-08 — v14-distill-s17-fix3: ronde perbaikan EGM re-review atas fix2 (TIDAK LOLOS: 0 PEMBLOKIR / 0 MINOR / 1 DOKUMEN / 1 CATATAN)
+
+Ronde perbaikan atas kanvas fix2 (`judge-harness-v14-distill-s17-fix2`,
+EGM re-review `~/workspace/tmp/EGM-v14-distill-s17-fix2.md`). Kanvas
+sendiri (`judge-harness-v14-distill-s17-fix3`, salinan kanvas fix2).
+Hanya dua temuan baru yang diperbaiki (N-D-2, N-C-4); N-M-1 dan N-D-1
+sudah TUTUP di fix2. Tanpa perubahan set kalibrasi (tetap 102 kasus);
+rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl
+tetap 2 baris; self-test run_judge tetap 177.
+**BREAKING: tidak ada terhadap perilaku push 79b1eb0** — penolakan baru
+hanya menimpa pola yang dulu lolos diam-diam secara salah (RAN-saja
+pada suite yang bisa me-skip; grup bernama tunggal bukan RAN); semua
+pola yang dulu lolos secara sah tetap lolos dengan hasil yang sama.
+
+- **N-D-2 DOKUMEN (`references/rubrik-judge.md` §17.2):** batasan
+  WAJIB bentuk 3 grup untuk suite yang bisa me-skip hanya ada di
+  `references/false-green-patterns.md:78-85`, tidak di rubrik §17.2 —
+  pembaca yang hanya mengikuti rubrik mendapat kontrak yang salah.
+  Ditambah satu kalimat di baris kontrak log suite (§17.2, baris
+  ~1690), redaksi disamakan dengan false-green-patterns.md: "RAN saja
+  hanya untuk baris ringkasan yang memang membawa satu angka — suite
+  yang runner-nya bisa me-skip WAJIB memakai bentuk 3 grup, karena
+  RAN-saja menyembunyikan skip". Frasa batasan kini terukur di KEDUA
+  berkas (grep "menyembunyikan skip" / "WAJIB memakai bentuk 3 grup").
+- **N-C-4 CATATAN — penegakan di kode (`scripts/preflight.py`):**
+  (a) `check_battery` kini MENOLAK RAN-saja bila `skip_allowlist`
+  suite itu non-null/non-kosong: setelah `_ambil_ran_skip_pass`
+  mengembalikan hasil dari regex tepat 1 grup (dideteksi lewat
+  kompilasi ulang, `groups == 1`), dicatat
+  `baterai-hitungan:<nama>` False dengan pesan HP-4 ("suite yang
+  runner-nya bisa me-skip WAJIB memakai bentuk 3 grup (RAN-saja
+  menyembunyikan skip; HP-4)") dan sisa check suite itu dilewati —
+  pola yang sama seperti kegagalan hitungan lain. Skenario pemecah
+  EGM (skip_allowlist ["flaky-x"] + regex RAN-saja + log skip) kini
+  ok=False (dulu ok=True, 7/7 checks lolos, SKIP=0).
+  (b) `_ambil_ran_skip_pass` kini MENOLAK grup bernama tunggal yang
+  namanya bukan RAN (mis. `(?P<X>\d+)`, `(?P<SKIP>\d+)` sendirian →
+  None, HP-4): cabang fallback posisional `len(g) == 1` hanya berlaku
+  bila grup itu TANPA nama; grup bernama RAN tetap diterima sebagai
+  (RAN, 0, RAN), sama seperti sebelumnya. Vektor self-test baru di
+  `preflight.py --self-test` untuk (a) + (b) + kontrol (suite sama +
+  3 grup + SKIP=1 + SKIP_ALASAN flaky-x → LOLOS; kontrol HP-1 lama,
+  3 grup + SKIP=1 tanpa SKIP_ALASAN → gagal, TIDAK diduplikat).
+  **Paritas Rust: TIDAK ADA padanan untuk di-mirror** —
+  `check_battery` / `_ambil_ran_skip_pass` tidak di-port ke Rust
+  (`tools/judge-harness-rs/src/preflight.rs` hanya memuat check
+  preflight generik: aritmetika/hash/total/skip/peta/injection;
+  grep `check_battery|_ambil_ran|skip_allowlist|summary_regex` atas
+  `tools/judge-harness-rs/src/` kosong; `diff_test.py` tidak menguji
+  baterai) — jadi tidak ada perubahan Rust ronde ini, dan
+  `diff_test.py` tetap 153/153 IDENTIK sesudah rebuild dari source.
+
+## 2026-12-08 — v14-distill-s17-fix2: ronde perbaikan EGM re-review atas fix1 (TIDAK LOLOS: 0 PEMBLOKIR / 1 MINOR / 1 DOKUMEN / 3 CATATAN)
+
+Ronde perbaikan atas kanvas fix1 (`judge-harness-v14-distill-s17-fix1`,
+EGM re-review `~/workspace/tmp/EGM-v14-distill-s17-fix1.md`). Kanvas
+sendiri (`judge-harness-v14-distill-s17-fix2`, salinan kanvas fix1).
+Hanya dua temuan baru yang diperbaiki (N-M-1, N-D-1) + penyesuaian
+angka yang mengikutinya; catatan N-C-1/N-C-2/N-C-3 TIDAK diubah.
+Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak
+disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+**BREAKING: tidak ada** — pelonggaran `_ambil_ran_skip_pass` hanya
+menerima regex yang dulu ditolak (RAN-saja); semua regex yang dulu
+diterima tetap diterima dengan hasil yang sama.
+
+- **N-M-1 prefilter q-gram (`run_judge.py`):** `l_gram` memakai
+  `ceil(m/(t+1))` — salah; garansi blok eksak adalah
+  `floor(m/(t+1))` (t edit membagi kutipan menjadi t+1 potongan
+  bersih yang jumlah panjangnya m-t, jadi potongan terpanjang
+  sekurang-kurangnya floor; edit di tengah potongan panjang bisa
+  menyisakan blok bersih hanya sepanjang floor, mis. m=5, t=1:
+  potongan 3+2, edit di potongan 3 menyisakan blok bersih panjang 2).
+  Diperbaiki ke `max(1, len(kutipan) // (ambang + 1))` + kalimat lema
+  di docstring diperbaiki. Vektor baru: "aZc" vs abc, "abZde" vs
+  abcde, "abcZefg" vs abcdefg → KORUPSI_TEMPELAN. Keempat vektor EGM
+  ronde 1 tetap lolos + kontrol regresi (kutipan parsial verbatim
+  tetap COCOK; ambang 3/20 edit → KORUPSI, 4/20 → fiktif).
+  Self-test run_judge 174 → 177.
+- **N-D-1 contoh `battery.yaml` (`false-green-patterns.md`,
+  `preflight.py`):** contoh `summary_regex` tidak cocok dengan baris
+  output nyata `run_judge --self-test` (ada `run_judge: ` di antara
+  `(` dan angka) dan hanya punya 1 grup padahal
+  `_ambil_ran_skip_pass` menuntut 3 grup → `check_battery` atas contoh
+  itu selalu HP-4. Dipilih pelonggaran RAN-saja (bukan contoh 3 grup):
+  baris nyata `self-test: OK (run_judge: 177 pemeriksaan ...`
+  hanya membawa satu angka, jadi regex 3 grup TIDAK PERNAH bisa cocok
+  dengan baris itu — memperbaiki contoh ke 3 grup akan meninggalkan
+  cacat (a) EGM tetap terbuka; sedangkan RAN-saja membuat contoh
+  benar-benar bisa dipakai apa adanya dengan output nyata.
+  `_ambil_ran_skip_pass` kini menerima tepat 1 grup (bernama RAN atau
+  posisional) sebagai (RAN, SKIP=0, PASS=RAN) — baris OK itu sendiri
+  sinyal lolos; suite yang runner-nya bisa me-skip WAJIB memakai
+  bentuk 3 grup (didokumentasikan di `false-green-patterns.md` dan
+  rubrik §17.2). Contoh diperbaiki ke
+  `"OK \\(run_judge: (?P<RAN>\\d+) pemeriksaan"` + `expected_min` /
+  `total_manifest` 174 → 177. Uji baru di `preflight.py --self-test`:
+  `check_battery` atas contoh dokumen apa adanya + log yang memenuhi
+  kontrak lain → ok=True.
+- **Konsistensi angka 174 → 177** (self-test run_judge bertambah 3):
+  `invariants.yaml` (komentar + expect), `merge-gate.md`,
+  `rubrik-judge.md` (§17.3), `claim.py` docstring,
+  `agent-claim-score.md`, komentar "tetap 174" di `run_judge.py`.
+  Sengaja dibiarkan 174: fixture echo self-test `claim.py:321`
+  (data uji, dinyatakan sah EGM ronde 1) dan seluruh entri CHANGELOG
+  fix1/distilasi (riwayat).
+
+## 2026-12-07 — v14-distill-s17-fix1: ronde perbaikan EGM atas distilasi §17 (TIDAK LOLOS: 0 PEMBLOKIR / 7 MINOR / 8 DOKUMEN / 12 CATATAN)
+
+Ronde perbaikan atas kanvas distilasi §17 (`judge-harness-v14-distill-s17`,
+EGM `~/workspace/tmp/EGM-v14-distill-s17.md`). Kanvas sendiri
+(`judge-harness-v14-distill-s17-fix1`, salinan kanvas distilasi).
+Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak
+disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+**BREAKING: tidak ada** — perilaku lama tanpa sentinel/tanpa
+`--disiplin`/`--self-review` tidak berubah, kecuali dua gagal-keras
+yang disengaja (M-2: manifest hilang/tak-cocok kini exit 2 paket-korup,
+bukan peringatan; M-6: dokumen diselaraskan ke gagal-keras yang sudah
+ada di kode).
+**KOREKSI D-2 Opus #15 (fix4): klaim "tidak ada" di atas SALAH** —
+sanggah N=1 tidak bergantung pada manifest: kutipan korup pada run
+tanpa sentinel kini exit 3 menunggu-sanggah (di push 79b1eb0 exit 1);
+tiap run berkutipan menulis baris log `kind: "integritas"` tambahan
+(baris itu TIDAK ikut laju monitor — `monitor.py` `judge_runs` hanya
+menghitung `kind=="run"`); `is_fiktif` N=3 berubah; dan `build()`
+sempat menolak penanda `[DARI-RINGKASAN]` (dibalik lagi M-11 fix4,
+lihat entri fix4). Klaim BREAKING entri fix2 (pelonggaran regex) dan
+fix3 (penolakan pola yang dulu lolos salah) tetap berdiri.
+
+- **M-1 klasifikasi kutipan (`run_judge.py`):** prefilter SequenceMatcher
+  0.7 diganti perbandingan jendela-substring (jarak edit Sellers ke
+  substring terbaik tiap baris, ambang 15% panjang kutipan + LANTAI 1
+  edit untuk kutipan pendek) dengan prefilter murah (panjang + n-gram
+  eksak, lema q-gram) sebelum DP O(m·n) — C-9 terjaga. COCOK verbatim
+  substring dipertahankan (perilaku pra-§17). Vektor baru: "7/8" vs
+  "golden 7/7" → KORUPSI_TEMPELAN; kutipan di tengah baris panjang
+  (1 karakter berubah) → KORUPSI_TEMPELAN; T-25 (pemisah terpotong,
+  substring verbatim) → COCOK; P1 ("25.6" vs "SAMA 19.2=19.2") →
+  RUJUKAN_FIKTIF. Contoh T-25/P1 di `paste-integrity.md` dikualifikasi
+  apa adanya (batas aturan, bukan klaim bekerja). Self-test run_judge
+  164 → 174.
+- **M-2 manifest hilang/tak-cocok (`run_judge.py`, `build_packet.py`):**
+  `muat_manifest_status` baru (ok/hilang/rusak/tanpa-sentinel/
+  sha-tidak-cocok); bila spec meminta sentinel tetapi manifest tidak
+  bisa dipakai → gagal-KERAS exit 2, verdict UNCLEAR, stage
+  paket-korup + baris kind "integritas" (keputusan paket-korup;
+  sentinel_expected None bila manifest tak ada — `_catat_integritas`
+  diubah dari 0 ke None). CLI `build_packet.py --sentinels` tanpa
+  -o/--manifest-out kini MENULIS manifest ke `packet_manifest.json` di
+  direktori kerja + pesan stderr yang jelas (dulu dibuang diam-diam).
+- **M-3 `claim.py`:** `_tree_sha` fallback mengecualikan SELURUH
+  direktori `runs/` (dulu hanya `runs/claims.jsonl` yang bermasalah
+  secara implisit — menulis klaim langsung menginvalidasi klaim itu,
+  `check` langsung KEDALUWARSA di pohon tanpa .git). Vektor baru:
+  extract → check satu tree dengan klaim di dalam tree → COCOK.
+  Self-test claim 16 → 17.
+- **M-4 `merge_gate.py post`:** perbandingan multiset
+  (`collections.Counter`) — perlu(L) = salinan L di kanonis dikurangi
+  salinan yang dihapus kanvas sendiri (selisih multiset naif
+  tambahan−merged TIDAK cukup: duplikasi kanonis 1x→2x yang kehilangan
+  satu salinan tetap lolos); + pemeriksaan penghapusan kanonis di
+  berkas KONFLIK (tidak boleh muncul kembali, kecuali kanvas
+  menambahkannya sendiri — tambahan multiset kanvas vs base).
+  Vektor baru: penghapusan B, duplikasi x, merge benar, pengecualian
+  kanvas-menambah-sendiri (+ negatifnya). Self-test merge_gate 13 → 18.
+- **M-5 `check_battery` (`preflight.py`):** `suite["negative"]` kini
+  dibaca sebagai DAFTAR NAMA canary (string tunggal = 1 nama); tiap
+  nama HARUS tercatat `CANARY_NEGATIF=<nama> HASIL=GAGAL`, kalau tidak
+  → gagal. Yaml self-test diperbarui (negative perintah → daftar
+  `[fix1]`, log `CANARY_NEGATIF=fix1`) + vektor gaya dokumen.
+- **M-6 T4b packet_sha tak cocok:** kode gagal-keras dipertahankan
+  (exit 3); DOKUMEN diselaraskan di ketiga tempat (SKILL.md §17.8,
+  `blind-self-review.md`, rubrik §17.8) menjadi gagal-keras. Vektor
+  self-test baru.
+- **M-7 + D-1..D-8 dokumen:** contoh `battery.yaml` memakai bentuk
+  `yaml_lite` (kunci tanpa nilai untuk daftar kosong; `negative`
+  daftar blok; `tree_arg: required` — bukan `--tree`) + uji yang
+  memuat contoh dokumen itu (`preflight.py --self-test`); expect
+  134 → 174 di `merge-gate.md`; `expected_min`/`total_manifest`
+  contoh 134 → 174; rasio `diff_test.py` ditulis sebagai kisaran
+  beserta catatan "bervariasi menurut beban mesin"; contoh klaim
+  134 → 174 (`claim.py` docstring + `agent-claim-score.md`); definisi
+  celah disamakan ke kode (penyebut = jendela 20 klaim tertutup
+  terakhir) di `agent-claim-score.md` + rubrik §17.6; D-7: entri
+  invarian baru `kasus_kalibrasi_102` (`find calibration/cases -type
+  f | wc -l`, expect "102") dan daftar di `merge-gate.md` + rubrik
+  §17.3 menjadi 6 entri (termasuk `pointer_compare`); D-8: docstring
+  D-SUBAGENT diperbaiki (aturan "stuck" 2-observasi/10-menit TIDAK
+  diimplementasikan — setiap send ke subagent berjalan adalah
+  pelanggaran).
+- **P-1:** typo help text `monitor.py` "LOlos" → "LOLOS".
+- **C-5/C-6:** satu kalimat asumsi kepercayaan di `merge-gate.md`
+  (`invariants.yaml` dijalankan `shell=True` — berkas harus dipercaya
+  sebagai kanonis) dan `claim-evidence.md` (`claims.jsonl` dijalankan
+  ulang `shell=True` — berkas klaim harus dipercaya).
+- **C-8:** D-KLAIM mempersempit regex — tahun 4-digit (19xx/20xx)
+  yang berdiri sendiri bukan klaim berangka; vektor self-test.
+  Self-test preflight_agent 18 → 20.
+- **C-10:** validasi skema `check_battery` — `tree_arg` harus
+  `"required"`, `expected_min`/`total_manifest` harus int (null →
+  pesan skema, bukan TypeError); vektor self-test.
+- **C-11:** satu kalimat di `paste-integrity.md` — `run_judge`
+  membandingkan gema dengan tag di manifest tanpa menghitung ulang
+  HMAC dari isi paket; manifest dipercaya penuh (ancaman
+  non-adversarial).
+- **Invarian:** `invariants.yaml` expect `selftest_run_judge`
+  164 → 174 + entri baru `kasus_kalibrasi_102`; `merge_gate.py
+  invariants` 6/6 lolos atas kanvas fix1.
+- **Tidak dikerjakan ronde ini:** C-3 (desain menunggu-sanggah tanpa
+  baris integritas), C-4 (bawaan merge 3-arah), C-7 (diterima untuk
+  berkas lokal), C-12 (bukan temuan), sanggah N=3 / penegakan 4
+  larangan diff-only / ambang Wilson / multi-chunk (tetap
+  [REKOMENDASI] pekerjaan lanjutan).
+
+## 2026-12-07 — v14-distill-s17: distilasi §17 ronde 8 Opus 5.5 (4,75 kredit, sesi 1801b364)
+
+Distilasi jawaban Opus ronde 8 (Q1–Q10) atas 8 kelemahan introspeksi
+(K-1..K-8) dari sesi kerja 29 Nov 2026. Kanvas sendiri
+(`judge-harness-v14-distill-s17`, salinan push clone HEAD 79b1eb0).
+Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak
+disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris.
+**BREAKING: tidak ada** — perilaku lama tanpa sentinel/tanpa
+`--disiplin`/`--self-review` tidak berubah (sentinel opt-in; paket
+tanpa sentinel byte-identik dengan build lama).
+**KOREKSI D-2 Opus #15 (fix4): klaim "tidak ada" di atas SALAH** —
+sanggah mekanis N=1 berlaku juga tanpa sentinel/manifest: kutipan
+korup (mis. golden 7/8) kini exit 3 menunggu-sanggah, di push
+79b1eb0 exit 1; setiap run N=1/N=3 yang punya kutipan menulis baris
+`kind: "integritas"` tambahan (tidak dihitung `monitor.load_runs`
+sebagai run laju — hanya `kind=="run"` yang dihitung); `is_fiktif`
+untuk N=3 berubah; `build()` menolak penanda `[DARI-RINGKASAN]`
+di isi paket (penolakan ini kemudian DIHAPUS M-11 fix4 — dua-duanya
+dicatat, lihat entri fix4).
+
+- **Q1 integritas tempelan:** `build_packet.py` — sentinel HMAC
+  tiap 40 baris non-kosong + awal/akhir seksi (`SENTINEL_EVERY=40`),
+  `build_with_manifest` + `packet_manifest.json` (sentinel, sha256
+  per seksi, baris per blok, baris kritis); `run_judge.py` — gema
+  sentinel (`GEMA_SENTINEL:`), klasifikasi kutipan
+  (COCOK/KORUPSI_TEMPELAN jarak edit ≤15%/RUJUKAN_FIKTIF/
+  TANPA-KUTIPAN), sanggah mekanis N=1 (DITARIK/DIPERTAHANKAN +
+  KUTIPAN_BARU; tanpa jawaban → exit 3 menunggu-sanggah; sanggah tak
+  valid → temuan gugur), baris log `kind: "integritas"`. Perbaikan
+  saat self-test: manifest terikat ke paketnya lewat `packet_sha256`
+  (manifest paket lain di direktori yang sama diabaikan — sempat
+  memicu paket-korup palsu). Self-test run_judge 134 → 164.
+- **Q2 hijau palsu:** `preflight.py --battery` (kontrak log +
+  skema suite: tree_arg, expected_min, summary_regex, negative,
+  TREE_SHA, canary negatif; vektor HP-1..HP-6). Adaptasi: `yaml_lite`
+  tidak mendukung flow collection `[]` — daftar kosong ditulis
+  sebagai kunci tanpa nilai.
+- **Q3 gerbang merge:** `scripts/merge_gate.py` (baru) + root
+  `invariants.yaml` (baru, 5 entri contoh Opus; semua 5 lolos atas
+  kanvas; expect selftest_run_judge diperbarui 134 → 164 — angka
+  TERUKUR, Opus menulis 117 era v1.3 stale).
+- **Q4 pembuktian klaim:** `scripts/claim.py` (baru) +
+  `runs/claims.jsonl` (extract/double/check/rebut/list; entri ganda
+  beda → TIDAK_COCOK; tree berubah → KEDALUWARSA; rebut atas tree
+  lain → MINTA_BUKTI_VERSI).
+- **Q5 alarm disiplin:** `scripts/preflight_agent.py` (baru,
+  D-KONOHA/D-TREE/D-IDEM/D-SUBAGENT/D-KLAIM/D-MERGE) + field
+  `disiplin` di `run_judge.py` (keras≥1 → UNCLEAR; ringan≥2 →
+  UNCLEAR; ringan 1 → hanya dicatat).
+- **Q6 skor kepercayaan agen (KERANGKA):** `monitor.py --agent` +
+  `--agent-add` + `--agent-close` (presisi + batas bawah Wilson 95%
+  + celah atas 20 klaim tertutup terakhir; ambang 0,80/20 klaim
+  DITUNDA sampai ada riwayat klaim — dicatat eksplisit di laporan).
+  Self-test monitor 42 → 54.
+- **Q9 blind self-review T4b (KERANGKA):** `run_judge.py
+  --self-review` (packet_sha harus cocok; BANGUN_ULANG → exit 3
+  paket-bangun-ulang tanpa log; TAMBAH_VERIFIKASI → cap UNCLEAR).
+- **Q7/Q8 aturan operasi:** protokol kompaksi + kebijakan notifikasi
+  di SKILL.md (§17.7) — bukan rubrik judge.
+- **Rubrik §17** (`references/rubrik-judge.md`): 17.0–17.9 mengikuti
+  kerangka Q10(c) Opus; notifikasi hanya dirujuk. **9 berkas referensi
+  baru:** paste-integrity, false-green-patterns, merge-gate,
+  claim-evidence, discipline-alarms, agent-claim-score,
+  compaction-protocol, blind-self-review, notification-policy.
+- **CI:** `ci_calibration.py` self-test 7 → 10 skrip (tambah
+  merge_gate, claim, preflight_agent).
+- **Belum diimplementasikan ([REKOMENDASI], pekerjaan lanjutan):**
+  sanggah mekanis N=3; penegakan mekanis 4 larangan diff-only §17.1(b);
+  pemecahan paket multi-chunk (sentinel saat ini chunk 1/1); ambang
+  Wilson 0,80/20 klaim (menunggu riwayat klaim).
+- **Catatan cerminan Rust (bukan ronde ini):** sentinel/manifest,
+  klasifikasi kutipan + sanggah, `--battery`, merge_gate, claim,
+  preflight_agent, `--agent`, dan T4b adalah perilaku Python baru
+  yang butuh cerminan Rust bila di-port; paritas Rust tidak tersentuh
+  ronde ini (`parse_verdict.py` tidak diubah).
+
 ## 2026-12-05 — v1.4 fix32: tutup 8 DOKUMEN Opus #14 (wording saja, tanpa perubahan logika)
 
 Ronde perbaikan atas Opus re-validasi #14 (verdict VALID, 3,38 kredit; 0 PEMBLOKIR, 0 MINOR, 8 DOKUMEN D-1..D-8 + saran lipatan NBSP). Satu kanvas (fix32). Tanpa perubahan set kalibrasi (tetap 102 kasus); rubrik YAML tidak disentuh (sha256 `4aecbbaf…` tetap); runs.jsonl tetap 2 baris. **BREAKING: tidak ada** — hanya komentar/docstring/prosa; perilaku kedua bahasa TIDAK berubah (diff vs merged hanya menyentuh komentar, docstring, dan prosa; self-test + diff_test 153/153 tetap hijau).

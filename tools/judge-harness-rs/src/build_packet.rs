@@ -132,6 +132,32 @@ fn evidence_id_ok(id: &str) -> bool {
     !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
 }
 
+/// EGM-B2-2 fix4-b3: cerminan _memuat_penanda Python — penanda
+/// ringkasan dicocokkan sesudah normalisasi: buang zero-width
+/// (ZWSP/ZWNJ/ZWJ/word joiner/BOM/soft hyphen), lipat fullwidth
+/// (U+FF01-U+FF5E) ke ASCII, lowercase. Urutan dan himpunan
+/// karakternya harus sama persis dengan Python.
+fn memuat_penanda(teks: &str) -> bool {
+    let norm: String = teks
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}' | '\u{00ad}'
+            )
+        })
+        .map(|c| {
+            if ('\u{ff01}'..='\u{ff5e}').contains(&c) {
+                char::from_u32(c as u32 - 0xFEE0).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .to_lowercase();
+    norm.contains("[dari-ringkasan]")
+}
+
 fn validate_evidence(evidence: &[Value]) -> Result<(), String> {
     let mut seen: Vec<Value> = Vec::new();
     for ev in evidence {
@@ -177,6 +203,20 @@ fn validate_evidence(evidence: &[Value]) -> Result<(), String> {
                 "entri bukti {} wajib punya 'sumber' dan 'isi'",
                 ev_id_str
             ));
+        }
+        // EGM-B-1 fix4-b2 + normalisasi EGM-B2-2 fix4-b3: cerminan
+        // build_packet.py — penanda ringkasan (termasuk varian
+        // case/zero-width/fullwidth) di isi/sumber bukti ditolak
+        // (field bukti); kutipan diff berpenanda literal tempatnya
+        // di sections.
+        for field in ["isi", "sumber"] {
+            let nilai = map.get(field).map(|v| v.py_str()).unwrap_or_default();
+            if memuat_penanda(&nilai) {
+                return Err(format!(
+                    "bukti {} field '{}' memuat penanda [DARI-RINGKASAN] — klaim ringkasan tidak boleh menjadi bukti; verifikasi lewat claim.py atau pindah kutipannya ke sections/context",
+                    ev_id_str, field
+                ));
+            }
         }
     }
     Ok(())
@@ -315,6 +355,29 @@ fn render_change_test_map(entries: &[Value]) -> Result<Vec<String>, String> {
             }
             None => String::new(),
         };
+        // EGM-B2-1 fix4-b3: cerminan build_packet.py — penanda
+        // ringkasan (termasuk varian case/zero-width/fullwidth,
+        // EGM-B2-2) di change/tests/note ditolak; seksi ini peta
+        // terstruktur cakupan tes, kelas yang sama dengan
+        // battery/evidence. note di sini sudah berbentuk render
+        // (" — ..." atau kosong), jadi yang diperiksa persis yang
+        // dirender.
+        for (field, nilai) in [("change", &change), ("note", &note)] {
+            if memuat_penanda(nilai) {
+                return Err(format!(
+                    "change_test_map field '{}' memuat penanda [DARI-RINGKASAN] — klaim ringkasan tidak boleh masuk seksi PETA PERUBAHAN → TES; verifikasi lewat claim.py atau pindah ke context/sections",
+                    field
+                ));
+            }
+        }
+        for tes in &tests {
+            if memuat_penanda(tes) {
+                return Err(
+                    "change_test_map field 'tests' memuat penanda [DARI-RINGKASAN] — klaim ringkasan tidak boleh masuk seksi PETA PERUBAHAN → TES; verifikasi lewat claim.py atau pindah ke context/sections"
+                        .to_string(),
+                );
+            }
+        }
         if !tests.is_empty() {
             lines.push(format!("- {} → tes: {}{}", change, tests.join(", "), note));
         } else {
@@ -360,6 +423,16 @@ pub fn build(spec: &Value) -> Result<String, String> {
                 .map(|ln| py_rstrip(&ln).to_string())
                 .collect();
         }
+    }
+    // EGM-B-1 fix4-b2 + normalisasi EGM-B2-2 fix4-b3: cerminan
+    // build_packet.py — penanda ringkasan (termasuk varian
+    // case/zero-width/fullwidth) di battery akhir (spec maupun
+    // battery_file) ditolak.
+    if battery.iter().any(|ln| memuat_penanda(ln)) {
+        return Err(
+            "battery memuat penanda [DARI-RINGKASAN] — klaim ringkasan tidak boleh masuk seksi ANGKA BATERAI (hasil run langsung); verifikasi lewat claim.py atau pindah ke context/sections"
+                .to_string(),
+        );
     }
     if !battery.is_empty() {
         out.push("## ANGKA BATERAI (hasil run langsung, bukan klaim)".to_string());

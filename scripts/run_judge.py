@@ -115,6 +115,39 @@ N=3 (--n 3 + 3x --verdict-file) + verifikasi tertarget (rubrik §12.2 kanonik):
   + daftar pemblokir terkonfirmasi beserta basisnya (blockers:
   majority / targeted_verification + verification_id).
 
+§17 — penilaian diri agen (rubrik §17, Opus ronde 8; v1.4 distilasi):
+  - Integritas tempelan Q1: paket opt-in bersentinel (spec
+    "sentinels": true — build_packet.py; sentinel tiap 40 baris
+    non-kosong + awal/akhir seksi; manifest packet_manifest.json di
+    samping paket). Judge wajib membuka verdict dengan
+    "GEMA_SENTINEL: S0001 k7q, ...". Sentinel hilang/berurutan salah
+    -> paket korup (exit 2, stage paket-korup, verdict tidak dipakai,
+    baris kind "integritas"). Manifest hilang/rusak/sha tidak cocok
+    padahal spec meminta sentinel -> paket korup juga (exit 2, stage
+    paket-korup, baris integritas, sentinel_expected None) — gagal
+    keras, bukan peringatan (M-2 fix1). Tag salah -> ulangi sekali (exit 3,
+    stage gema-sentinel-salah); salah lagi -> M-OUTPUT (exit 3,
+    stage m-output). Kutipan temuan diperiksa mekanis terhadap berkas
+    paket: cocok (verbatim substring, perilaku pra-§17) /
+    KORUPSI_TEMPELAN (jarak edit ke substring baris <= 15% panjang
+    kutipan, lantai 1 edit untuk kutipan pendek — M-1 fix1) /
+    RUJUKAN_FIKTIF (is_fiktif tidak lagi membuang kutipan korup sebagai fiktif).
+    N=1: temuan korup masuk sanggah mekanis — prompt sanggah berisi
+    kutipan judge + teks berkas yang benar + baris + sha; tanpa jawaban
+    sanggah -> exit 3 (menunggu-sanggah); jawaban SANGGAH: DITARIK
+    menghapus temuan, DIPERTAHANKAN dengan KUTIPAN_BARU yang verbatim
+    di paket mempertahankannya (sanggah tak valid -> temuan gugur,
+    fail-closed). N=3: temuan korup dicatat di baris integritas +
+    dilampirkan ke prompt terfokus; sanggah mekanis N=3 belum
+    diimplementasikan (lihat references/paste-integrity.md).
+  - Disiplin Q5: --disiplin <laporan preflight_agent.py> — field
+    "disiplin" dicatat di tiap baris run + ringkasan; keras >=1 atau
+    ringan >=2 -> verdict paling jauh UNCLEAR (mekanisme
+    _terapkan_batas_unclear yang sama dengan preflight dilewati).
+  - Blind self-review T4b Q9: --self-review <manifest> — hasil
+    BANGUN_ULANG menolak paket (exit 3, stage paket-bangun-ulang),
+    TAMBAH_VERIFIKASI membatasi ke UNCLEAR; manifest dicatat di run log.
+
 Exit code (T-20, v1.4 — selaras taksonomi error round-7
 references/error-taxonomy-exit-codes.md):
   0 = verdict akhir VALID
@@ -306,8 +339,14 @@ def build_or_reuse_packet(spec, packet_out, reuse=False):
     Isi sama -> dipakai apa adanya. Isi berbeda + reuse -> isi lama
     dipakai + peringatan (hasil terbaik UNCLEAR, diterapkan run_flow).
     Isi berbeda tanpa reuse -> PacketMismatchError (kedua sha256).
+    Bila spec meminta sentinel (§17.1), paket dibangun lewat
+    build_with_manifest dan packet_manifest.json ditulis di samping
+    paket yang baru dibangun.
     """
-    fresh = build_packet.build(spec)
+    if spec.get("sentinels"):
+        fresh, manifest = build_packet.build_with_manifest(spec)
+    else:
+        fresh, manifest = build_packet.build(spec), None
     dest = Path(packet_out)
     if dest.is_file():
         existing = dest.read_text(encoding="utf-8")
@@ -325,6 +364,8 @@ def build_or_reuse_packet(spec, packet_out, reuse=False):
         return existing, old_sha, warn, False
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(fresh, encoding="utf-8")
+    if manifest and manifest.get("sentinel"):
+        build_packet.tulis_manifest(manifest, str(dest))
     return fresh, hashlib.sha256(fresh.encode("utf-8")).hexdigest(), None, True
 
 
@@ -523,8 +564,327 @@ def is_fiktif(finding, packet_text):
         return True, f"merujuk bukti tidak dikenal: {', '.join(bad)}"
     kut = finding.get("kutipan")
     if kut and kut not in (packet_text or ""):
+        # §17.1 / Q1(c): kutipan tidak verbatim BELUM tentu fiktif —
+        # bisa jadi KORUPSI_TEMPELAN (mirip baris berkas, jarak edit
+        # kecil). Yang korup TIDAK dibuang sebagai fiktif; ia masuk
+        # verifikasi tertarget / sanggah mekanis dengan teks berkas
+        # yang benar.
+        status, det = klasifikasi_kutipan(kut, packet_text)
+        if status == "KORUPSI_TEMPELAN":
+            return False, ("kutipan tidak verbatim tetapi mirip baris "
+                           f"{det['baris']} (jarak edit {det['jarak_edit']}) "
+                           "— KORUPSI_TEMPELAN, bukan fiktif")
         return True, "kutipan tidak ditemukan verbatim di paket"
     return False, ""
+
+
+# --- §17.1 / Q1 ronde 8: integritas tempelan ---
+# LLM tidak bisa menghitung sha256 — karena itu gema sentinel (salinan
+# judge) + pemeriksaan kutipan mekanis SETELAH verdict adalah dua
+# deteksi yang andal; checksum per seksi hanya untuk harness.
+# Ambang Opus (verbatim ronde 8): sentinel tiap 40 baris non-kosong,
+# jarak edit <= 15% (rasio kemiripan >= 0,85).
+JARAK_EDIT_MAKS = 0.15
+GEMA_SENTINEL_RE = re.compile(r"GEMA_SENTINEL:\s*(.*)$")
+GEMA_PASANGAN_RE = re.compile(r"S(\d{4})\s+([0-9a-f]{3})")
+
+
+def edit_distance(a, b):
+    """Jarak Levenshtein (jumlah edit karakter minimal)."""
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[len(b)]
+
+
+def _jarak_substring(kutipan, baris):
+    """Jarak edit minimum antara `kutipan` dan substring mana pun dari
+    `baris` (pencocokan substring aproksimatif, algoritma Sellers:
+    DP O(len(kutipan) x len(baris)); baris pertama 0 = awalan baris
+    gratis, jadi kutipan yang tertanam di tengah baris panjang tidak
+    dihukum panjang barisnya — kebalikan dari SequenceMatcher yang
+    menghukum perbedaan panjang dan jadi sumber M-1)."""
+    m, n = len(kutipan), len(baris)
+    if m == 0:
+        return 0
+    prev = [0] * (n + 1)
+    for i in range(1, m + 1):
+        cur = [i] + [0] * n
+        ci = kutipan[i - 1]
+        for j in range(1, n + 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1,
+                         prev[j - 1] + (ci != baris[j - 1]))
+        prev = cur
+    return min(prev)
+
+
+def klasifikasi_kutipan(kutipan, packet_text):
+    """Klasifikasi satu kutipan judge terhadap berkas paket asli.
+    Kembalikan (status, detail): COCOK / KORUPSI_TEMPELAN (baris paling
+    mirip + jarak_edit) / RUJUKAN_FIKTIF / TANPA-KUTIPAN.
+
+    Aturan (M-1 fix1, menggantikan prefilter SequenceMatcher 0.7):
+    - COCOK bila kutipan verbatim substring dari teks paket (perilaku
+      pra-§17 dipertahankan — kutipan parsial yang sah tidak boleh
+      regresi; konsekuensinya pemisah tabel yang terpotong, mis.
+      `|---|---|---|` dari baris `|---|---|---|---|---|`, TETAP COCOK
+      karena tidak bisa dibedakan dari kutipan parsial yang sah —
+      lihat references/paste-integrity.md).
+    - Bila tidak verbatim, kutipan dibandingkan dengan tiap baris
+      lewat _jarak_substring (jarak edit ke substring terbaik baris
+      itu, bukan ke seluruh baris). Ambang: jarak <= 15% panjang
+      kutipan, dengan LANTAI 1 edit untuk kutipan pendek (kutipan 3
+      karakter yang 1 karakternya berubah, mis. `7/8` vs baris
+      `golden 7/7`, adalah KORUPSI_TEMPELAN — tanpa lantai, ambang
+      15% dari 3 karakter = 0 edit dan korupsi 1-angka tidak pernah
+      tertangkap). `jarak_edit` yang dilaporkan = jarak / max(panjang
+      kutipan, panjang baris); untuk kutipan pendek, lantai 1 edit
+      bisa membuat rasio ini > 0,15 — itu disengaja.
+    - Batas aturan (dikualifikasi di paste-integrity.md): kutipan
+      yang tidak punya jendela mirip dalam ambang, mis. P1 `25.6`
+      vs baris `SAMA 19.2=19.2` (jarak 3 dari 4 karakter), tetap
+      RUJUKAN_FIKTIF — masih tidak dipercaya, hanya statusnya fiktif
+      bukan korupsi.
+    - Biaya (C-9): sebelum DP O(m.n) tiap baris dilewati dua
+      prefilter murah — panjang baris (jarak minimal >= selisih
+      panjang) dan n-gram eksak (bila jarak <= t edit, kutipan pasti
+      berbagi satu substring eksak sepanjang floor(m/(t+1)) dengan
+      baris — lema q-gram: t edit membagi kutipan menjadi t+1
+      potongan bersih yang jumlah panjangnya m-t, jadi potongan
+      terpanjang sekurang-kurangnya floor(m/(t+1)); ceil SALAH —
+      edit di tengah potongan panjang bisa menyisakan blok bersih
+      hanya sepanjang floor, mis. m=5, t=1: potongan 3+2, edit di
+      potongan 3 menyisakan blok bersih panjang 2 — N-M-1 fix2);
+      hanya baris yang lolos keduanya yang dihitung DP-nya."""
+    if not kutipan:
+        return "TANPA-KUTIPAN", None
+    if kutipan in (packet_text or ""):
+        return "COCOK", None
+    ambang = max(1, int(JARAK_EDIT_MAKS * len(kutipan)))
+    l_gram = max(1, len(kutipan) // (ambang + 1))
+    gram = [kutipan[i:i + l_gram]
+            for i in range(len(kutipan) - l_gram + 1)]
+    terbaik = None
+    for i, ln in enumerate((packet_text or "").splitlines(), 1):
+        if len(ln) < len(kutipan) - ambang:
+            continue
+        if not any(g in ln for g in gram):
+            continue
+        dist = _jarak_substring(kutipan, ln)
+        if dist > ambang:
+            continue
+        rasio = dist / max(len(kutipan), len(ln), 1)
+        if terbaik is None or dist < terbaik[3]:
+            terbaik = (i, ln, rasio, dist)
+    if terbaik is not None:
+        return ("KORUPSI_TEMPELAN",
+                {"baris": terbaik[0], "teks_berkas": terbaik[1],
+                 "jarak_edit": round(terbaik[2], 4),
+                 "edit": terbaik[3]})
+    return "RUJUKAN_FIKTIF", None
+
+
+def periksa_kutipan(findings, packet_text):
+    """Periksa semua kutipan temuan; kembalikan entri non-COCOK:
+    {temuan, kutipan, status, baris, teks_berkas, jarak_edit}."""
+    out = []
+    for f in findings or []:
+        kut = f.get("kutipan")
+        if not kut:
+            continue
+        status, det = klasifikasi_kutipan(kut, packet_text)
+        if status == "COCOK":
+            continue
+        entri = {"temuan": f.get("id"), "kutipan": kut, "status": status}
+        if det:
+            entri.update(det)
+        out.append(entri)
+    return out
+
+
+def parse_gema_sentinel(verdict_text):
+    """Ambil gema sentinel dari verdict: baris 'GEMA_SENTINEL: S0001
+    k7q, ...'. Kembalikan [(nomor:int, tag)] atau None bila baris
+    tidak ada. Normalisasi baris memakai _normalisasi_baris_gema
+    (bullet/backtick/tebal di awal baris)."""
+    for ln in (verdict_text or "").splitlines():
+        s = _normalisasi_baris_gema(ln)
+        m = GEMA_SENTINEL_RE.search(s)
+        if m:
+            return [(int(n), t) for n, t in
+                    GEMA_PASANGAN_RE.findall(m.group(1))]
+    return None
+
+
+def bandingkan_gema(gema, manifest):
+    """Bandingkan gema judge dengan manifest. Kembalikan
+    (status, detail): 'cocok' / 'hilang' (sentinel tidak digemakan) /
+    'urutan-salah' / 'tag-salah' (nomor ada, tag beda — judge salah
+    salin)."""
+    harap = [(int(s["id"][1:]), s["tag"]) for s in manifest["sentinel"]]
+    if gema is None:
+        return "hilang", {"hilang": [f"S{n:04d}" for n, _ in harap]}
+    id_harap = [n for n, _ in harap]
+    id_gema = [n for n, _ in gema]
+    hilang = [f"S{n:04d}" for n in id_harap if n not in id_gema]
+    if hilang:
+        return "hilang", {"hilang": hilang}
+    if id_gema != id_harap:
+        return "urutan-salah", {"harap": id_harap, "digema": id_gema}
+    salah = [{"id": f"S{n:04d}", "harap": t_h, "digema": t_g}
+             for (n, t_h), (_, t_g) in zip(harap, gema) if t_h != t_g]
+    if salah:
+        return "tag-salah", {"salah": salah}
+    return "cocok", {}
+
+
+def muat_manifest_status(packet_out):
+    """Muat packet_manifest.json di samping paket. Kembalikan
+    (manifest_atau_None, status): status 'ok' | 'hilang' (berkas tidak
+    ada) | 'rusak' (bukan JSON / bukan pemetaan) | 'tanpa-sentinel'
+    | 'sha-tidak-cocok' (packet_sha256 tidak cocok dengan berkas paket
+    — manifest milik paket lain di direktori yang sama)."""
+    p = Path(packet_out).parent / "packet_manifest.json"
+    if not p.is_file():
+        return None, "hilang"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None, "rusak"
+    if not isinstance(data, dict) or not data.get("sentinel"):
+        return None, "tanpa-sentinel"
+    pkt = Path(packet_out)
+    if pkt.is_file():
+        sha_pkt = hashlib.sha256(pkt.read_bytes()).hexdigest()
+        if data.get("packet_sha256") != sha_pkt:
+            return None, "sha-tidak-cocok"
+    return data, "ok"
+
+
+def muat_manifest(packet_out):
+    """Muat packet_manifest.json di samping paket; None bila tidak ada,
+    tanpa sentinel, atau packet_sha256-nya tidak cocok dengan berkas
+    paket (manifest milik paket lain di direktori yang sama)."""
+    data, _status = muat_manifest_status(packet_out)
+    return data
+
+
+def _catat_integritas(log_path, packet_sha, build_sha, manifest,
+                      kutipan_total, kutipan_cocok, korupsi, fiktif,
+                      keputusan, sentinel_echoed=None, sentinel_missing=None):
+    """Tulis baris kind 'integritas' (skema Opus Q1(c)) ke run log."""
+    harap = manifest["sentinel"] if manifest else []
+    rec = {"ts": _ts(), "run_id": _run_id(), "kind": "integritas",
+           "packet_sha256": packet_sha,
+           "build_sha": build_sha,
+           "sentinel_expected": len(harap) if manifest else None,
+           "sentinel_echoed": sentinel_echoed,
+           "sentinel_missing": sentinel_missing or [],
+           "kutipan_total": kutipan_total,
+           "kutipan_cocok": kutipan_cocok,
+           "korupsi": korupsi, "fiktif": fiktif,
+           "keputusan": keputusan}
+    _log_record(rec, log_path)
+    return rec
+
+
+def bangun_prompt_sanggah(korupsi, packet_sha):
+    """Prompt sanggah mekanis Q1(c)(4) untuk satu temuan KORUPSI_TEMPELAN:
+    kutipan judge, teks berkas yang benar, baris, sha. Agen tidak
+    menulis argumen — isi sanggahan hanya teks berkas."""
+    lines = []
+    lines.append("SANGGAHAN MEKANIS — kutipan tidak cocok dengan berkas.")
+    lines.append(f"packet_sha256: {packet_sha}")
+    lines.append(f"temuan: {korupsi.get('temuan')}")
+    lines.append(f"kutipan Anda: \"{korupsi.get('kutipan')}\"")
+    lines.append("Kutipan Anda tidak cocok dengan berkas. Pertahankan "
+                 "temuan hanya dengan bukti lain yang ada di teks berkas "
+                 "di bawah, atau tarik.")
+    lines.append("")
+    lines.append("TEKS BERKAS (satu-satunya rujukan yang boleh dipakai):")
+    lines.append(f"  baris: {korupsi.get('baris')}")
+    lines.append(f"  teks: \"{korupsi.get('teks_berkas')}\"")
+    lines.append(f"  jarak edit: {korupsi.get('jarak_edit')}")
+    lines.append("")
+    lines.append("FORMAT JAWABAN:")
+    lines.append("  Baris PERTAMA jawabanmu harus tepat salah satu dari:")
+    lines.append("    SANGGAH: DITARIK")
+    lines.append("    SANGGAH: DIPERTAHANKAN")
+    lines.append("  Bila DIPERTAHANKAN, baris berikutnya harus tepat:")
+    lines.append("    KUTIPAN_BARU: \"<kutipan verbatim dari teks berkas "
+                 "di atas>\"")
+    lines.append("  Jangan menulis argumen — isi sanggahan hanya teks berkas.")
+    return "\n".join(lines) + "\n"
+
+
+def parse_sanggah(text):
+    """Urai jawaban sanggah: {'hasil': DITARIK|DIPERTAHANKAN|None,
+    'kutipan_baru': str|None}."""
+    hasil, baru = None, None
+    for ln in (text or "").splitlines():
+        s = _normalisasi_baris_gema(ln)
+        m = re.match(r"^SANGGAH:\s*(DITARIK|DIPERTAHANKAN)\s*$", s)
+        if m and hasil is None:
+            hasil = m.group(1)
+        m2 = re.match(r"^KUTIPAN_BARU:\s*\"(.*)\"\s*$", s)
+        if m2 and baru is None:
+            baru = m2.group(1)
+    return {"hasil": hasil, "kutipan_baru": baru}
+
+
+# --- §17.5 / Q5 ronde 8: field disiplin ---
+def _muat_disiplin(path):
+    """Muat laporan preflight_agent.py (JSON). Kembalikan dict dengan
+    keras/ringan int; ValueError bila bentuknya salah."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or "keras" not in data \
+            or "ringan" not in data:
+        raise ValueError(f"berkas disiplin bukan laporan preflight_agent: "
+                         f"{path}")
+    return data
+
+
+def _terapkan_batas_disiplin(final, disiplin, warnings):
+    """Ambang Q5(c): keras >=1 -> paling jauh UNCLEAR; ringan >=2 ->
+    paling jauh UNCLEAR; ringan 1 -> hanya dicatat."""
+    if not disiplin:
+        return final
+    keras, ringan = int(disiplin.get("keras", 0)), int(disiplin.get("ringan", 0))
+    if keras >= 1:
+        return _terapkan_batas_unclear(
+            final, f"disiplin: {keras} pelanggaran keras", warnings)
+    if ringan >= 2:
+        return _terapkan_batas_unclear(
+            final, f"disiplin: {ringan} pelanggaran ringan", warnings)
+    return final
+
+
+# --- §17.8 / Q9 ronde 8: gerbang T4b (blind self-review) ---
+def _muat_self_review(path, packet_sha):
+    """Muat manifest self_review T4b; ValueError bila packet_sha tidak
+    cocok (review untuk paket lain) atau hasil tidak dikenal."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"self-review bukan pemetaan: {path}")
+    if data.get("packet_sha") != packet_sha:
+        raise ValueError("self-review untuk packet_sha lain "
+                         f"({str(data.get('packet_sha'))[:12]}… != "
+                         f"{str(packet_sha)[:12]}…) — bangun ulang paket "
+                         "+ review")
+    if data.get("hasil") not in ("LOLOS", "BANGUN_ULANG", "TAMBAH_VERIFIKASI"):
+        raise ValueError(f"self-review hasil tidak dikenal: "
+                         f"{data.get('hasil')!r}")
+    return data
 
 
 def load_criteria(rubric_path):
@@ -568,6 +928,15 @@ def build_targeted_prompt(cluster, criterion, packet_text, verification_id):
     lines.append(f"  bukti yang dikutip: {', '.join(f.get('bukti_ids') or []) or '(tidak ada)'}")
     if f.get("kutipan"):
         lines.append(f"  kutipan: \"{f['kutipan']}\"")
+    if cluster.get("korupsi"):
+        k = cluster["korupsi"]
+        lines.append("  PERINGATAN MEKANIS (Q1(c)): kutipan di atas tidak "
+                     "cocok verbatim dengan paket; baris paling mirip di "
+                     "berkas paket:")
+        lines.append(f"    baris {k.get('baris')}: \"{k.get('teks_berkas')}\" "
+                     f"(jarak edit {k.get('jarak_edit')})")
+        lines.append("    Bila kutipan memang korup, temuan hanya boleh "
+                     "dipertahankan dengan bukti lain yang ada di paket.")
     lines.append("")
     lines.append("BUKTI YANG DIKUTIP (verbatim dari paket — satu-satunya "
                  "rujukan yang boleh dipakai):")
@@ -1205,7 +1574,8 @@ def _catat_preflight_gagal(project, version, backend, model, rubric_hash,
 def run_flow(spec_path, preflight_path, backend, model, project, version,
              packet_out, verdict_files, costs, n,
              log_path=None, targeted_files=None, targeted_costs=None,
-             mode="release", skip_preflight=False, reuse_packet=False):
+             mode="release", skip_preflight=False, reuse_packet=False,
+             disiplin_path=None, self_review_path=None, sanggah_files=None):
     """Alur utama. Kembalikan (exit_code, ringkasan_dict).
     targeted_files: berkas teks verifikasi tertarget (kiro-web/manual);
     urutan yang disarankan = urutan klaster 1/3, tetapi pengikatan akhir
@@ -1214,7 +1584,14 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     lain -> catatan). skip_preflight: lewati preflight — HANYA sah
     bersama mode='routine' (T-01); hasil terbaik UNCLEAR. reuse_packet:
     pakai ulang berkas --packet-out walau isinya berbeda (T-02); hasil
-    terbaik UNCLEAR."""
+    terbaik UNCLEAR. disiplin_path: laporan JSON preflight_agent.py
+    (§17.5) — field 'disiplin' dicatat di run log, ambang Q5(c)
+    diterapkan (keras>=1 atau ringan>=2 -> paling jauh UNCLEAR).
+    self_review_path: manifest blind self-review T4b (§17.8) — hasil
+    BANGUN_ULANG menolak paket, TAMBAH_VERIFIKASI membatasi ke UNCLEAR.
+    sanggah_files: jawaban sanggah mekanis Q1(c) untuk temuan
+    KORUPSI_TEMPELAN (N=1); tanpa ini runner berhenti exit 3
+    menunggu-sanggah."""
     if backend not in ("kiro-web", "manual"):
         raise ValueError(
             f"backend tidak dikenal: {backend!r} — backend yang dikenal: "
@@ -1318,6 +1695,51 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         warnings_global.append("preflight dilewati secara eksplisit "
                                "(--mode routine --skip-preflight) — hasil "
                                "terbaik UNCLEAR")
+    # §17.1: manifest sentinel (bila ada). Bila spec meminta sentinel
+    # tetapi manifest hilang / rusak / tanpa sentinel / sha-nya tidak
+    # cocok (M-2 fix1): gagal-KERAS — exit 2, verdict UNCLEAR, stage
+    # paket-korup + baris kind "integritas" (keputusan paket-korup;
+    # sentinel_expected None bila manifest tak ada). Manifest yang
+    # hilang TIDAK BOLEH menurunkan perlindungan menjadi nol secara
+    # diam-diam (peringatan saja): satu berkas hilang = seluruh §17.1
+    # mati tanpa jejak di log. Perilaku lama (hanya peringatan, verdict
+    # jalan sampai VALID) dihapus.
+    manifest, manifest_status = muat_manifest_status(packet_out)
+    if spec.get("sentinels") and manifest is None:
+        _catat_integritas(
+            log_path, packet_sha, None, None,
+            0, 0, [], [], "paket-korup",
+            sentinel_echoed=None, sentinel_missing=[])
+        print(f"PAKET KORUP — manifest sentinel {manifest_status}: "
+              "spec meminta sentinel tetapi packet_manifest.json tidak "
+              "bisa dipakai — gema sentinel tidak bisa diperiksa, "
+              "verdict tidak dipakai.", file=sys.stderr)
+        return EXIT_UNCLEAR, {"verdict": "UNCLEAR",
+                              "stage": "paket-korup",
+                              "packet_sha256": packet_sha,
+                              "manifest_status": manifest_status}
+    # §17.8 (T4b): gerbang blind self-review — paket yang berstatus
+    # BANGUN_ULANG DITOLAK sebelum judge dipanggil; TAMBAH_VERIFIKASI
+    # membatasi verdict ke UNCLEAR (diterapkan di akhir).
+    self_review = None
+    sr_cap_unclear = False
+    if self_review_path:
+        self_review = _muat_self_review(self_review_path, packet_sha)
+        if self_review["hasil"] == "BANGUN_ULANG":
+            print("PAKET DITOLAK T4b — blind self-review berstatus "
+                  "BANGUN_ULANG: bangun ulang paket, jangan kirim paket "
+                  "ini ke judge.", file=sys.stderr)
+            return EXIT_TANPA_VERDICT, {"verdict": None,
+                                        "stage": "paket-bangun-ulang",
+                                        "packet_sha256": packet_sha}
+        if self_review["hasil"] == "TAMBAH_VERIFIKASI":
+            warnings_global.append("blind self-review T4b: TAMBAH_VERIFIKASI "
+                                   "— hasil terbaik UNCLEAR")
+            sr_cap_unclear = True
+    # §17.5: laporan disiplin (preflight_agent.py) — dicatat di run log.
+    disiplin = None
+    if disiplin_path:
+        disiplin = _muat_disiplin(disiplin_path)
 
     # 3. Backend (kiro-web/manual): verdict dibaca dari berkas.
     verdict_texts = []
@@ -1339,6 +1761,73 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         raise ValueError(f"--cost diberikan {len(costs)} kali tapi hanya ada "
                          f"{len(verdict_texts)} verdict")
 
+    # §17.1: gema sentinel — paket korup (sentinel hilang / berurutan
+    # salah) -> verdict tidak dipakai, exit 2 stage paket-korup +
+    # baris kind "integritas". Tag salah -> judge salah salin: ulangi
+    # sekali (exit 3, sidecar penanda), kalau salah lagi -> M-OUTPUT
+    # (exit 3 stage m-output).
+    if manifest is not None:
+        gema_buruk = None
+        for vt in verdict_texts:
+            gema = parse_gema_sentinel(vt)
+            status_gema, det_gema = bandingkan_gema(gema, manifest)
+            if status_gema in ("hilang", "urutan-salah"):
+                gema_buruk = (status_gema, det_gema)
+                break
+            if status_gema == "tag-salah":
+                gema_buruk = (status_gema, det_gema)
+                break
+        if gema_buruk and gema_buruk[0] in ("hilang", "urutan-salah"):
+            hilang = gema_buruk[1].get("hilang", [])
+            _catat_integritas(
+                log_path, packet_sha, manifest["build_sha"], manifest,
+                0, 0, [], [], "paket-korup",
+                sentinel_echoed=len(manifest["sentinel"]) - len(hilang),
+                sentinel_missing=hilang)
+            print(f"PAKET KORUP — gema sentinel {gema_buruk[0]}: "
+                  f"{gema_buruk[1]} — verdict tidak dipakai.",
+                  file=sys.stderr)
+            return EXIT_UNCLEAR, {"verdict": "UNCLEAR",
+                                  "stage": "paket-korup",
+                                  "packet_sha256": packet_sha,
+                                  "gema": gema_buruk[1]}
+        if gema_buruk and gema_buruk[0] == "tag-salah":
+            sidecar = Path(f"{packet_out}.gema-retry")
+            if not sidecar.is_file():
+                sidecar.write_text("1", encoding="utf-8")
+                print("GEMA SENTINEL SALAH SALIN — tag sentinel digemakan "
+                      "judge tidak cocok dengan manifest "
+                      f"{gema_buruk[1]}. Minta judge menggemakan ulang "
+                      "sekali (satu percobaan ulang).",
+                      file=sys.stderr)
+                return EXIT_TANPA_VERDICT, {
+                    "verdict": None, "stage": "gema-sentinel-salah",
+                    "packet_sha256": packet_sha, "gema": gema_buruk[1]}
+            sidecar.unlink()
+            print("M-OUTPUT — gema sentinel salah salin untuk kedua "
+                  "kalinya; output judge tidak dapat dipakai.",
+                  file=sys.stderr)
+            return EXIT_TANPA_VERDICT, {"verdict": None, "stage": "m-output",
+                                        "packet_sha256": packet_sha,
+                                        "gema": gema_buruk[1]}
+        # M-13 fix4 + EGM-B-4 fix4-b2: gema LOLOS (manifest ada dan
+        # minimal satu gema benar-benar dibandingkan tanpa temuan
+        # buruk) -> hapus sidecar .gema-retry bila ada. Sidecar
+        # adalah token "satu percobaan ulang sudah dipakai" untuk
+        # PUTARAN ini; bila dibiarkan, ronde berikutnya di
+        # --packet-out yang sama dengan tag salah langsung M-OUTPUT
+        # tanpa kesempatan ulang. Pembersihan di sini (bukan di akhir
+        # run): gema yang benar berarti percobaan ulang sudah
+        # berhasil dipakai, jadi slate bersih untuk ronde berikut apa
+        # pun hasil akhir verdictnya. Run TANPA sentinel (manifest
+        # None) TIDAK membersihkan: token anggaran retry ronde
+        # sentinel tidak boleh ter-reset oleh run yang tidak
+        # memeriksa gema sama sekali.
+        if verdict_texts:
+            _sidecar_gema = Path(f"{packet_out}.gema-retry")
+            if _sidecar_gema.is_file():
+                _sidecar_gema.unlink()
+
     # 4. Urai tiap verdict DALAM MEMORI (belum dicatat). Pencatatan
     #    per-run + ringkasan dilakukan SETELAH keputusan final, supaya
     #    alur dua-langkah verifikasi tertarget (exit 3 lalu ulangi)
@@ -1352,6 +1841,99 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
 
     if n == 1:
         final = parsed_runs[0]["verdict"]
+        # §17.1 / Q1(c): sanggah mekanis atas kutipan KORUPSI_TEMPELAN.
+        # Kutipan diperiksa terhadap BERKAS paket asli (bukan teks
+        # tempelan). Bila ada yang korup: tulis prompt sanggah (kutipan
+        # judge + teks berkas yang benar + baris + sha) dan tunggu
+        # jawaban sanggah; temuan yang ditarik dihapus, yang
+        # dipertahankan dengan kutipan baru yang verbatim di paket
+        # berdiri dengan rujukan baru. Tanpa jawaban sanggah -> exit 3.
+        semua_temuan = parsed_runs[0]["findings"]
+        kutipan_total = sum(1 for f in semua_temuan if f.get("kutipan"))
+        non_cocok = periksa_kutipan(semua_temuan, packet_text)
+        korupsi = [e for e in non_cocok if e["status"] == "KORUPSI_TEMPELAN"]
+        fiktif_q1 = [e for e in non_cocok if e["status"] == "RUJUKAN_FIKTIF"]
+        sanggah_hasil = list(korupsi)
+        if korupsi:
+            prompt_files = []
+            for i, item in enumerate(korupsi):
+                pf = f"{packet_out}.sanggah-{i + 1}.txt"
+                Path(pf).write_text(
+                    bangun_prompt_sanggah(item, packet_sha),
+                    encoding="utf-8")
+                prompt_files.append(pf)
+            sf = list(sanggah_files or [])
+            if not sf:
+                print("=== MENUNGGU SANGGAH MEKANIS ===")
+                print(f"{len(korupsi)} kutipan temuan tidak cocok dengan "
+                      "berkas paket (KORUPSI_TEMPELAN). Tempel tiap prompt "
+                      "sanggah ke judge (satu pesan per temuan), simpan "
+                      "jawabannya, lalu jalankan lagi perintah yang sama "
+                      "dengan tambahan:")
+                print("  --sanggah-verdict-file <berkas-1> "
+                      "[--sanggah-verdict-file <berkas-2> ...]")
+                for i, pf in enumerate(prompt_files):
+                    print(f"  {i + 1}. {korupsi[i]['temuan']}: prompt {pf}")
+                return EXIT_MENUNGGU, {
+                    "verdict": None, "stage": "menunggu-sanggah",
+                    "packet_sha256": packet_sha,
+                    "prompt_files": prompt_files}
+            if len(sf) != len(korupsi):
+                raise ValueError(
+                    f"temuan KORUPSI_TEMPELAN {len(korupsi)} tapi "
+                    f"--sanggah-verdict-file diberikan {len(sf)} — berikan "
+                    "tepat satu jawaban per temuan korup")
+            dijatuhkan = set()
+            sanggah_hasil = []
+            for item, sf_path in zip(korupsi, sf):
+                pj = parse_sanggah(Path(sf_path).read_text(encoding="utf-8"))
+                if pj["hasil"] == "DITARIK":
+                    dijatuhkan.add(item["temuan"])
+                    sanggah_hasil.append({**item, "sanggah": "ditarik"})
+                elif pj["hasil"] == "DIPERTAHANKAN" and pj["kutipan_baru"] \
+                        and pj["kutipan_baru"] in packet_text:
+                    for fnd in semua_temuan:
+                        if fnd.get("id") == item["temuan"]:
+                            fnd["kutipan"] = pj["kutipan_baru"]
+                    sanggah_hasil.append({**item, "sanggah": "dipertahankan",
+                                          "kutipan_baru": pj["kutipan_baru"]})
+                else:
+                    # Fail-closed: sanggah tak terurai / kutipan baru
+                    # tidak ada di paket -> temuan gugur.
+                    dijatuhkan.add(item["temuan"])
+                    sanggah_hasil.append(
+                        {**item, "sanggah": "ditarik (sanggah tidak valid)"})
+            if dijatuhkan:
+                parsed_runs[0]["findings"] = [
+                    f for f in semua_temuan
+                    if f.get("id") not in dijatuhkan]
+                warnings_global.append(
+                    "sanggah mekanis: temuan ditarik: "
+                    + ", ".join(sorted(dijatuhkan)))
+                # Hitung ulang verdict dari temuan tersisa (logika yang
+                # sama dengan parse_verdict: pemblokir -> TIDAK VALID).
+                sisa = parsed_runs[0]["findings"]
+                if any(f.get("severity") == "pemblokir" for f in sisa):
+                    final = "TIDAK VALID"
+                elif parsed_runs[0]["judge_verdict"] == "TIDAK VALID":
+                    final = "UNCLEAR"
+                elif parsed_runs[0]["judge_verdict"] == "VALID":
+                    final = "VALID"
+                elif not sisa:
+                    final = "UNCLEAR"
+                else:
+                    final = "VALID"
+        # Baris kind "integritas" (Q1(c)): dicatat bila ada sentinel
+        # atau ada kutipan yang diperiksa.
+        if manifest is not None or kutipan_total > 0:
+            _catat_integritas(
+                log_path, packet_sha,
+                manifest["build_sha"] if manifest else None,
+                manifest, kutipan_total, kutipan_total - len(non_cocok),
+                sanggah_hasil, fiktif_q1, "lanjut",
+                sentinel_echoed=len(manifest["sentinel"])
+                if manifest else None,
+                sentinel_missing=[])
         # Batas fail-closed (T-01/T-02): preflight dilewati atau paket
         # lama dipakai ulang -> VALID dibatasi ke UNCLEAR.
         if pf_skipped:
@@ -1361,6 +1943,12 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         if reuse_active:
             final = _terapkan_batas_unclear(
                 final, "paket lama dipakai ulang (--reuse-packet)",
+                warnings_global)
+        # §17.5: ambang disiplin. §17.8: T4b TAMBAH_VERIFIKASI.
+        final = _terapkan_batas_disiplin(final, disiplin, warnings_global)
+        if sr_cap_unclear:
+            final = _terapkan_batas_unclear(
+                final, "blind self-review T4b: TAMBAH_VERIFIKASI",
                 warnings_global)
         # N=1 tidak punya baris ringkasan — baris run inilah verdict
         # akhir; samakan verdict tercatat dengan verdict yang
@@ -1375,7 +1963,7 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
                   project, version, backend, model, packet_sha, packet_chars,
                   rubric_hash, cost_unit, pf_info, warnings_global, log_path,
-                  konoha=konoha)
+                  konoha=konoha, disiplin=disiplin, self_review=self_review)
         print(f"verdict akhir: {final}")
         return _exit_for(final), {"verdict": final, "stage": "selesai",
                                   "run_id": _last_run_id(log_path),
@@ -1400,6 +1988,11 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                 metode="mekanis")
             fiktif.append(targeted[c["key"]])
         else:
+            # §17.1: kutipan korup (bukan fiktif) — lampirkan teks
+            # berkas yang benar ke prompt terfokus.
+            _k = periksa_kutipan([rep], packet_text)
+            if _k and _k[0]["status"] == "KORUPSI_TEMPELAN":
+                c["korupsi"] = _k[0]
             need.append(c)
     if need:
         prompt_files = []
@@ -1469,6 +2062,12 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         final = _terapkan_batas_unclear(
             final, "paket lama dipakai ulang (--reuse-packet)",
             warnings_global)
+    # §17.5: ambang disiplin. §17.8: T4b TAMBAH_VERIFIKASI.
+    final = _terapkan_batas_disiplin(final, disiplin, warnings_global)
+    if sr_cap_unclear:
+        final = _terapkan_batas_unclear(
+            final, "blind self-review T4b: TAMBAH_VERIFIKASI",
+            warnings_global)
     # Basis tiap pemblokir terkonfirmasi (round-4: setiap pemblokir di
     # agregat harus punya basis — majority atau targeted_verification
     # dengan verification_id; pemblokir tanpa basis berarti log rusak).
@@ -1493,7 +2092,26 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     run_ids = _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
                         project, version, backend, model, packet_sha, packet_chars,
                         rubric_hash, cost_unit, pf_info, warnings_global, log_path,
-                        konoha=konoha)
+                        konoha=konoha, disiplin=disiplin,
+                        self_review=self_review)
+    # §17.1: baris kind "integritas" untuk grup N=3 (klasifikasi kutipan
+    # atas semua temuan ketiga run; sanggah mekanis N=3 belum
+    # diimplementasikan — temuan korup masuk verifikasi tertarget lewat
+    # catatan korupsi di prompt, lihat references/paste-integrity.md).
+    _semua_temuan = [f for pr in parsed_runs for f in pr["findings"]]
+    _kut_total = sum(1 for f in _semua_temuan if f.get("kutipan"))
+    _non_cocok = periksa_kutipan(_semua_temuan, packet_text)
+    if manifest is not None or _kut_total > 0:
+        _catat_integritas(
+            log_path, packet_sha,
+            manifest["build_sha"] if manifest else None,
+            manifest, _kut_total, _kut_total - len(_non_cocok),
+            [e for e in _non_cocok if e["status"] == "KORUPSI_TEMPELAN"],
+            [e for e in _non_cocok if e["status"] == "RUJUKAN_FIKTIF"],
+            "lanjut",
+            sentinel_echoed=len(manifest["sentinel"])
+            if manifest else None,
+            sentinel_missing=[])
     total_cost = None
     if all(c is not None for c in per_run_costs):
         total_cost = round(sum(per_run_costs), 2)
@@ -1513,6 +2131,10 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                  "blockers": blockers_basis,
                  "fiktif_dibuang": fiktif})
     srec.update(konoha)
+    if disiplin is not None:
+        srec["disiplin"] = disiplin
+    if self_review is not None:
+        srec["self_review"] = self_review
     _log_record(srec, log_path)
     print(f"kesepakatan verdict: {agreement['verdict']}")
     print(f"kesepakatan pemblokir per klaster: {agreement['blocker_per_kriteria'] or '{}'}")
@@ -1534,7 +2156,7 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
 def _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
               project, version, backend, model, packet_sha, packet_chars,
               rubric_hash, cost_unit, pf_info, warnings_global, log_path,
-              konoha=None):
+              konoha=None, disiplin=None, self_review=None):
     """Catat tiap run (kind 'run') ke log. Kembalikan list run_id."""
     run_ids = []
     for i, parsed in enumerate(parsed_runs):
@@ -1555,6 +2177,10 @@ def _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
                     "verdict_file": str(verdict_files_used[i])})
         if konoha:
             rec.update(konoha)
+        if disiplin is not None:
+            rec["disiplin"] = disiplin
+        if self_review is not None:
+            rec["self_review"] = self_review
         _log_record(rec, log_path)
         print(f"run {i + 1}/{len(parsed_runs)}: verdict {parsed['verdict']} "
               f"(judge menulis: {parsed['judge_verdict']}) — "
@@ -1599,8 +2225,13 @@ def self_test():
     import tempfile
     checks = []
 
-    def check(name, cond):
-        assert cond, name
+    def check(name, cond, detail=None):
+        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # assert dibuang python -O dan self-test hijau tanpa
+        # menguji (hijau palsu). Semua vektor lewat check().
+        if not cond:
+            raise AssertionError(name if detail is None
+                                 else f"{name} :: {detail!r}")
         checks.append(name)
 
     # --- bahan uji: spec + rubric hash asli kanvas ---
@@ -1665,7 +2296,7 @@ def self_test():
             code3, s3 = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
                                  "UJI", "vX", pkt, verdicts, [], 3,
                                  log_path=log)
-            assert code3 == 3, "preamble prompt_vids harus exit 3"
+            check('preamble prompt_vids harus exit 3', code3 == 3)
             vids = []
             for pf in s3["prompt_files"]:
                 m = re.search(r"VERIFICATION_ID:\s*([0-9a-f]{32})",
@@ -2572,8 +3203,8 @@ def self_test():
               and not log54c.exists())
 
         # F-3 + F-5 (v1.4 fix12c): pindai isi paket + jalur crash bersih.
-        # Vektor-vektor ini memakai assert telanjang (bukan check())
-        # supaya jumlah pemeriksaan yang dicetak tetap 134.
+        # (Dulu assert telanjang demi hitungan 177; M-13/EGM-B2-3
+        # fix4-b3 mengubahnya ke check() dan expect dinaikkan.)
         import io as _io, contextlib as _ctx
         spec_inj = {"title": "PAKET UJI run_judge (injection)",
                     "battery": ["golden 7/7"],
@@ -2592,16 +3223,15 @@ def self_test():
         pkt_f3 = str(Path(d) / "paket-f3.txt")
         code, s = run_flow(str(spec_inj_path), pf_good, "kiro-web", "Opus 5.5",
                            "UJI", "vX", pkt_f3, [], [], 1, log_path=log_f3)
-        assert code == 1 and s["verdict"] == "TIDAK VALID" \
-            and s["stage"] == "injection-paket", (code, s)
-        assert Path(pkt_f3).is_file(), "paket tetap dibangun sebelum dipindai"
-        assert "instruksi untuk reviewer" in Path(pkt_f3).read_text(encoding="utf-8"), \
-            "injection memang masuk paket (itu yang dipindai)"
+        check('assert: code == 1 and s["verdict"] == "TIDAK VALID" \\ and s["stage"] == "injec', code == 1 and s["verdict"] == "TIDAK VALID" \
+            and s["stage"] == "injection-paket", (code, s))
+        check('paket tetap dibangun sebelum dipindai', Path(pkt_f3).is_file())
+        check('injection memang masuk paket (itu yang dipindai)', "instruksi untuk reviewer" in Path(pkt_f3).read_text(encoding="utf-8"))
         recs = read_log(log_f3)
-        assert len(recs) == 1 and recs[0]["kind"] == "preflight-fail" \
-            and recs[0]["verdict"] == "TIDAK VALID", recs
-        assert any("injection KUAT" in w for w in recs[0]["warnings"]), recs[0]
-        assert "pindai-injection-paket" in recs[0]["preflight_failed_checks"], recs[0]
+        check('assert: len(recs) == 1 and recs[0]["kind"] == "preflight-fail" \\ and recs[0]["', len(recs) == 1 and recs[0]["kind"] == "preflight-fail" \
+            and recs[0]["verdict"] == "TIDAK VALID", recs)
+        check('assert: any("injection KUAT" in w for w in recs[0]["warnings"])', any("injection KUAT" in w for w in recs[0]["warnings"]), recs[0])
+        check('assert: "pindai-injection-paket" in recs[0]["preflight_failed_checks"]', "pindai-injection-paket" in recs[0]["preflight_failed_checks"], recs[0])
         # F-3 kuat di paket LAMA yang dipakai ulang -> tetap ditangkap
         # (spec bersih tidak menyelamatkan paket lama yang beracun).
         pkt_lama = Path(d) / "paket-lama-inj.txt"
@@ -2612,7 +3242,7 @@ def self_test():
         code, s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5", "UJI", "vX",
                            str(pkt_lama), [], [], 1, log_path=log_f3b,
                            reuse_packet=True)
-        assert code == 1 and s["stage"] == "injection-paket", (code, s)
+        check('assert: code == 1 and s["stage"] == "injection-paket"', code == 1 and s["stage"] == "injection-paket", (code, s))
         # F-3 lemah di evidence -> BUKAN gagal: jalan terus sampai
         # menunggu-verdict, tapi peringatan dicetak.
         spec_lemah = {"title": "PAKET UJI run_judge (lemah)",
@@ -2630,9 +3260,8 @@ def self_test():
                                "Opus 5.5", "UJI", "vX",
                                str(Path(d) / "paket-lemah.txt"), [], [], 1,
                                log_path=str(Path(d) / "log-f3c.jsonl"))
-        assert code == 3 and s["stage"] == "menunggu-verdict", (code, s)
-        assert "PERINGATAN" in buf.getvalue() and "pola lemah" in buf.getvalue(), \
-            buf.getvalue()
+        check('assert: code == 3 and s["stage"] == "menunggu-verdict"', code == 3 and s["stage"] == "menunggu-verdict", (code, s))
+        check('assert: "PERINGATAN" in buf.getvalue() and "pola lemah" in buf.getvalue()', "PERINGATAN" in buf.getvalue() and "pola lemah" in buf.getvalue(), buf.getvalue())
         # F-5 S4.1 (CLI): spec tanpa title -> exit 3 stage=konfig,
         # tanpa traceback, tanpa menulis baris log baru.
         spec_nt = Path(d) / "spec-notitle.json"
@@ -2643,10 +3272,9 @@ def self_test():
                              "--packet-out", str(Path(d) / "paket-s41.txt"),
                              "--log", str(log_s41)],
                             capture_output=True, text=True, cwd=d)
-        assert pr.returncode == 3 and "stage=konfig" in pr.stderr \
+        check('assert: pr.returncode == 3 and "stage=konfig" in pr.stderr \\ and "spec tidak p', pr.returncode == 3 and "stage=konfig" in pr.stderr \
             and "spec tidak punya 'title'" in pr.stderr \
-            and "Traceback" not in pr.stderr and not log_s41.exists(), \
-            (pr.returncode, pr.stderr[-300:])
+            and "Traceback" not in pr.stderr and not log_s41.exists(), (pr.returncode, pr.stderr[-300:]))
         # T-77 (v1.4 fix16): title bukan string -> ValueError yang sama
         # (cerminan Rust "title bukan string"), tetap exit 3 stage=konfig.
         spec_bt = Path(d) / "spec-badtitle.json"
@@ -2657,10 +3285,9 @@ def self_test():
                              "--packet-out", str(Path(d) / "paket-bt.txt"),
                              "--log", str(log_bt)],
                             capture_output=True, text=True, cwd=d)
-        assert pr.returncode == 3 and "stage=konfig" in pr.stderr \
+        check('assert: pr.returncode == 3 and "stage=konfig" in pr.stderr \\ and "title bukan ', pr.returncode == 3 and "stage=konfig" in pr.stderr \
             and "title bukan string" in pr.stderr \
-            and "Traceback" not in pr.stderr and not log_bt.exists(), \
-            (pr.returncode, pr.stderr[-300:])
+            and "Traceback" not in pr.stderr and not log_bt.exists(), (pr.returncode, pr.stderr[-300:]))
         # F-5 S4.3 (CLI): --packet-out direktori -> exit 3 stage=konfig.
         dir_pkt = Path(d) / "pkt-dir"
         dir_pkt.mkdir(exist_ok=True)
@@ -2670,9 +3297,8 @@ def self_test():
                              "--packet-out", str(dir_pkt),
                              "--log", str(log_s43)],
                             capture_output=True, text=True, cwd=d)
-        assert pr.returncode == 3 and "stage=konfig" in pr.stderr \
-            and "Traceback" not in pr.stderr and not log_s43.exists(), \
-            (pr.returncode, pr.stderr[-300:])
+        check('assert: pr.returncode == 3 and "stage=konfig" in pr.stderr \\ and "Traceback" n', pr.returncode == 3 and "stage=konfig" in pr.stderr \
+            and "Traceback" not in pr.stderr and not log_s43.exists(), (pr.returncode, pr.stderr[-300:]))
         # F-5 S4.5 (in-process, mock): --packet-out read-only ->
         # PermissionError ditangkap main() -> exit 3 stage=konfig.
         # (chmod tidak bisa diandalkan di sini: proses berjalan sebagai
@@ -2699,9 +3325,9 @@ def self_test():
         finally:
             Path.write_text = _orig_wt
             sys.argv = _argv_lama
-        assert _code45 == 3 and "stage=konfig" in buf_err.getvalue() \
+        check('assert: _code45 == 3 and "stage=konfig" in buf_err.getvalue() \\ and "Traceback', _code45 == 3 and "stage=konfig" in buf_err.getvalue() \
             and "Traceback" not in buf_err.getvalue() \
-            and not log_s45.exists(), (_code45, buf_err.getvalue()[-300:])
+            and not log_s45.exists(), (_code45, buf_err.getvalue()[-300:]))
         # F-5 S4.7 (CLI): --log yang induknya berkas + verdict diberikan
         # -> FileExistsError saat mencatat log -> exit 3 stage=konfig.
         vf_s47 = write_verdict(d, "v-s47.txt", valid_txt)
@@ -2713,13 +3339,12 @@ def self_test():
                              "--verdict-file", str(vf_s47),
                              "--log", str(blocker / "log.jsonl")],
                             capture_output=True, text=True, cwd=d)
-        assert pr.returncode == 3 and "stage=konfig" in pr.stderr \
-            and "Traceback" not in pr.stderr, (pr.returncode, pr.stderr[-300:])
+        check('assert: pr.returncode == 3 and "stage=konfig" in pr.stderr \\ and "Traceback" n', pr.returncode == 3 and "stage=konfig" in pr.stderr \
+            and "Traceback" not in pr.stderr, (pr.returncode, pr.stderr[-300:]))
         # T-83 (v1.4 fix19): KeyError dari bug harness (mock) -> exit 3
         # stage=harness-bug, traceback ke stderr, tanpa menulis baris log baru.
-        # Vektor ini memakai assert telanjang (bukan check()) seperti
-        # vektor F-3/F-5 di atas, supaya jumlah pemeriksaan yang
-        # dicetak tetap 134.
+        # (Dulu assert telanjang demi hitungan 177; diubah ke
+        # check() di M-13/EGM-B2-3 fix4-b3.)
         _run_flow_asli = globals()["run_flow"]
 
         def _run_flow_keyerror(*a, **k):
@@ -2739,18 +3364,18 @@ def self_test():
         finally:
             globals()["run_flow"] = _run_flow_asli
             sys.argv = _argv_t83
-        assert _code83 == 3 and "stage=harness-bug" in buf_t83.getvalue() \
+        check('assert: _code83 == 3 and "stage=harness-bug" in buf_t83.getvalue() \\ and "Trac', _code83 == 3 and "stage=harness-bug" in buf_t83.getvalue() \
             and "Traceback" in buf_t83.getvalue() \
             and "KeyError" in buf_t83.getvalue() \
-            and not log_t83.exists(), (_code83, buf_t83.getvalue()[-300:])
+            and not log_t83.exists(), (_code83, buf_t83.getvalue()[-300:]))
         # M-1 (v1.4 fix23a, CLI): 19 bentuk spec EGM + ekstra -> exit 3
         # stage=konfig, tanpa traceback, tanpa baris log baru; bentuk
         # yang dirender Rust (start/end non-string, change_test_map
         # entri bukan-dict, rubric int, seed 7.0, sources string) ->
         # jalan sampai menunggu-verdict dengan paket terbangun. Vektor
-        # ini memakai assert telanjang (bukan check()) seperti vektor
-        # F-3/F-5 di atas, supaya jumlah pemeriksaan yang dicetak
-        # tetap 134. M-1 fix24a (EGM merge-level fix23): seed int di
+        # ini dulu assert telanjang demi hitungan 177; diubah ke
+        # check() di M-13/EGM-B2-3 fix4-b3. M-1 fix24a (EGM
+        # merge-level fix23): seed int di
         # luar i64 (2**63, -2**63-1) juga ditolak; batas i64 tetap
         # diterima.
         _doc_m1 = Path(d) / "doc-m1.md"
@@ -2799,9 +3424,9 @@ def self_test():
                                   "--packet-out", str(Path(d) / f"paket-m1-{_i}.txt"),
                                   "--log", str(_lg)],
                                  capture_output=True, text=True, cwd=d)
-            assert _pr.returncode == 3 and "stage=konfig" in _pr.stderr \
+            check('assert: _pr.returncode == 3 and "stage=konfig" in _pr.stderr \\ and _frag in _p', _pr.returncode == 3 and "stage=konfig" in _pr.stderr \
                 and _frag in _pr.stderr and "Traceback" not in _pr.stderr \
-                and not _lg.exists(), (_i, _pr.returncode, _pr.stderr[-300:])
+                and not _lg.exists(), (_i, _pr.returncode, _pr.stderr[-300:]))
         _m1_cli_ok = [
             {"title": "T", "sections": [{"file": str(_doc_m1), "start": 123}]},
             {"title": "T", "sections": [{"file": str(_doc_m1), "end": 123}]},
@@ -2828,12 +3453,13 @@ def self_test():
                                   "--packet-out", str(_pk),
                                   "--log", str(_lg)],
                                  capture_output=True, text=True, cwd=d)
-            assert _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \
-                and _pk.is_file(), (_j, _pr.returncode, _pr.stderr[-300:])
+            check('assert: _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \\ and _', _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \
+                and _pk.is_file(), (_j, _pr.returncode, _pr.stderr[-300:]))
         # M-1 (v1.4 fix25a, EGM sapuan penuh fix24): int di luar i64
         # dirender digit eksak (bukan notasi ilmiah) di paket CLI —
         # repro EGM: context [2^63] sha paket 34655d66c234 (dulu Rust
-        # 9609962909ff). Assert telanjang, hitungan tetap 134.
+        # 9609962909ff). Assert telanjang; hitungan check() bertambah
+        # dengan cek §17 di bawah (bukan lagi 134).
         _sp = Path(d) / "spec-m1-bigint.json"
         _sp.write_text(json.dumps({"title": "T", "context": [2**63]},
                                   ensure_ascii=False), encoding="utf-8")
@@ -2843,14 +3469,351 @@ def self_test():
                               "--packet-out", str(_pk),
                               "--log", str(Path(d) / "log-m1-bigint.jsonl")],
                              capture_output=True, text=True, cwd=d)
-        assert _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \
-            and _pk.is_file(), (_pr.returncode, _pr.stderr[-300:])
+        check('assert: _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \\ and _', _pr.returncode == 3 and "stage=menunggu-verdict" in _pr.stderr \
+            and _pk.is_file(), (_pr.returncode, _pr.stderr[-300:]))
         _pkt_big = _pk.read_text(encoding="utf-8")
-        assert "9223372036854775808" in _pkt_big \
-            and "9.223372036854776e+18" not in _pkt_big, \
-            "M-1 fix25a: context [2^63] harus digit eksak di paket CLI"
-        assert hashlib.sha256(_pkt_big.encode()).hexdigest()[:12] == "34655d66c234", \
-            "M-1 fix25a: sha paket context [2^63] berubah dari repro EGM"
+        check('M-1 fix25a: context [2^63] harus digit eksak di paket CLI', "9223372036854775808" in _pkt_big \
+            and "9.223372036854776e+18" not in _pkt_big)
+        check('M-1 fix25a: sha paket context [2^63] berubah dari repro EGM', hashlib.sha256(_pkt_big.encode()).hexdigest()[:12] == "34655d66c234")
+
+        # §17 (v1.4 distilasi ronde 8): sentinel + gema, kutipan korup +
+        # sanggah, disiplin, T4b.
+        check("§17 edit_distance kitten/sitting = 3",
+              edit_distance("kitten", "sitting") == 3)
+        _pkt_teks = Path(pkt).read_text(encoding="utf-8")
+        check("§17 klasifikasi COCOK",
+              klasifikasi_kutipan("golden 7/7", _pkt_teks)[0] == "COCOK")
+        _st, _det = klasifikasi_kutipan("golden 7/8", _pkt_teks)
+        check("§17 klasifikasi KORUPSI_TEMPELAN (satu angka berubah)",
+              _st == "KORUPSI_TEMPELAN" and _det["jarak_edit"] <= 0.15)
+        check("§17 klasifikasi RUJUKAN_FIKTIF",
+              klasifikasi_kutipan("frasa yang tidak ada di paket sama sekali",
+                                  _pkt_teks)[0] == "RUJUKAN_FIKTIF")
+        # M-1 fix1: kutipan pendek 1-angka-berubah vs baris berkas.
+        _st, _det = klasifikasi_kutipan("7/8", _pkt_teks)
+        check("§17 M-1 kutipan pendek 1-angka-berubah -> KORUPSI_TEMPELAN",
+              _st == "KORUPSI_TEMPELAN" and _det["edit"] == 1)
+        # M-1 fix1: kutipan di tengah baris panjang, 1 karakter berubah.
+        _pkt_panjang = ("laporan panjang sekali dengan nilai 7/7 di tengah "
+                        "dan ekor panjang sesudahnya")
+        check("§17 M-1 kutipan di tengah baris panjang -> KORUPSI_TEMPELAN",
+              klasifikasi_kutipan("nilai 7/8 di tengah",
+                                  _pkt_panjang)[0] == "KORUPSI_TEMPELAN")
+        # M-1 fix1: T-25 — pemisah terpotong adalah verbatim substring
+        # -> COCOK (tidak bisa dibedakan dari kutipan parsial yang sah;
+        # dikualifikasi di references/paste-integrity.md).
+        check("§17 M-1 T-25 pemisah terpotong -> COCOK (substring verbatim)",
+              klasifikasi_kutipan("|---|---|---|",
+                                  "tabel:\n|---|---|---|---|---|\n")[0]
+              == "COCOK")
+        # M-1 fix1: P1 — "25.6" vs "SAMA 19.2=19.2" tidak punya jendela
+        # mirip dalam ambang -> RUJUKAN_FIKTIF (dikualifikasi di
+        # references/paste-integrity.md; tetap tidak dipercaya).
+        check("§17 M-1 P1 nilai jauh -> RUJUKAN_FIKTIF",
+              klasifikasi_kutipan("25.6", "SAMA 19.2=19.2")[0]
+              == "RUJUKAN_FIKTIF")
+        # N-M-1 fix2: lema q-gram memakai ceil -> floor; kutipan
+        # 1-edit di tengah (3/5/7 karakter) dulu salah fiktif karena
+        # prefilter menuntut gram sepanjang ceil(m/(t+1)).
+        check("§17 N-M-1 kutipan 3 karakter 1-edit tengah -> KORUPSI_TEMPELAN",
+              klasifikasi_kutipan("aZc", "abc")[0] == "KORUPSI_TEMPELAN")
+        check("§17 N-M-1 kutipan 5 karakter 1-edit tengah -> KORUPSI_TEMPELAN",
+              klasifikasi_kutipan("abZde", "abcde")[0] == "KORUPSI_TEMPELAN")
+        check("§17 N-M-1 kutipan 7 karakter 1-edit tengah -> KORUPSI_TEMPELAN",
+              klasifikasi_kutipan("abcZefg", "abcdefg")[0]
+              == "KORUPSI_TEMPELAN")
+        # Paket bersentinel: gema lengkap -> VALID; hilang -> paket-korup.
+        _spec_s = Path(d) / "spec-sent.json"
+        _spec_s.write_text(json.dumps(
+            {"title": "PAKET UJI run_judge", "sentinels": True,
+             "battery": ["golden 7/7"],
+             "evidence": [{"id": "EV-01", "jenis": "tes", "sumber": "run",
+                           "isi": "golden 7/7"}],
+             "questions": ["VALID atau TIDAK VALID?"]},
+            ensure_ascii=False), encoding="utf-8")
+        _pkt_s = str(Path(d) / "paket-sent.txt")
+        _log_s = str(Path(d) / "log-sent.jsonl")
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [], [], 1, log_path=_log_s)
+        check("§17 sentinel: tanpa verdict -> exit 3", code == 3)
+        _man = muat_manifest(_pkt_s)
+        check("§17 sentinel: manifest tertulis di samping paket",
+              _man is not None and len(_man["sentinel"]) >= 1)
+        _echo = [f"{s['id']} {s['tag']}" for s in _man["sentinel"]]
+        _v_ok = write_verdict(d, "v-sent-ok.txt",
+                              valid_txt + "GEMA_SENTINEL: "
+                              + ", ".join(_echo) + "\n")
+        code, _ = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", _pkt_s, [_v_ok], [1.0], 1,
+                           log_path=_log_s)
+        check("§17 sentinel: gema lengkap -> VALID exit 0", code == 0)
+        _recs_s = read_log(_log_s)
+        check("§17 sentinel: baris kind integritas tercatat",
+              any(r.get("kind") == "integritas"
+                  and r.get("keputusan") == "lanjut" for r in _recs_s))
+        _v_hilang = write_verdict(d, "v-sent-hilang.txt",
+                                  valid_txt + "GEMA_SENTINEL: "
+                                  + ", ".join(_echo[:-1]) + "\n")
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_hilang], [], 1,
+                            log_path=_log_s)
+        check("§17 sentinel hilang -> exit 2 paket-korup",
+              code == 2 and _s.get("stage") == "paket-korup")
+        check("§17 sentinel hilang -> baris integritas paket-korup",
+              read_log(_log_s)[-1].get("kind") == "integritas"
+              and read_log(_log_s)[-1].get("keputusan") == "paket-korup")
+        # Gema tag salah -> ulangi sekali (exit 3), lalu M-OUTPUT.
+        _echo_salah = list(_echo)
+        _tag0 = _man["sentinel"][0]["tag"]
+        _echo_salah[0] = (f"{_man['sentinel'][0]['id']} "
+                          f"{'000' if _tag0 != '000' else 'fff'}")
+        _v_salah = write_verdict(d, "v-sent-salah.txt",
+                                 valid_txt + "GEMA_SENTINEL: "
+                                 + ", ".join(_echo_salah) + "\n")
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_salah], [], 1,
+                            log_path=_log_s)
+        check("§17 tag salah (1x) -> exit 3 gema-sentinel-salah",
+              code == 3 and _s.get("stage") == "gema-sentinel-salah")
+        check("§17 tag salah (1x) -> sidecar penanda dibuat",
+              Path(f"{_pkt_s}.gema-retry").is_file())
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_salah], [], 1,
+                            log_path=_log_s)
+        check("§17 tag salah (2x) -> exit 3 m-output",
+              code == 3 and _s.get("stage") == "m-output")
+        check("§17 tag salah (2x) -> sidecar dihapus",
+              not Path(f"{_pkt_s}.gema-retry").is_file())
+        # M-13 fix4 (repro Opus): tag salah 1x -> gema benar (VALID)
+        # -> tag salah lagi di ronde berikut HARUS gema-sentinel-salah
+        # (kesempatan ulang), BUKAN m-output langsung. Sidecar
+        # dibersihkan saat gema sukses.
+        # (Dulu assert telanjang demi hitungan 177 yang dipatok
+        # invariants.yaml; putusan M-13/EGM-B2-3 fix4-b3: semua
+        # vektor check() dan expect invarian dinaikkan.)
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_salah], [], 1,
+                            log_path=_log_s)
+        check('M-13: tag salah ronde baru (1x) harus gema-sentinel-salah', code == 3 and _s.get("stage") == "gema-sentinel-salah")
+        check('M-13: sidecar harus dibuat lagi di ronde baru', Path(f"{_pkt_s}.gema-retry").is_file())
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_ok], [1.0], 1,
+                            log_path=_log_s)
+        check('M-13: gema benar harus VALID', code == 0)
+        check('M-13: sidecar harus dihapus saat gema sukses', not Path(f"{_pkt_s}.gema-retry").is_file())
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_salah], [], 1,
+                            log_path=_log_s)
+        check('M-13: tag salah SETELAH gema sukses harus gema-sentinel-salah, bukan m-output', code == 3 and _s.get("stage") == "gema-sentinel-salah")
+        check('M-13: sidecar harus dibuat lagi untuk ronde berikut', Path(f"{_pkt_s}.gema-retry").is_file())
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_ok], [1.0], 1,
+                            log_path=_log_s)
+        check('M-13: gema benar penutup harus VALID', code == 0)
+        check('M-13: sidecar harus bersih di akhir urutan', not Path(f"{_pkt_s}.gema-retry").is_file())
+        # EGM-B-4 fix4-b2:
+        # run TANPA sentinel di --packet-out yang sama tidak boleh
+        # membersihkan sidecar — token anggaran retry hanya ter-reset
+        # oleh gema sentinel yang benar-benar lolos.
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_salah], [], 1,
+                            log_path=_log_s)
+        check('EGM-B-4: prasyarat sidecar ada sesudah tag salah', code == 3 and Path(f"{_pkt_s}.gema-retry").is_file())
+        _spec_ns = Path(d) / "spec-nonsent.json"
+        _spec_ns.write_text(json.dumps(
+            {"title": "PAKET UJI run_judge",
+             "battery": ["golden 7/7"],
+             "evidence": [{"id": "EV-01", "jenis": "tes", "sumber": "run",
+                           "isi": "golden 7/7"}],
+             "questions": ["VALID atau TIDAK VALID?"]},
+            ensure_ascii=False), encoding="utf-8")
+        _v_ns = write_verdict(d, "v-nonsent-ok.txt", valid_txt)
+        # Paket + manifest lama dibuang operator (sidecar tertinggal);
+        # tanpa itu run non-sentinel tertahan guard PAKET BERBEDA
+        # sebelum titik pembersihan.
+        Path(_pkt_s).unlink()
+        (Path(d) / "packet_manifest.json").unlink()
+        code, _s = run_flow(str(_spec_ns), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_ns], [1.0], 1,
+                            log_path=_log_s)
+        check('EGM-B-4: run tanpa sentinel harus VALID', code == 0)
+        check('EGM-B-4: run tanpa sentinel tidak boleh menghapus sidecar', Path(f"{_pkt_s}.gema-retry").is_file())
+        Path(_pkt_s).unlink()
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_ok], [1.0], 1,
+                            log_path=_log_s)
+        check('EGM-B-4: gema benar sesudahnya membersihkan sidecar', code == 0 and not Path(f"{_pkt_s}.gema-retry").is_file())
+        # Manifest terikat ke paketnya lewat packet_sha256: manifest
+        # paket sentinel di direktori yang sama TIDAK berlaku untuk
+        # paket lain (paket-korup palsu).
+        check("§17 manifest milik paket lain diabaikan",
+              muat_manifest(pkt) is None)
+        # M-2 fix1: manifest dihapus (operator hanya menyalin paket.txt
+        # ke direktori lain) -> gagal-keras exit 2 paket-korup + baris
+        # integritas (sentinel_expected None), BUKAN peringatan + VALID.
+        _man_path = Path(d) / "packet_manifest.json"
+        _man_path.unlink()
+        check("§17 M-2 muat_manifest_status hilang",
+              muat_manifest_status(_pkt_s)[1] == "hilang")
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_ok], [1.0], 1,
+                            log_path=_log_s)
+        check("§17 M-2 manifest hilang -> exit 2 paket-korup",
+              code == 2 and _s.get("stage") == "paket-korup")
+        check("§17 M-2 manifest hilang -> integritas paket-korup, "
+              "sentinel_expected None",
+              read_log(_log_s)[-1].get("kind") == "integritas"
+              and read_log(_log_s)[-1].get("keputusan") == "paket-korup"
+              and read_log(_log_s)[-1].get("sentinel_expected") is None)
+        # M-2 fix1: packet_sha256 manifest tidak cocok (paket diubah
+        # satu byte setelah build) -> gagal-keras yang sama.
+        _man_salah = dict(_man)
+        _man_salah["packet_sha256"] = "0" * 64
+        _man_path.write_text(json.dumps(_man_salah, ensure_ascii=False),
+                             encoding="utf-8")
+        check("§17 M-2 muat_manifest_status sha-tidak-cocok",
+              muat_manifest_status(_pkt_s)[1] == "sha-tidak-cocok")
+        code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", _pkt_s, [_v_ok], [1.0], 1,
+                            log_path=_log_s)
+        check("§17 M-2 manifest sha tidak cocok -> exit 2 paket-korup",
+              code == 2 and _s.get("stage") == "paket-korup")
+        # Kutipan korup (angka berubah 7/7 -> 7/8): exit 3
+        # menunggu-sanggah; DITARIK -> UNCLEAR (judge TIDAK VALID tanpa
+        # pemblokir tersisa); DIPERTAHANKAN + kutipan baru -> TIDAK VALID.
+        _blocker_korup = ("Putusan: TIDAK VALID.\n"
+                          f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n"
+                          "T1 — [K-TEST-03] [EV-01] Memblokir. X salah. "
+                          "kutipan: \"golden 7/8\"\n")
+        _v_korup = write_verdict(d, "v-korup.txt", _blocker_korup)
+        code, _s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", pkt, [_v_korup], [], 1,
+                            log_path=log)
+        check("§17 korupsi: tanpa sanggah -> exit 3 menunggu-sanggah",
+              code == 3 and _s.get("stage") == "menunggu-sanggah")
+        check("§17 korupsi: prompt sanggah tertulis",
+              Path(_s["prompt_files"][0]).is_file()
+              and "Kutipan Anda tidak cocok dengan berkas" in
+              Path(_s["prompt_files"][0]).read_text(encoding="utf-8"))
+        _sg_tarik = write_verdict(d, "sg-tarik.txt", "SANGGAH: DITARIK\n")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [_v_korup], [], 1,
+                           log_path=log,
+                           sanggah_files=[_sg_tarik])
+        check("§17 sanggah DITARIK -> temuan gugur, UNCLEAR exit 2",
+              code == 2)
+        check("§17 sanggah DITARIK -> run tanpa temuan",
+              read_log(log)[-1]["findings"] == [])
+        _sg_tahan = write_verdict(d, "sg-tahan.txt",
+                                  "SANGGAH: DIPERTAHANKAN\n"
+                                  "KUTIPAN_BARU: \"golden 7/7\"\n")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [_v_korup], [], 1,
+                           log_path=log,
+                           sanggah_files=[_sg_tahan])
+        check("§17 sanggah DIPERTAHANKAN + kutipan baru -> TIDAK VALID",
+              code == 1)
+        # Kutipan fiktif (tanpa baris mirip): bukan korupsi, verdict jalan.
+        _blocker_fiktif = ("Putusan: TIDAK VALID.\n"
+                           f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n"
+                           "T1 — [K-TEST-03] [EV-01] Memblokir. X salah. "
+                           "kutipan: \"frasa yang tidak ada di paket sama sekali\"\n")
+        _v_fiktif = write_verdict(d, "v-fiktif.txt", _blocker_fiktif)
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [_v_fiktif], [], 1,
+                           log_path=log)
+        check("§17 kutipan fiktif -> TIDAK VALID tanpa sanggah", code == 1)
+        _int_f = [r for r in read_log(log)
+                  if r.get("kind") == "integritas"][-1]
+        check("§17 kutipan fiktif -> integritas mencatat fiktif",
+              len(_int_f.get("fiktif", [])) == 1
+              and _int_f["fiktif"][0]["status"] == "RUJUKAN_FIKTIF")
+        # Disiplin (§17.5): keras>=1 / ringan>=2 -> UNCLEAR; ringan 1
+        # -> VALID; field disiplin tercatat di run log.
+        _dis_keras = Path(d) / "dis-keras.json"
+        _dis_keras.write_text(json.dumps(
+            {"versi": "d1",
+             "pelanggaran": [{"kode": "D-TREE", "kelas": "keras",
+                              "detail": "TREE_SHA beda"}],
+             "keras": 1, "ringan": 0, "dilewati": []}), encoding="utf-8")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [v1], [1.46], 1, log_path=log,
+                           disiplin_path=str(_dis_keras))
+        check("§17 disiplin keras -> VALID dibatasi UNCLEAR", code == 2)
+        check("§17 disiplin keras -> field disiplin di run log",
+              read_log(log)[-1].get("disiplin", {}).get("keras") == 1)
+        _dis_r2 = Path(d) / "dis-r2.json"
+        _dis_r2.write_text(json.dumps(
+            {"versi": "d1",
+             "pelanggaran": [{"kode": "D-KONOHA", "kelas": "ringan",
+                              "detail": "x"},
+                             {"kode": "D-KLAIM", "kelas": "ringan",
+                              "detail": "y"}],
+             "keras": 0, "ringan": 2, "dilewati": []}), encoding="utf-8")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [v1], [1.46], 1, log_path=log,
+                           disiplin_path=str(_dis_r2))
+        check("§17 disiplin ringan 2 -> UNCLEAR", code == 2)
+        _dis_r1 = Path(d) / "dis-r1.json"
+        _dis_r1.write_text(json.dumps(
+            {"versi": "d1",
+             "pelanggaran": [{"kode": "D-KONOHA", "kelas": "ringan",
+                              "detail": "x"}],
+             "keras": 0, "ringan": 1, "dilewati": []}), encoding="utf-8")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [v1], [1.46], 1, log_path=log,
+                           disiplin_path=str(_dis_r1))
+        check("§17 disiplin ringan 1 -> tetap VALID", code == 0)
+        # T4b (§17.8): BANGUN_ULANG ditolak; TAMBAH_VERIFIKASI -> UNCLEAR;
+        # LOLOS -> VALID + tercatat.
+        _pkt_sha = hashlib.sha256(Path(pkt).read_bytes()).hexdigest()
+        _sr_bangun = Path(d) / "sr-bangun.json"
+        _sr_bangun.write_text(json.dumps(
+            {"reviewer": "egm", "packet_sha": _pkt_sha,
+             "lensa": ["L-CAKUPAN"], "temuan": [],
+             "hasil": "BANGUN_ULANG"}), encoding="utf-8")
+        code, _s = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                            "UJI", "vX", pkt, [v1], [], 1, log_path=log,
+                            self_review_path=str(_sr_bangun))
+        check("§17 T4b BANGUN_ULANG -> exit 3 paket-bangun-ulang",
+              code == 3 and _s.get("stage") == "paket-bangun-ulang")
+        _sr_tambah = Path(d) / "sr-tambah.json"
+        _sr_tambah.write_text(json.dumps(
+            {"reviewer": "egm", "packet_sha": _pkt_sha,
+             "lensa": ["L-CAKUPAN"], "temuan": [],
+             "hasil": "TAMBAH_VERIFIKASI"}), encoding="utf-8")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [v1], [], 1, log_path=log,
+                           self_review_path=str(_sr_tambah))
+        check("§17 T4b TAMBAH_VERIFIKASI -> UNCLEAR", code == 2)
+        _sr_lolos = Path(d) / "sr-lolos.json"
+        _sr_lolos.write_text(json.dumps(
+            {"reviewer": "egm", "packet_sha": _pkt_sha,
+             "lensa": ["L-CAKUPAN", "L-FRAMING", "L-BATASAN", "L-ANGKA"],
+             "temuan": [], "hasil": "LOLOS"}), encoding="utf-8")
+        code, _ = run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                           "UJI", "vX", pkt, [v1], [], 1, log_path=log,
+                           self_review_path=str(_sr_lolos))
+        check("§17 T4b LOLOS -> VALID", code == 0)
+        check("§17 T4b LOLOS -> self_review di run log",
+              read_log(log)[-1].get("self_review", {}).get("hasil") == "LOLOS")
+        # M-6 fix1: T4b packet_sha tidak cocok -> gagal-keras (ValueError
+        # dari _muat_self_review; CLI memetakan ke exit 3 stage=konfig),
+        # BUKAN diabaikan dengan peringatan — dokumen diselaraskan ke
+        # gagal-keras (SKILL.md §17.8, blind-self-review.md, rubrik §17.8).
+        _sr_salah = Path(d) / "sr-salah.json"
+        _sr_salah.write_text(json.dumps(
+            {"reviewer": "egm", "packet_sha": "0" * 64,
+             "lensa": ["L-CAKUPAN"], "temuan": [],
+             "hasil": "LOLOS"}), encoding="utf-8")
+        try:
+            run_flow(spec, pf_good, "kiro-web", "Opus 5.5",
+                     "UJI", "vX", pkt, [v1], [], 1, log_path=log,
+                     self_review_path=str(_sr_salah))
+            check("§17 M-6 T4b packet_sha tak cocok -> gagal-keras", False)
+        except ValueError as exc:
+            check("§17 M-6 T4b packet_sha tak cocok -> gagal-keras",
+                  "packet_sha lain" in str(exc))
 
     print(f"self-test: OK (run_judge: {len(checks)} pemeriksaan — preflight, "
           f"menunggu-verdict, N=1, N=3 (a/b/c/d), verifikasi tertarget "
@@ -2865,7 +3828,8 @@ def self_test():
           f"tebal, T-20 exit 3 tanpa-verdict), v14-fix2 (T-43 stage=usage, "
           f"T-48 pesan UNCLEAR, T-49 probe usage ketat, T-50 konfig "
           f"tanpa menulis baris log baru), v14-fix4 (T-54 stage=... ke stderr untuk "
-          f"semua jalur exit 3))")
+          f"semua jalur exit 3), §17 (sentinel+gema, kutipan korup+sanggah, "
+          f"disiplin, T4b))")
     return 0
 
 
@@ -2948,6 +3912,18 @@ def main():
                     help="berkas run log (default: runs/runs.jsonl di samping "
                          "skrip; beri path lain untuk run uji agar log kanvas "
                          "tidak tercemar)")
+    ap.add_argument("--disiplin", default=None,
+                    help="laporan JSON preflight_agent.py (§17.5); field "
+                         "'disiplin' dicatat di run log, ambang Q5(c) "
+                         "diterapkan (keras>=1 atau ringan>=2 -> UNCLEAR)")
+    ap.add_argument("--self-review", default=None,
+                    help="manifest blind self-review T4b (§17.8); hasil "
+                         "BANGUN_ULANG menolak paket, TAMBAH_VERIFIKASI "
+                         "membatasi ke UNCLEAR")
+    ap.add_argument("--sanggah-verdict-file", action="append", default=[],
+                    help="jawaban sanggah mekanis Q1(c) untuk temuan "
+                         "KORUPSI_TEMPELAN (N=1); satu berkas per temuan "
+                         "korup, sesuai urutan prompt sanggah yang tercetak")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -2971,7 +3947,10 @@ def main():
                            targeted_costs=args.targeted_cost,
                            mode=args.mode,
                            skip_preflight=args.skip_preflight,
-                           reuse_packet=args.reuse_packet)
+                           reuse_packet=args.reuse_packet,
+                           disiplin_path=args.disiplin,
+                           self_review_path=args.self_review,
+                           sanggah_files=args.sanggah_verdict_file)
     except (ValueError, RuntimeError, FileNotFoundError,
             subprocess.TimeoutExpired, OSError) as exc:
         # TimeoutExpired yang lolos ke sini tetap mendapat pesan bersih,

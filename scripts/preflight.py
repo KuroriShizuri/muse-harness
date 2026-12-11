@@ -41,6 +41,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml_lite
+
 # Pola injection: instruksi yang menyamar sebagai isi bundle. SEMPIT dan
 # didokumentasikan — pola ini hanya menangkap frasa perintah eksplisit,
 # bukan kata "VALID" yang sah di dokumen. Dua tingkat:
@@ -163,6 +165,386 @@ def scan_injection(files):
         strong_hits.extend(s)
         weak_hits.extend(w)
     return strong_hits, weak_hits, missing
+
+
+# --- §17.2 / Q2(c) ronde 8: preflight menolak baterai yang tidak patuh ---
+# Kontrak log baterai (lihat references/false-green-patterns.md): tiap
+# suite mencetak blok "SUITE=<nama>" berisi TREE_SHA=<sha>, satu baris
+# yang cocok dengan summary_regex (grup RAN/SKIP/PASS — bernama atau
+# posisional berurutan), baris "GATE=<nama> LOLOS=<0/1>", baris
+# "CANARY_NEGATIF=<nama> HASIL=GAGAL|LOLOS", dan bila SKIP>0 baris
+# "SKIP_ALASAN=<alasan>" per skip. Skema suite (battery.yaml, subset
+# yaml_lite): name, cmd (wajib memuat "{tree}" — HP-3), tree_arg
+# ("required"), expected_min, summary_regex (3 grup RAN/SKIP/PASS
+# atau RAN-saja — lihat _ambil_ran_skip_pass; RAN-saja dilarang bila
+# skip_allowlist non-kosong, HP-4), skip_allowlist,
+# negative (DAFTAR NAMA canary negatif yang HARUS tercatat GAGAL di
+# log sebagai CANARY_NEGATIF=<nama> HASIL=GAGAL — bukan perintah;
+# string tunggal diterima sebagai 1 nama), invarian (invarian
+# eksternal, HP-5), total_manifest (total dari manifest baterai, HP-6).
+BATTERY_SUITE_FIELDS = ("name", "cmd", "tree_arg", "expected_min",
+                        "summary_regex", "skip_allowlist", "negative",
+                        "invarian", "total_manifest")
+
+
+def _parse_battery_blocks(log_text):
+    """Bagi log baterai jadi {nama_suite: [baris]} menurut SUITE=<nama>."""
+    blocks, cur = {}, None
+    for ln in (log_text or "").splitlines():
+        m = re.match(r"^\s*SUITE=(\S+)\s*$", ln)
+        if m:
+            cur = m.group(1)
+            blocks.setdefault(cur, [])
+            continue
+        if cur is not None:
+            blocks[cur].append(ln)
+    return blocks
+
+
+def _bagi_run(blok):
+    """Bagi blok suite jadi daftar run; tiap run diawali baris TREE_SHA=.
+    Baris sebelum TREE_SHA pertama ikut run pertama (kontrak menyebut
+    TREE_SHA dulu, tapi urutan baris di dalam run tidak dijamin).
+    M-2 fix4: semua nilai (TREE_SHA, ringkasan, GATE, CANARY) harus
+    dibaca dari run yang SAMA — run terakhir (paling segar) — supaya
+    log basi yang digabung tidak lolos dari kecocokan pertama tiap
+    jenis baris (pola 4)."""
+    runs, cur = [], []
+    for ln in blok:
+        if ln.strip().startswith("TREE_SHA=") and cur:
+            runs.append(cur)
+            cur = []
+        cur.append(ln)
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def _ambil_ran_skip_pass(summary_regex, baris_list):
+    """Cocokkan summary_regex atas baris blok; kembalikan
+    (ran, skip, lolos) atau None bila tidak ada baris yang cocok.
+    Grup bernama RAN/SKIP/PASS didahulukan; kalau tidak ada, tiga grup
+    posisional dibaca berurutan RAN, SKIP, PASS. N-D-1 fix2: regex
+    RAN-saja (tepat 1 grup) juga diterima — baris ringkasan nyata
+    `run_judge --self-test` hanya membawa satu angka
+    (`self-test: OK (run_judge: 257 pemeriksaan ...`), jadi contoh
+    battery.yaml di dokumen tidak pernah bisa memakai bentuk 3 grup;
+    RAN-saja dibaca sebagai (RAN, SKIP=0, PASS=RAN): baris OK itu
+    sendiri adalah sinyal lolos (self-test keluar 0 hanya bila semua
+    pemeriksaan lolos). Suite yang runner-nya bisa me-skip WAJIB
+    memakai bentuk 3 grup — RAN-saja menyembunyikan skip (N-D-2
+    fix3: `check_battery` menolak RAN-saja bila `skip_allowlist`
+    suite itu non-null/non-kosong). N-C-4 fix3: grup bernama tunggal
+    yang namanya bukan RAN (mis. `(?P<X>\\d+)`) DITOLAK (None, HP-4)
+    — fallback posisional hanya untuk 1 grup TANPA nama.
+    M-3 fix4: himpunan grup bernama HARUS tepat {RAN, SKIP, PASS}
+    (urutan bebas) atau tepat {RAN} (RAN-saja); grup bernama lain
+    atau campuran bernama+posisional DITOLAK (None) — dulu grup
+    bernama tak lengkap jatuh ke fallback posisional sehingga FAIL
+    dibaca sebagai SKIP (RAN=7 FAIL=0 SKIP=1 -> (7, 0, 1)).
+    N-M-3 fix4-a2: mode posisional sama ketatnya — tepat 1 atau
+    tepat 3 grup; grup posisional keempat (mis. FAIL) dulu dibuang
+    diam-diam (len(g) >= 3 hanya membaca tiga pertama).
+    N-M-1 fix4-a2: SEMUA baris yang cocok di baris_list (run
+    terakhir, lihat check_battery) dibaca; dua ringkasan dengan
+    hitungan BERBEDA = bukti kontradiktif -> ValueError (HP-4),
+    bukan kecocokan pertama yang menang. Duplikat identik dibaca
+    sebagai satu ringkasan (tidak menyembunyikan apa pun)."""
+    try:
+        rx = re.compile(summary_regex)
+    except re.error as exc:
+        raise ValueError(f"summary_regex tidak valid: {exc}")
+    if rx.groupindex:
+        if (set(rx.groupindex) == {"RAN", "SKIP", "PASS"}
+                and rx.groups == 3):
+            mode = "named3"
+        elif set(rx.groupindex) == {"RAN"} and rx.groups == 1:
+            mode = "ran"
+        else:
+            return None
+    elif rx.groups == 3:
+        mode = "pos3"
+    elif rx.groups == 1:
+        mode = "ran"
+    else:
+        return None
+    hasil = []
+    for ln in baris_list:
+        m = rx.search(ln)
+        if not m:
+            continue
+        try:
+            if mode == "named3":
+                tup = (int(m.group("RAN")), int(m.group("SKIP")),
+                       int(m.group("PASS")))
+            elif mode == "ran":
+                n = int(m.group(1))
+                tup = (n, 0, n)
+            else:  # pos3
+                g = m.groups()
+                tup = int(g[0]), int(g[1]), int(g[2])
+        except (ValueError, TypeError, IndexError):
+            continue
+        if tup not in hasil:
+            hasil.append(tup)
+    if len(hasil) > 1:
+        raise ValueError(
+            "ringkasan ganda kontradiktif di run terakhir: "
+            + " vs ".join(f"RAN={r} SKIP={s} PASS={p}"
+                          for r, s, p in hasil)
+            + " (HP-4: hitungan ambigu, bukan kecocokan pertama)")
+    return hasil[0] if hasil else None
+
+
+def check_battery(battery_data, log_text, tree_sha):
+    """Periksa battery.yaml + log baterai + tree_sha. Kembalikan
+    {"checks": [{name, ok, detail}], "ok": bool}. Satu kegagalan
+    mana pun -> ok False (preflight menolak, exit 1)."""
+    checks = []
+
+    def _catat(nama, ok, detail):
+        checks.append({"name": nama, "ok": ok, "detail": detail})
+
+    if not isinstance(battery_data, dict) or not isinstance(
+            battery_data.get("suites"), list) or not battery_data["suites"]:
+        _catat("baterai-skema", False,
+               "battery.yaml harus punya daftar 'suites' yang tidak kosong")
+        return {"checks": checks, "ok": False}
+    blocks = _parse_battery_blocks(log_text)
+    semua_ok = True
+    for suite in battery_data["suites"]:
+        if not isinstance(suite, dict):
+            _catat("baterai-skema", False, f"suite bukan pemetaan: {suite!r}")
+            semua_ok = False
+            continue
+        nama = str(suite.get("name", "?"))
+        hilang = [f for f in BATTERY_SUITE_FIELDS if f not in suite]
+        if hilang:
+            _catat(f"baterai-skema:{nama}", False,
+                   "suite tanpa " + ", ".join(hilang))
+            semua_ok = False
+            continue
+        # C-10 fix1: validasi skema yang bersih — tree_arg harus
+        # "required" (nilai lain -> gagal skema, bukan lolos diam-diam);
+        # expected_min/total_manifest harus int (null -> pesan skema,
+        # bukan TypeError dari int(None) di bawah).
+        skema_buruk = []
+        if suite.get("tree_arg") != "required":
+            skema_buruk.append(
+                f"tree_arg harus 'required', bukan {suite.get('tree_arg')!r}")
+        for _f in ("expected_min", "total_manifest"):
+            _v = suite.get(_f)
+            if isinstance(_v, bool) or not isinstance(_v, int):
+                skema_buruk.append(
+                    f"{_f} harus int, bukan {_v!r}")
+        if skema_buruk:
+            _catat(f"baterai-skema:{nama}", False,
+                   "skema suite tidak valid: " + "; ".join(skema_buruk))
+            semua_ok = False
+            continue
+        _catat(f"baterai-skema:{nama}", True,
+               "skema suite lengkap (tree_arg, expected_min, "
+               "summary_regex, negative, invarian, total_manifest)")
+        # HP-3: tree sebagai argumen ({tree} di cmd) + TREE_SHA cocok.
+        # M-2 fix4: semua nilai dibaca dari run TERAKHIR blok yang sama
+        # (lihat _bagi_run) — bukan kecocokan pertama tiap jenis baris.
+        _runs = _bagi_run(blocks.get(nama, []))
+        run_akhir = _runs[-1] if _runs else []
+        if "{tree}" not in str(suite["cmd"]):
+            _catat(f"baterai-tree-sha:{nama}", False,
+                   "cmd tidak memuat {tree} — pohon bisa hardcode (HP-3)")
+            semua_ok = False
+        elif nama not in blocks:
+            _catat(f"baterai-tree-sha:{nama}", False,
+                   f"log tidak memuat blok SUITE={nama}")
+            semua_ok = False
+        else:
+            sha_di_log = [ln.split("=", 1)[1].strip() for ln in run_akhir
+                          if ln.strip().startswith("TREE_SHA=")]
+            if not sha_di_log:
+                _catat(f"baterai-tree-sha:{nama}", False,
+                       "run terakhir blok tidak memuat TREE_SHA (HP-3)")
+                semua_ok = False
+            elif str(tree_sha) not in sha_di_log:
+                _catat(f"baterai-tree-sha:{nama}", False,
+                       f"TREE_SHA run terakhir di log {sha_di_log[0][:12]}… != "
+                       f"tree_sha paket {str(tree_sha)[:12]}… (HP-3)")
+                semua_ok = False
+            else:
+                _catat(f"baterai-tree-sha:{nama}", True,
+                       f"TREE_SHA cocok ({str(tree_sha)[:12]}…)")
+        # HP-1 + HP-4 + HP-6: hitungan dari summary_regex (run terakhir).
+        try:
+            hitung = _ambil_ran_skip_pass(str(suite["summary_regex"]),
+                                          run_akhir)
+        except ValueError as exc:
+            _catat(f"baterai-hitungan:{nama}", False, str(exc))
+            semua_ok = False
+            continue
+        if hitung is None:
+            _catat(f"baterai-hitungan:{nama}", False,
+                   "summary_regex tidak cocok dengan baris mana pun di "
+                   "run terakhir blok — hitungan 0 karena pola salah (HP-4)")
+            semua_ok = False
+            continue
+        # N-D-2/N-C-4 fix3: RAN-saja dilarang bila suite bisa me-skip
+        # (skip_allowlist non-null/non-kosong) — RAN-saja membaca SKIP=0
+        # sehingga skip tersembunyi. Mekanisme: regex tepat 1 grup
+        # dideteksi lewat kompilasi ulang (groups == 1); penolakan
+        # dicatat sebagai baterai-hitungan (HP-4), seperti kegagalan
+        # hitungan lain di atas, dan sisa check suite itu dilewati.
+        try:
+            _satu_grup = re.compile(
+                str(suite["summary_regex"])).groups == 1
+        except re.error:
+            _satu_grup = False  # regex tak valid sudah gagal di atas
+        if _satu_grup and suite.get("skip_allowlist"):
+            _catat(f"baterai-hitungan:{nama}", False,
+                   "summary_regex RAN-saja tetapi skip_allowlist tidak "
+                   "kosong — suite yang runner-nya bisa me-skip WAJIB "
+                   "memakai bentuk 3 grup (RAN-saja menyembunyikan skip; "
+                   "HP-4)")
+            semua_ok = False
+            continue
+        ran, skip, n_pass = hitung
+        if ran < int(suite["expected_min"]):
+            _catat(f"baterai-hitungan:{nama}", False,
+                   f"RAN={ran} < expected_min={suite['expected_min']} "
+                   "(HP-1: lolos kosong)")
+            semua_ok = False
+        elif ran != int(suite["total_manifest"]):
+            _catat(f"baterai-hitungan:{nama}", False,
+                   f"RAN={ran} != total_manifest={suite['total_manifest']} "
+                   "(HP-6: hitungan tanpa basis)")
+            semua_ok = False
+        elif ran != skip + n_pass:
+            # M-2 fix4: PASS tidak pernah diperiksa — RAN=7 SKIP=0
+            # PASS=0 dulu lolos; hitungan harus genap (RAN=SKIP+PASS).
+            _catat(f"baterai-hitungan:{nama}", False,
+                   f"RAN={ran} != SKIP+PASS={skip}+{n_pass} "
+                   "(HP-1: hitungan tidak genap)")
+            semua_ok = False
+        else:
+            _catat(f"baterai-hitungan:{nama}", True,
+                   f"RAN={ran} SKIP={skip} PASS={n_pass} "
+                   "(expected_min + total_manifest ok)")
+        if skip > 0:
+            alasan = [ln.split("=", 1)[1].strip() for ln in run_akhir
+                      if ln.strip().startswith("SKIP_ALASAN=")]
+            di_luar = [a for a in alasan
+                       if a not in list(suite["skip_allowlist"] or [])]
+            if len(alasan) < skip:
+                _catat(f"baterai-skip:{nama}", False,
+                       f"SKIP={skip} tapi hanya {len(alasan)} SKIP_ALASAN "
+                       "tercatat — skip tanpa alasan (HP-1)")
+                semua_ok = False
+            elif di_luar:
+                _catat(f"baterai-skip:{nama}", False,
+                       "SKIP di luar skip_allowlist: " + ", ".join(di_luar[:5])
+                       + " (HP-1)")
+                semua_ok = False
+            else:
+                _catat(f"baterai-skip:{nama}", True,
+                       f"{skip} skip, semua di allowlist")
+        else:
+            _catat(f"baterai-skip:{nama}", True, "SKIP=0")
+        # HP-2: baris ringkasan terstruktur GATE= (bukan exit code).
+        # M-2 fix4: nama di GATE=<nama> dicocokkan dengan nama suite,
+        # dan yang dibaca adalah GATE run terakhir (bukan yang pertama).
+        gate = [ln.strip() for ln in run_akhir
+                if re.match(r"^\s*GATE=" + re.escape(nama) +
+                            r"\s+LOLOS=[01]\s*$", ln.strip())]
+        gate_lain = [ln.strip() for ln in run_akhir
+                     if re.match(r"^\s*GATE=\S+\s+LOLOS=[01]\s*$", ln.strip())
+                     and ln.strip() not in gate]
+        if not gate:
+            _catat(f"baterai-gate:{nama}", False,
+                   ("run terakhir blok tidak memuat baris "
+                    f"GATE={nama} LOLOS=<0/1> (HP-2: exit code saja tidak "
+                    "cukup)" if not gate_lain else
+                    "run terakhir blok memuat GATE suite lain, bukan "
+                    f"GATE={nama}: {gate_lain[0]}"))
+            semua_ok = False
+        elif gate[-1].endswith("LOLOS=0"):
+            _catat(f"baterai-gate:{nama}", False,
+                   f"gerbang melaporkan LOLOS=0: {gate[-1]}")
+            semua_ok = False
+        else:
+            _catat(f"baterai-gate:{nama}", True, gate[-1])
+        # HP-5: invarian eksternal (bukan perbandingan dengan diri sendiri).
+        # M-1 fix4: null JUGA kosong — dulu str(None)="None" tidak kosong
+        # sehingga invarian: (kunci tanpa nilai) lolos.
+        # N-M-2 fix4-a2: falsy non-null (false/0/true/angka/dict) juga
+        # bukan invarian — dulu str(False)="False" lolos. Bentuk sah
+        # hanya string tak-kosong atau daftar tak-kosong yang tiap
+        # butirnya string tak-kosong (bentuk contoh dokumen
+        # false-green-patterns.md). Butir dict tak-kosong juga
+        # diterima: yaml_lite mem-parse butir daftar terkuotasi yang
+        # memuat ": " (mis. - "tidak ada berkas yang berubah: git
+        # status bersih" di contoh dokumen) menjadi dict satu kunci
+        # — isinya tetap invarian tertulis, dan contoh dokumen harus
+        # lolos apa adanya (vektor N-D-1 fix2). Butir bool/angka/
+        # null/kosong tetap ditolak.
+        _inv = suite["invarian"]
+        _inv_ok = (isinstance(_inv, str) and bool(_inv.strip())) or (
+            isinstance(_inv, list) and bool(_inv) and all(
+                (isinstance(x, str) and x.strip())
+                or (isinstance(x, dict) and bool(x)) for x in _inv))
+        if not _inv_ok:
+            _catat(f"baterai-invarian:{nama}", False,
+                   "invarian eksternal kosong/bukan string atau daftar "
+                   "string (HP-5: tautologi)")
+            semua_ok = False
+        else:
+            _catat(f"baterai-invarian:{nama}", True,
+                   f"invarian: {suite['invarian']}")
+        # Canary negatif wajib (M-5 fix1): suite["negative"] = DAFTAR
+        # NAMA canary (string tunggal diterima sebagai 1 nama); tiap
+        # nama HARUS tercatat di log sebagai
+        # CANARY_NEGATIF=<nama> HASIL=GAGAL, kalau tidak -> gagal.
+        # Isi negative sebelumnya hanya diperiksa keberadaannya dan
+        # tidak pernah dibaca — suite dengan canary yang tidak pernah
+        # dijalankan tetap lolos selama ada baris CANARY_NEGATIF=
+        # <nama-suite>.
+        negatif = suite["negative"]
+        if isinstance(negatif, str):
+            nama_canary = [negatif]
+        elif isinstance(negatif, list):
+            nama_canary = [str(n) for n in negatif]
+        else:
+            nama_canary = []
+        if not nama_canary:
+            _catat(f"baterai-canary:{nama}", False,
+                   "daftar 'negative' kosong — canary negatif wajib di "
+                   "tiap suite")
+            semua_ok = False
+        else:
+            for cn in nama_canary:
+                nama_cek = (f"baterai-canary:{nama}" if len(nama_canary) == 1
+                            else f"baterai-canary:{nama}:{cn}")
+                canary = [ln.strip() for ln in run_akhir
+                          if ln.strip().startswith(
+                              f"CANARY_NEGATIF={cn} HASIL=")]
+                if not canary:
+                    _catat(nama_cek, False,
+                           f"hasil canary negatif {cn} tidak tercatat")
+                    semua_ok = False
+                elif canary[-1].endswith("HASIL=LOLOS"):
+                    # D-7 fix4: pesan lama ("seluruh baterai exit 2
+                    # stage gerbang-buta") basi — mode --battery keluar
+                    # exit 1 bila check ini gagal, dan tidak ada stage.
+                    _catat(nama_cek, False,
+                           f"canary negatif {cn} LOLOS — gerbang buta: "
+                           "canary yang harus gagal justru lolos")
+                    semua_ok = False
+                elif canary[-1].endswith("HASIL=GAGAL"):
+                    _catat(nama_cek, True,
+                           f"canary negatif {cn} GAGAL seperti seharusnya")
+                else:
+                    _catat(nama_cek, False,
+                           f"HASIL canary {cn} tidak dikenal: {canary[-1]}")
+                    semua_ok = False
+    return {"checks": checks, "ok": semua_ok}
 
 
 def run(data):
@@ -431,6 +813,286 @@ def self_test():
         s_f, w_f, m_f = scan_injection([str(inj), str(ok_file)])
         assert any("instruksi eksplisit untuk penilai" in h for h in s_f), s_f
         assert m_f == [], m_f
+    # §17.2 / Q2(c) ronde 8: mode --battery — satu vektor per pola HP.
+    _bat_yaml = """suites:
+  - name: golden
+    cmd: "python3 tests/golden.py --tree {tree}"
+    tree_arg: required
+    expected_min: 7
+    summary_regex: 'RAN=(\\d+) SKIP=(\\d+) PASS=(\\d+)'
+    skip_allowlist:
+    negative:
+      - fix1
+    invarian: "jumlah_kasus=7, hash_berkas_kasus=abc123"
+    total_manifest: 7
+"""
+    _bat_log_ok = ("SUITE=golden\nTREE_SHA=9f8eabc\n"
+                   "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                   "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
+    _bat = yaml_lite.load(_bat_yaml)
+    _r_bat = check_battery(_bat, _bat_log_ok, "9f8eabc")
+    assert _r_bat["ok"] is True, _r_bat
+    assert len(_r_bat["checks"]) == 7, _r_bat  # skema+tree+hitung+skip+gate+invarian+canary
+    def _bat_gagal(log, tree="9f8eabc", yaml_text=_bat_yaml):
+        r = check_battery(yaml_lite.load(yaml_text), log, tree)
+        assert r["ok"] is False, r
+        return {c["name"]: c for c in r["checks"]}
+    # HP-1: RAN di bawah expected_min (lolos kosong).
+    _c = _bat_gagal(_bat_log_ok.replace("RAN=7", "RAN=5").replace(
+        "total_manifest: 7", "total_manifest: 7"))
+    assert _c["baterai-hitungan:golden"]["ok"] is False, _c
+    # HP-1: SKIP di luar allowlist (alasan tidak tercatat/di luar daftar).
+    _c = _bat_gagal(_bat_log_ok.replace("RAN=7 SKIP=0 PASS=7",
+                                       "RAN=7 SKIP=1 PASS=6"))
+    assert _c["baterai-skip:golden"]["ok"] is False, _c
+    # HP-2: tanpa baris GATE= (hanya exit code).
+    _c = _bat_gagal(_bat_log_ok.replace("GATE=golden LOLOS=1\n", ""))
+    assert _c["baterai-gate:golden"]["ok"] is False, _c
+    # HP-3: TREE_SHA tidak sama dengan tree_sha paket.
+    _c = _bat_gagal(_bat_log_ok, tree="0000000")
+    assert _c["baterai-tree-sha:golden"]["ok"] is False, _c
+    # HP-3: cmd tanpa {tree} (pohon bisa hardcode).
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        '"python3 tests/golden.py --tree {tree}"',
+        '"python3 tests/golden.py --tree /tmp/fix1"'))
+    assert _c["baterai-tree-sha:golden"]["ok"] is False, _c
+    # HP-4: summary_regex tidak cocok (hitungan 0 karena pola salah).
+    _c = _bat_gagal(_bat_log_ok.replace("RAN=7", "JALAN=7"))
+    assert _c["baterai-hitungan:golden"]["ok"] is False, _c
+    # HP-5: invarian eksternal kosong (tautologi).
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        'invarian: "jumlah_kasus=7, hash_berkas_kasus=abc123"',
+        'invarian: ""'))
+    assert _c["baterai-invarian:golden"]["ok"] is False, _c
+    # M-1 fix4: invarian null (kunci tanpa nilai, bentuk yang dipakai
+    # dokumen untuk daftar kosong) HARUS gagal HP-5 — dulu
+    # str(None)="None" tidak kosong sehingga lolos.
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        'invarian: "jumlah_kasus=7, hash_berkas_kasus=abc123"',
+        'invarian:'))
+    assert _c["baterai-invarian:golden"]["ok"] is False, _c
+    # N-M-2 fix4-a2: invarian false/0 (falsy non-null) HARUS gagal
+    # HP-5 — dulu str(False)="False" dan str(0)="0" tidak kosong
+    # sehingga lolos, kelas kegagalan yang sama dengan M-1.
+    for _inv_buruk in ("invarian: false", "invarian: 0"):
+        _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+            'invarian: "jumlah_kasus=7, hash_berkas_kasus=abc123"',
+            _inv_buruk))
+        assert _c["baterai-invarian:golden"]["ok"] is False, _c
+    # Kontrol N-M-2: invarian daftar string (bentuk contoh dokumen)
+    # tetap lolos.
+    assert check_battery(
+        yaml_lite.load(_bat_yaml.replace(
+            'invarian: "jumlah_kasus=7, hash_berkas_kasus=abc123"',
+            'invarian:\n      - "git status bersih"')),
+        _bat_log_ok, "9f8eabc")["ok"] is True
+    # M-2 fix4: PASS tidak pernah diperiksa — RAN=7 SKIP=0 PASS=0
+    # harus gagal (RAN != SKIP+PASS).
+    _c = _bat_gagal(_bat_log_ok.replace("RAN=7 SKIP=0 PASS=7",
+                                       "RAN=7 SKIP=0 PASS=0"))
+    assert _c["baterai-hitungan:golden"]["ok"] is False, _c
+    # N-M-1 fix4-a2: ringkasan kontradiktif KEDUA di run yang sama
+    # HARUS gagal — dulu kecocokan pertama yang menang (baik->buruk
+    # lolos, buruk->baik gagal). Kedua urutan kini gagal.
+    for _dup in ("RAN=7 SKIP=0 PASS=7\nRAN=7 SKIP=0 PASS=0",
+                 "RAN=7 SKIP=0 PASS=0\nRAN=7 SKIP=0 PASS=7"):
+        _c = _bat_gagal(_bat_log_ok.replace("RAN=7 SKIP=0 PASS=7", _dup))
+        assert _c["baterai-hitungan:golden"]["ok"] is False, _c
+    # Kontrol N-M-1: duplikat ringkasan identik tetap lolos (tidak
+    # ada kontradiksi yang disembunyikan).
+    assert check_battery(
+        yaml_lite.load(_bat_yaml),
+        _bat_log_ok.replace("RAN=7 SKIP=0 PASS=7",
+                            "RAN=7 SKIP=0 PASS=7\nRAN=7 SKIP=0 PASS=7"),
+        "9f8eabc")["ok"] is True
+    # M-2 fix4: log basi yang digabung — run lama (GATE LOLOS=1) lalu
+    # run baru (TREE_SHA cocok, GATE LOLOS=0, tanpa ringkasan/canary)
+    # harus gagal; semua nilai harus dari run yang SAMA (run terakhir).
+    # Catatan: bila hitungan gagal, sisa check suite itu dilewati
+    # (continue) — jadi gate/canary dipin di varian run-baru-lengkap.
+    _log_basi = ("SUITE=golden\nTREE_SHA=lama\n"
+                 "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                 "CANARY_NEGATIF=fix1 HASIL=GAGAL\n"
+                 "TREE_SHA=9f8eabc\nGATE=golden LOLOS=0\n")
+    _c = _bat_gagal(_log_basi)
+    assert _c["baterai-hitungan:golden"]["ok"] is False, _c
+    # Run baru lengkap kecuali GATE LOLOS=0 -> gate gagal (bukan
+    # kecocokan pertama dari run lama).
+    _log_basi_gate = ("SUITE=golden\nTREE_SHA=lama\n"
+                      "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                      "CANARY_NEGATIF=fix1 HASIL=GAGAL\n"
+                      "TREE_SHA=9f8eabc\n"
+                      "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=0\n"
+                      "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
+    _c = _bat_gagal(_log_basi_gate)
+    assert _c["baterai-gate:golden"]["ok"] is False, _c
+    # Run baru lengkap kecuali CANARY LOLOS -> canary gagal.
+    _log_basi_canary = ("SUITE=golden\nTREE_SHA=lama\n"
+                        "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                        "CANARY_NEGATIF=fix1 HASIL=GAGAL\n"
+                        "TREE_SHA=9f8eabc\n"
+                        "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                        "CANARY_NEGATIF=fix1 HASIL=LOLOS\n")
+    _c = _bat_gagal(_log_basi_canary)
+    assert _c["baterai-canary:golden"]["ok"] is False, _c
+    # Kontrol: run baru yang lengkap dan lolos -> ok (run lama
+    # diabaikan, bukan dicampur dengan run baru).
+    _log_basi_ok = ("SUITE=golden\nTREE_SHA=lama\n"
+                    "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                    "CANARY_NEGATIF=fix1 HASIL=GAGAL\n"
+                    "TREE_SHA=9f8eabc\n"
+                    "RAN=7 SKIP=0 PASS=7\nGATE=golden LOLOS=1\n"
+                    "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
+    assert check_battery(yaml_lite.load(_bat_yaml), _log_basi_ok,
+                         "9f8eabc")["ok"] is True
+    # Kontrol: run terakhir di pohon lain -> HP-3 gagal walau run lama
+    # TREE_SHA-nya cocok.
+    _c = _bat_gagal(_log_basi_ok.replace("TREE_SHA=9f8eabc",
+                                        "TREE_SHA=bbbbbbb"))
+    assert _c["baterai-tree-sha:golden"]["ok"] is False, _c
+    # M-2 fix4: GATE=<nama> harus cocok dengan nama suite.
+    _c = _bat_gagal(_bat_log_ok.replace("GATE=golden LOLOS=1",
+                                       "GATE=lain LOLOS=1"))
+    assert _c["baterai-gate:golden"]["ok"] is False, _c
+    # HP-6: RAN != total_manifest (hitungan tanpa basis).
+    _c = _bat_gagal(_bat_log_ok.replace("RAN=7 SKIP=0 PASS=7",
+                                       "RAN=9 SKIP=0 PASS=9"))
+    assert _c["baterai-hitungan:golden"]["ok"] is False, _c
+    # Canary negatif LOLOS = gerbang buta; canary tidak tercatat = gagal.
+    _c = _bat_gagal(_bat_log_ok.replace("HASIL=GAGAL", "HASIL=LOLOS"))
+    assert _c["baterai-canary:golden"]["ok"] is False, _c
+    _c = _bat_gagal(_bat_log_ok.replace("CANARY_NEGATIF=fix1 HASIL=GAGAL\n", ""))
+    assert _c["baterai-canary:golden"]["ok"] is False, _c
+    # Skema: suite tanpa negative ditolak.
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "    negative:\n      - fix1\n", ""))
+    assert _c["baterai-skema:golden"]["ok"] is False, _c
+    # M-5 fix1: negative sebagai string tunggal = 1 nama canary.
+    _bat_str = yaml_lite.load(_bat_yaml.replace(
+        "    negative:\n      - fix1\n", '    negative: "fix1"\n'))
+    assert check_battery(_bat_str, _bat_log_ok, "9f8eabc")["ok"] is True
+    # M-5 fix1: canary yang didaftar tapi tidak pernah dijalankan ->
+    # gagal (dulu lolos selama ada CANARY_NEGATIF=<nama-suite>).
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "      - fix1\n", "      - fix1\n      - fix2\n"))
+    assert _c["baterai-canary:golden:fix2"]["ok"] is False, _c
+    # M-5 fix1: negative daftar kosong -> gagal (canary wajib).
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "    negative:\n      - fix1\n", "    negative:\n"))
+    assert _c["baterai-canary:golden"]["ok"] is False, _c
+    # C-10 fix1: tree_arg bukan "required" -> gagal skema.
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "    tree_arg: required\n", "    tree_arg: optional\n"))
+    assert _c["baterai-skema:golden"]["ok"] is False, _c
+    # C-10 fix1: expected_min / total_manifest null -> pesan skema,
+    # bukan TypeError.
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "    expected_min: 7\n", "    expected_min:\n"))
+    assert _c["baterai-skema:golden"]["ok"] is False, _c
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "    total_manifest: 7\n", "    total_manifest:\n"))
+    assert _c["baterai-skema:golden"]["ok"] is False, _c
+    # Grup bernama RAN/SKIP/PASS juga diterima.
+    _bat_named = yaml_lite.load(_bat_yaml.replace(
+        "'RAN=(\\d+) SKIP=(\\d+) PASS=(\\d+)'",
+        "'RAN=(?P<RAN>\\d+) SKIP=(?P<SKIP>\\d+) PASS=(?P<PASS>\\d+)'"))
+    assert check_battery(_bat_named, _bat_log_ok, "9f8eabc")["ok"] is True
+    # M-7 fix1: contoh battery.yaml di dokumen (references/
+    # false-green-patterns.md) harus bisa dimuat yaml_lite apa adanya
+    # — dulu memakai flow collection [] yang ditolak yaml_lite.
+    _dok = (Path(__file__).resolve().parent.parent / "references"
+            / "false-green-patterns.md").read_text(encoding="utf-8")
+    _blok = _dok.split("```yaml", 1)[1].split("```", 1)[0]
+    _contoh = yaml_lite.load("suites:\n" + "\n".join(
+        "  " + ln if ln.strip() else ln
+        for ln in _blok.strip().splitlines()))
+    assert isinstance(_contoh, dict) and len(_contoh["suites"]) == 1
+    _s0 = _contoh["suites"][0]
+    assert _s0["name"] == "selftest-scripts", _s0
+    assert _s0["expected_min"] == 257 and _s0["total_manifest"] == 257, _s0
+    assert _s0["negative"] == ["fix1"], _s0
+    assert _s0["skip_allowlist"] is None, _s0  # kunci tanpa nilai -> null
+    assert _s0["tree_arg"] == "required", _s0
+    # N-D-1 fix2: contoh dokumen itu harus LOLOS check_battery apa
+    # adanya (bukan hanya dimuat yaml_lite) — dulu selalu HP-4 karena
+    # summary_regex-nya tidak cocok dengan baris output nyata
+    # run_judge dan hanya punya 1 grup. Log di bawah memakai baris
+    # ringkasan nyata run_judge --self-test (awal baris persis yang
+    # dicetak: `self-test: OK (run_judge: 257 pemeriksaan ...`)
+    # + baris kontrak lain (SUITE/TREE_SHA/GATE/CANARY_NEGATIF).
+    _log_dok = ("SUITE=selftest-scripts\nTREE_SHA=9f8eabc\n"
+                "self-test: OK (run_judge: 257 pemeriksaan\n"
+                "GATE=selftest-scripts LOLOS=1\n"
+                "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
+    _r_dok = check_battery(_contoh, _log_dok, "9f8eabc")
+    assert _r_dok["ok"] is True, _r_dok
+    # N-D-2/N-C-4 fix3: skenario pemecah EGM — suite yang bisa me-skip
+    # (skip_allowlist ["flaky-x"]) + regex RAN-saja + log yang runner-nya
+    # me-skip 1 tes (skip tidak tercatat di baris ringkasan, karena
+    # baris itu hanya membawa RAN) HARUS gagal — dulu ok=True, 7/7
+    # checks lolos, baterai-hitungan RAN=177 SKIP=0.
+    _bat_skip = yaml_lite.load(_bat_yaml)
+    _s_skip = _bat_skip["suites"][0]
+    _s_skip["summary_regex"] = "OK \\(run_judge: (?P<RAN>\\d+) pemeriksaan"
+    _s_skip["skip_allowlist"] = ["flaky-x"]
+    _s_skip["expected_min"] = 177
+    _s_skip["total_manifest"] = 177
+    _log_skip = ("SUITE=golden\nTREE_SHA=9f8eabc\n"
+                 "self-test: OK (run_judge: 177 pemeriksaan\n"
+                 "GATE=golden LOLOS=1\n"
+                 "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
+    _r_skip = check_battery(_bat_skip, _log_skip, "9f8eabc")
+    assert _r_skip["ok"] is False, _r_skip
+    assert {c["name"]: c for c in _r_skip["checks"]}[
+        "baterai-hitungan:golden"]["ok"] is False, _r_skip
+    # Kontrol: suite yang sama + regex 3 grup + SKIP=1 + SKIP_ALASAN
+    # flaky-x → LOLOS (skip tercatat dan di allowlist). Kontrol HP-1
+    # yang sudah ada di atas (3 grup + SKIP=1 tanpa SKIP_ALASAN →
+    # baterai-skip gagal) TIDAK diduplikat.
+    _bat_skip3 = yaml_lite.load(_bat_yaml)
+    _bat_skip3["suites"][0]["skip_allowlist"] = ["flaky-x"]
+    _log_skip3 = ("SUITE=golden\nTREE_SHA=9f8eabc\n"
+                  "RAN=7 SKIP=1 PASS=6\nSKIP_ALASAN=flaky-x\n"
+                  "GATE=golden LOLOS=1\n"
+                  "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
+    assert check_battery(_bat_skip3, _log_skip3, "9f8eabc")["ok"] is True
+    # N-C-4 fix3: grup bernama tunggal bukan RAN ditolak; kontrol RAN
+    # bernama dan posisional tunggal tetap (177, 0, 177).
+    assert _ambil_ran_skip_pass("OK \\((?P<X>\\d+) pemeriksaan",
+                                ["OK (177 pemeriksaan"]) is None
+    assert _ambil_ran_skip_pass("OK \\((?P<SKIP>\\d+) pemeriksaan",
+                                ["OK (177 pemeriksaan"]) is None
+    assert _ambil_ran_skip_pass("OK \\((?P<RAN>\\d+) pemeriksaan",
+                                ["OK (177 pemeriksaan"]) == (177, 0, 177)
+    assert _ambil_ran_skip_pass("OK \\((\\d+) pemeriksaan",
+                                ["OK (177 pemeriksaan"]) == (177, 0, 177)
+    # M-3 fix4: grup bernama tak lengkap / campuran ditolak (None) —
+    # dulu FAIL dibaca posisional sebagai SKIP.
+    assert _ambil_ran_skip_pass(
+        r"RAN=(?P<RAN>\d+) FAIL=(?P<FAIL>\d+) SKIP=(?P<SKIP>\d+)",
+        ["RAN=7 FAIL=0 SKIP=1"]) is None
+    assert _ambil_ran_skip_pass(
+        r"RAN=(?P<RAN>\d+) SKIP=(?P<SKIP>\d+)",
+        ["RAN=7 SKIP=1"]) is None  # 2 grup bernama -> tolak
+    assert _ambil_ran_skip_pass(
+        r"RAN=(?P<RAN>\d+) SKIP=(\d+) PASS=(\d+)",
+        ["RAN=7 SKIP=0 PASS=7"]) is None  # campuran -> tolak
+    # Kontrol non-regresi fix3: 3 grup bernama urutan acak tetap jalan;
+    # 3 posisional tetap jalan; 2 posisional tetap ditolak.
+    assert _ambil_ran_skip_pass(
+        r"PASS=(?P<PASS>\d+) RAN=(?P<RAN>\d+) SKIP=(?P<SKIP>\d+)",
+        ["PASS=6 RAN=7 SKIP=1"]) == (7, 1, 6)
+    assert _ambil_ran_skip_pass(
+        r"RAN=(\d+) SKIP=(\d+) PASS=(\d+)",
+        ["RAN=7 SKIP=1 PASS=6"]) == (7, 1, 6)
+    assert _ambil_ran_skip_pass(
+        r"RAN=(\d+) SKIP=(\d+)", ["RAN=7 SKIP=1"]) is None
+    # N-M-3 fix4-a2: grup posisional keempat (FAIL) DITOLAK — dulu
+    # dibuang diam-diam dan (7, 0, 7) dikembalikan tanpa FAIL pernah
+    # sampai ke pemeriksaan persamaan.
+    assert _ambil_ran_skip_pass(
+        r"RAN=(\d+) SKIP=(\d+) PASS=(\d+) FAIL=(\d+)",
+        ["RAN=7 SKIP=0 PASS=7 FAIL=7"]) is None
     print("self-test: OK (preflight: aritmetika + hash + total/skip + peta + injection kuat/lemah)")
     return 0
 
@@ -438,10 +1100,29 @@ def self_test():
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", nargs="?", help="berkas JSON masukan preflight")
+    ap.add_argument("--battery", default=None,
+                    help="mode baterai (§17.2): berkas battery.yaml")
+    ap.add_argument("--battery-log", default=None,
+                    help="log output baterai (kontrak SUITE=/TREE_SHA=/"
+                         "GATE=/CANARY_NEGATIF=, lihat check_battery)")
+    ap.add_argument("--tree-sha", default=None,
+                    help="tree_sha paket yang dinilai (dibandingkan dengan "
+                         "TREE_SHA di log baterai)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.battery:
+        if not args.battery_log or not args.tree_sha:
+            ap.error("--battery butuh --battery-log dan --tree-sha")
+        battery_data = yaml_lite.load_file(args.battery)
+        log_text = Path(args.battery_log).read_text(encoding="utf-8")
+        out = check_battery(battery_data, log_text, args.tree_sha)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        if not out["ok"]:
+            print("PREFLIGHT BATERAI GAGAL — baterai tidak patuh (§17.2), "
+                  "jangan pakai angkanya.", file=sys.stderr)
+        return 0 if out["ok"] else 1
     if not args.input:
         ap.error("butuh berkas JSON masukan (atau --self-test)")
     data = json.loads(Path(args.input).read_text(encoding="utf-8"))

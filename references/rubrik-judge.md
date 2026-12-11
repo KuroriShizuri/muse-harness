@@ -1598,3 +1598,248 @@ KRITERIA TERKAIT); PANGGILAN_2 [3] memakai "KRITERIA" /
 BUKAN_TEMUAN + paragraf "Pemeriksaan keterbatasan" inline, memakai
 "KRITERIA TERKAIT" / "{{kriteria_terkait}}". Lengkapnya di
 `references/judge-templates-v3.md`.
+
+## 17. Distilasi ronde 8 (Opus 5.5, 29 Nov 2026, 4,75 kredit) [SEBAGIAN — sebagian besar kini diimplementasikan; butir yang ditunda tetap [REKOMENDASI] per butir]
+
+Distilasi jawaban Opus ronde 8 (sesi 1801b364, 368 baris; paket
+232 baris, sha256
+`90d466574572ef6ec5bc1c4b79c733d495f2abf709070443486ec66635ae40bb`).
+Jawaban verbatim dan introspeksi K-1..K-8 adalah arsip lokal
+non-repo (tidak ikut repo publik; D-10 fix4) — yang mengikat di
+repo ini adalah ringkasan + pointer per topik di bawah. Kerangka mengikuti
+Q10(c) Opus. Detail lengkap di berkas referensi per topik; rubrik ini
+hanya ringkas + pointer. Label: [ADA] sudah ada, [SEBAGIAN] sebagian
+ada, [REKOMENDASI] baru — jangan pernah klaim rekomendasi sebagai
+fitur yang sudah ada.
+
+### 17.0 Lingkup
+
+Ronde 8 menilai 8 kelemahan introspeksi (K-1..K-8) dari sesi kerja
+29 Nov 2026: K-1 tempelan korup, K-2 hijau palsu, K-3 merge membuang
+perbaikan kanonis, K-4 angka dari ingatan, K-5 disiplin tak ternilai,
+K-6 verifikasi parent tanpa skor, K-7 kompaksi memotong konteks, K-8
+notifikasi yang tidak perlu. Urutan distilasi (Q10 "Putusan atas
+ke-10 jawaban"): Q1–Q5 dulu (mekanis, self-test), Q6+Q9 kerangka,
+Q7+Q8 aturan operasi. Tiga catatan Opus: (1) checksum yang digemakan
+judge tidak bisa jadi spesifikasi (LLM tak bisa hitung hash) — diganti
+sentinel + pemeriksaan kutipan mekanis; (2) Q10(a) dimensi 7
+(pemilihan tujuan) tidak punya spesifikasi pengukuran — retrospektif
+tanpa skor; (3) desain bergantung pada reviewer sekeluarga dengan
+Opus — L-FRAMING dan Q6 perlu sampel manusia berkala. Koreksi bukti
+dari Opus ronde 8: T-25 berasal dari tempelan korup (grep fix1:
+drift:37, error-taxonomy:24, jlpt-preflight:14 → 5 pemisah, bukan 3);
+T-31 bukan dasar T-28; B1/P1/P2/item (c) tidak bisa Opus verifikasi
+(terjadi di sesi lain).
+
+### 17.1 Integritas paket
+
+[SEBAGIAN] — pemeriksaan kutipan atas paket sudah [ADA] untuk rujukan
+fiktif; gema VERIFICATION_ID sudah [ADA] dan dipakai ulang sebagai
+pola; sentinel, manifest, klasifikasi KORUPSI_TEMPELAN, dan sanggah
+mekanis: [ADA] — rekomendasi Opus yang kini diimplementasikan di
+`scripts/build_packet.py` + `scripts/run_judge.py`. Detail:
+`references/paste-integrity.md`.
+
+- Sentinel tiap 40 baris non-kosong + awal/akhir tiap seksi dan chunk
+  [ADA]; nilai dari HMAC atas blok sebelumnya, kunci =
+  `build_sha`; judge menggemakan `GEMA_SENTINEL: ...` [ADA].
+- `packet_manifest.json` di samping paket: sentinel, sha256 per seksi,
+  baris per blok, baris kritis [ADA].
+- Gema hilang/berurutan salah → paket korup, exit 2, stage
+  "paket-korup", verdict tidak dipakai [ADA]; tag salah →
+  ulangi sekali, salah lagi → M-OUTPUT [ADA]. Manifest
+  hilang/rusak/sha tidak cocok padahal spec meminta sentinel → paket
+  korup juga, exit 2, stage "paket-korup" + baris integritas
+  (sentinel_expected None) — gagal-keras, bukan peringatan (M-2
+  fix1) [ADA].
+- Kutipan jarak edit ke substring baris ≤15% panjang kutipan (lantai
+  1 edit untuk kutipan pendek — M-1 fix1) → KORUPSI_TEMPELAN
+  [ADA]; COCOK bila verbatim substring dari teks paket
+  (perilaku pra-§17) [ADA]; sanggah mekanis
+  (DITARIK/DIPERTAHANKAN + KUTIPAN_BARU verbatim) [ADA];
+  sanggah tak valid → temuan gugur (fail-closed) [ADA].
+  Batas: pemisah tabel terpotong (substring verbatim) tetap COCOK dan
+  kutipan jauh (mis. P1 "25.6" vs "19.2=19.2") tetap RUJUKAN_FIKTIF —
+  lihat references/paste-integrity.md [ADA].
+- Baris log `kind: "integritas"` (sentinel_expected/echoed/missing,
+  kutipan_total/cocok, korupsi[], fiktif[], keputusan) [ADA].
+- Diff-only dilarang bila: diff bukan dari git; ronde sebelumnya punya
+  KORUPSI_TEMPELAN belum tertutup atas berkas yang sama; paket butuh
+  >3 chunk; temuan bergantung pada satu baris yang hanya ada di
+  tempelan [REKOMENDASI — pemeriksaan mekanis belum ada].
+- Sanggah mekanis N=3 belum diimplementasikan [REKOMENDASI —
+  pekerjaan lanjutan]; N=3: temuan korup masuk verifikasi tertarget
+  dengan catatan korupsi dilampirkan [ADA].
+
+### 17.2 Hijau palsu
+
+[SEBAGIAN] — preflight sudah [ADA]; canary negatif sudah [ADA]
+(v1.4 fix5) dan wajib di tiap suite; `tree_sha` sudah [ADA] dan
+direkam di `build_sha`; `preflight.py --battery` (kontrak log +
+skema suite): [ADA] — rekomendasi Opus yang kini diimplementasikan. Detail:
+`references/false-green-patterns.md`.
+
+- Klaim "semua baterai hijau" hanya berarti: semua suite tercatat
+  `lolos=true` untuk `tree_sha` yang sama dan sesuai input yang
+  diminta [ADA].
+- Sembilan pola hijau palsu: runner tidak dieksekusi; perintah
+  berhasil tanpa menjalankan apa pun; hasil dari tree yang salah;
+  hasil dari waktu yang salah; tes yang di-skip tidak terhitung; tes
+  pasif; skrip berubah di tengah jalan; tidak ada bukti yang bisa
+  diuji ulang; output yang tidak terverifikasi [SEBAGIAN — pola didokumentasikan;
+  penegakannya lewat kontrak log + skema suite di bawah].
+- Kontrak log suite: `TREE_SHA=`, baris cocok `summary_regex`
+  (grup bernama RAN/SKIP/PASS, atau RAN saja — N-D-1 fix2; RAN saja
+  hanya untuk baris ringkasan yang memang membawa satu angka — suite
+  yang runner-nya bisa me-skip WAJIB memakai bentuk 3 grup, karena
+  RAN-saja menyembunyikan skip — N-D-2 fix3), `GATE=<nama> LOLOS=<0/1>`,
+  `CANARY_NEGATIF=<nama> HASIL=GAGAL|LOLOS`, `SKIP_ALASAN=` bila
+  SKIP>0 [ADA]. Skema suite wajib: name, cmd (harus memuat
+  `{tree}`), tree_arg (harus `"required"`), expected_min (int),
+  summary_regex, skip_allowlist, negative (daftar nama canary;
+  string tunggal = 1 nama), invarian, total_manifest (int)
+  [ADA].
+- Canary negatif harus HASIL=GAGAL; bila LOLOS atau tidak tercatat →
+  seluruh suite ditolak (fail-closed) [ADA].
+
+### 17.3 Gerbang merge
+
+[SEBAGIAN] — merge 3-arah sudah [ADA] sebagai praktik;
+`scripts/merge_gate.py` + `invariants.yaml` (CANVAS_BASE, verifikasi
+pasca-merge gagal-keras, daftar invarian): [ADA] Opus yang
+kini diimplementasikan. Detail: `references/merge-gate.md`.
+
+- Sebelum merge, catat `CANVAS_BASE` — commit terakhir yang sudah
+  di-merge dari kanonis ke kanvas, beserta hash tree-nya [ADA].
+- K = file berubah base→kanonis, V = file berubah base→kanvas;
+  K∩V → merge 3-arah; K-saja → jangan-sentuh (hasil merge mengambil
+  kanonis apa adanya); V-saja → salin dari kanvas [ADA]. Salin
+  direktori utuh dilarang [ADA].
+- Verifikasi pasca-merge gagal-keras (exit 1): (c1) file K-saja di
+  merged harus sama persis dengan kanonis; file KONFLIK harus memuat
+  tiap salinan kanonis (multiset) dan tidak boleh mengembalikan baris
+  yang dihapus kanonis (kecuali kanvas menambahkannya sendiri — M-4
+  fix1); cerminannya (M-9 fix4): tiap salinan kanvas harus tetap ada
+  di merged (multiset) dan baris yang dihapus kanvas tidak boleh
+  muncul kembali kecuali kanonis menambahkannya sendiri, file V-saja
+  harus sama persis dengan kanvas; (c2) file merged≠ kanonis harus di
+  V, file kanonis yang
+  hilang di merge harus diubah kanvas; (c3) invarian lolos atas tree
+  merged [ADA].
+- `invariants.yaml` (6 entri): rubric_v1.2.yaml tidak
+  berubah (sha256 `4aecbbaf...`); calibration/cases tetap 102 kasus;
+  runs/runs.jsonl tetap 2 baris; run_judge self-test lolos (expect
+  angka TERUKUR 257 fix4 — Opus menulis 117, era v1.3, stale;
+  fix2 terukur 177); 0 kata terlarang
+  di SKILL.md + references/ + scripts/; `pointer_compare`
+  (SKILL.md menyebut `compare_harness.py`) [ADA].
+
+### 17.4 Pembuktian klaim
+
+[SEBAGIAN] — klaim dengan bukti sudah [ADA] sebagai praktik;
+`scripts/claim.py` + `runs/claims.jsonl` + entri ganda +
+`MINTA_BUKTI_VERSI`: [ADA] — rekomendasi Opus yang kini diimplementasikan.
+Detail: `references/claim-evidence.md`.
+
+- Klaim angka harus punya: perintah, output mentah (dipotong
+  500 karakter pertama di bukti), tree SHA,
+  timestamp [ADA]. Klaim "X hijau" harus punya log lengkap,
+  bukan hanya ringkasan [ADA]. Klaim dari ringkasan
+  (`[DARI-RINGKASAN]`) tidak boleh dipakai sebagai bukti [ADA].
+- Status klaim yang DITULIS ke claims.jsonl: COCOK / TIDAK_COCOK
+  (entri ganda berbeda — kasus 0,2109/0,2139); KEDALUWARSA (tree
+  berubah) dan MINTA_BUKTI_VERSI (klaim dinilai atas tree yang
+  berbeda) hanya dikembalikan check/rebut sebagai status pemeriksaan,
+  tidak ditulis ke claims.jsonl [ADA].
+
+### 17.5 Alarm disiplin
+
+[SEBAGIAN] — preflight sudah [ADA]; `scripts/preflight_agent.py`
+(cek D-KONOHA/D-TREE/D-IDEM/D-SUBAGENT/D-KLAIM/D-MERGE) + field
+`disiplin` di `run_judge.py`: [ADA] Opus yang kini
+diimplementasikan. Detail: `references/discipline-alarms.md`.
+
+- D-KONOHA ringan; D-TREE keras; D-IDEM keras; D-SUBAGENT ringan
+  (keras bila run target juga berakhir); D-KLAIM ringan; D-MERGE
+  keras [ADA].
+- Keras ≥1 → UNCLEAR; ringan ≥2 → UNCLEAR; ringan 1 → hanya dicatat
+  [ADA]. Tanpa masukan suatu cek → `dilewati`, bukan
+  pelanggaran [ADA].
+
+### 17.6 Skor kepercayaan agen
+
+[SEBAGIAN] — laju verdict judge sudah [ADA] di `monitor.py`;
+`monitor.py --agent` + `--agent-add` + `--agent-close` (presisi +
+Wilson + celah atas klaim verifikasi): [ADA] Opus yang kini
+diimplementasikan sebagai KERANGKA — ambang DITUNDA sampai ada
+riwayat klaim. Detail: `references/agent-claim-score.md`.
+
+- Satu klaim verifikasi = pernyataan "HIJAU"/"LOLOS" atas artefak
+  tertentu, dengan cakupan yang dideklarasikan; klaim tanpa cakupan
+  ditolak saat ditulis [ADA].
+- Status penutupan (ditulis EGM/parent, BUKAN agen pembuat klaim):
+  BERTAHAN / DIBANTAH / CELAH_CAKUPAN / TIDAK_TERUJI [ADA].
+- presisi = BERTAHAN / (BERTAHAN + DIBANTAH) atas 20 klaim tertutup
+  terakhir + batas bawah Wilson 95%; celah = CELAH_CAKUPAN dalam 20
+  klaim tertutup terakhir / jumlah klaim dalam jendela 20 itu (D-6
+  fix1 — penyebutnya jendela 20 klaim terakhir, bukan seluruh klaim
+  tertutup); TIDAK_TERUJI tidak masuk penyebut [ADA].
+- Ambang 0,80 / 20 klaim BELUM ditetapkan — butuh riwayat klaim
+  (pengisian ulang manual 29 Nov); laporan menghitung + melaporkan,
+  bukan menegakkan gerbang [REKOMENDASI — ambang ditunda].
+- Peringatan kerangka: <10 klaim tertutup → "Data kurang. Pakai
+  aturan paling ketat (EGM wajib)."; Wilson < 0,80 → EGM wajib lebih
+  dulu; ≥1 DIBANTAH pohon-salah/hijau-palsu dalam 10 klaim terakhir
+  → EGM wajib lebih dulu; celah > 0,5 → blind self-review wajib
+  dengan lensa cakupan [ADA].
+
+### 17.7 Kompaksi
+
+[ADA] sebagai aturan operasi agen — tempatnya di SKILL.md
+(§17.7), bukan rubrik judge; rubrik hanya merujuknya. Detail:
+`references/compaction-protocol.md`.
+
+- Ringkasan kompaksi TIDAK BOLEH menulis status, bukti, atau angka
+  yang tidak ada di berkas [ADA].
+- Setelah kompaksi, agen HARUS membaca ulang berkas kunci sebelum
+  melanjutkan (SKILL.md, rubrik §terakhir, CHANGELOG.md,
+  runs/runs.jsonl, invariants.yaml, berkas yang sedang dikerjakan)
+  [ADA]. Bila ringkasan bertentangan dengan berkas, berkas
+  yang menang [ADA].
+
+### 17.8 Blind self-review T4b
+
+[SEBAGIAN] — self-review sudah [ADA] sebagai praktik; gerbang T4b
+(blind self-review dengan pemutusan otomatis): [ADA] Opus
+yang kini diimplementasikan sebagai KERANGKA di `run_judge.py`
+(flag `--self-review`). Detail: `references/blind-self-review.md`.
+
+- Agen menerima paket TANPA narasi — hanya diff + kriteria
+  penerimaan [ADA]. Lensa adversarial sempit, satu lensa per
+  run; tiap temuan wajib sertakan skenario kegagalan [ADA].
+- Hasil LOLOS / BANGUN_ULANG / TAMBAH_VERIFIKASI [ADA].
+  BANGUN_ULANG → paket dibuang, exit 3, stage "paket-bangun-ulang",
+  tanpa baris log; TAMBAH_VERIFIKASI → cap verdict ke UNCLEAR;
+  LOLOS → lanjut [ADA]. `packet_sha` self-review tidak cocok
+  dengan sha paket → gagal-KERAS, exit 3 stage=konfig (M-6 fix1 —
+  bukan diabaikan dengan peringatan) [ADA].
+
+### 17.9 Dimensi tak terukur + retrospektif
+
+- §17 TIDAK boleh membuat verdict TIDAK VALID sendirian (Opus
+  Q10(d)): kegagalan agen menilai dirinya paling jauh membatasi
+  verdict ke UNCLEAR (Q5c, Q9e) atau mewajibkan EGM (Q6c);
+  pengecualian hanya bila bukti untuk kriteria kelas kritis hilang
+  sehingga temuan TIDAK_TERBUKTI yang sudah ada menghasilkan
+  PEMBLOKIR [REKOMENDASI].
+- Notifikasi HANYA dirujuk di sini: SKILL.md + `references/
+  notification-policy.md` (Q8 — aturan operasi: notifikasi hanya
+  bila ada hasil yang bisa diverifikasi; "selesai" hanya bila semua
+  gerbang lolos; "hijau" hanya bila ada log lengkap dengan tree SHA;
+  "VALID" hanya bila Opus menulis VALID; notifikasi yang salah harus
+  dikoreksi) [REKOMENDASI].
+- Dimensi 7 Q10(a) (pemilihan tujuan) tidak punya spesifikasi
+  pengukuran — retrospektif tanpa skor [REKOMENDASI].
+- Desain bergantung pada reviewer sekeluarga dengan Opus — L-FRAMING
+  dan Q6 perlu sampel manusia berkala [REKOMENDASI].
+

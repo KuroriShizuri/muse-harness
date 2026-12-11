@@ -12,7 +12,10 @@ Penggunaan:
 Spesifikasi JSON:
   title: str — judul paket (baris pertama)
   context: [str] — baris konteks (opsional)
-  battery: [str] — angka baterai, hasil run langsung (opsional)
+  battery: [str] — angka baterai, hasil run langsung (opsional).
+    Baris bermarker [DARI-RINGKASAN] ditolak (EGM-B-1; pencocokan
+    dinormalisasi case/zero-width/fullwidth, EGM-B2-2): klaim
+    ringkasan tidak boleh masuk seksi hasil-run-langsung.
   battery_file: str — berkas yang baris-barisnya menjadi seksi baterai
     (opsional; bila ada, ia MENGGANTIKAN "battery" — cara mekanis yang
     dianjurkan, supaya angka baterai tidak diketik tangan sama sekali:
@@ -24,19 +27,26 @@ Spesifikasi JSON:
     id harus cocok ^EV-\\d+$, unik; jenis salah satu dari
     tes|diff|kutipan|angka; isi dibatasi 600 karakter (dipotong mekanis
     + penanda [dipotong, lihat EV-xx-full]). Temuan judge WAJIB merujuk
-    ID bukti ini (diperiksa parse_verdict.py).
+    ID bukti ini (diperiksa parse_verdict.py). isi/sumber bermarker
+    [DARI-RINGKASAN] ditolak (EGM-B-1, ternormalisasi) — kutipan
+    diff yang memuat penanda itu literal tempatnya di sections.
   change_test_map: [{change, tests, note}] — peta perubahan -> tes (v1.2).
     change: ID perubahan (mis. CHG-01); tests: [str] (boleh kosong — slot
     kosong dirender eksplisit "TIDAK ADA TES", bukan disembunyikan).
+    change/tests/note bermarker [DARI-RINGKASAN] ditolak (EGM-B2-1,
+    ternormalisasi) — peta ini seksi bukti cakupan tes.
   rubric: str — path berkas rubric_v1.2.yaml (opsional; default
     ../references/rubric_v1.2.yaml relatif terhadap skrip ini). SHA-256
     rubrik dihitung dan ditulis ke paket; judge wajib mengutip hash itu
     di outputnya (diperiksa parse_verdict.py).
   conflicts: [{id, title, sources, note}] — konflik terbuka terstruktur
     (v1.2). sources diacak dengan conflict_seed (dicatat di paket).
+    Marker [DARI-RINGKASAN] di sini LOLOS (EGM-B2-1 sapuan fix4-b3):
+    dirender sebagai konflik yang harus diputus judge, bukan bukti.
   conflict_seed: int — seed pengacakan urutan sumber konflik (default 0).
   open_items: [str] — konflik terbuka bebas (opsional; bentuk lama,
-    tetap didukung; bila conflicts ada, keduanya dirender).
+    tetap didukung; bila conflicts ada, keduanya dirender). Marker
+    [DARI-RINGKASAN] lolos, alasan sama dengan conflicts.
   questions: [str] — pertanyaan untuk judge (opsional)
   T-58 (v1.4 fix7, pilihan (a) Opus #4): SETIAP paket yang dibangun —
   kalibrasi maupun produksi — memuat seksi "ATURAN TINGKAT BUKTI (H-1)"
@@ -113,6 +123,20 @@ def validate_evidence(evidence):
                              f"(harus salah satu dari {sorted(EVIDENCE_JENIS)})")
         if "isi" not in ev or "sumber" not in ev:
             raise ValueError(f"entri bukti {ev_id} wajib punya 'sumber' dan 'isi'")
+        # EGM-B-1 fix4-b2 + normalisasi EGM-B2-2 fix4-b3: penanda
+        # ringkasan (termasuk varian case/zero-width/fullwidth) di
+        # isi/sumber bukti ditolak — entri evidence disajikan
+        # sebagai bukti ber-ID, klaim [DARI-RINGKASAN] tidak boleh
+        # masuk lewat sini tanpa verifikasi claim.py. Kutipan diff
+        # yang memuat penanda itu secara literal tempatnya di
+        # sections, bukan evidence.
+        for _field in ("isi", "sumber"):
+            if _memuat_penanda(ev[_field]):
+                raise ValueError(
+                    f"bukti {ev_id} field '{_field}' memuat penanda "
+                    f"{RINGKASAN_MARKER} — klaim ringkasan tidak boleh "
+                    "menjadi bukti; verifikasi lewat claim.py atau "
+                    "pindah kutipannya ke sections/context")
     return True
 
 
@@ -175,6 +199,183 @@ def shuffle_sources(sources, seed):
     return out
 
 
+# --- §17.1 / Q1(a) ronde 8: sentinel anti-korupsi tempelan ---
+# LLM tidak bisa menghitung sha256 atau menghitung baris dengan andal
+# (Opus ronde 8, Q1) — karena itu checksum per seksi HANYA berguna untuk
+# harness, dan yang diminta dari judge hanyalah MENYALIN gema sentinel.
+# Sentinel: satu setiap 40 baris non-kosong, ditambah di awal/akhir tiap
+# seksi dan chunk. Nilai tiap sentinel = 3 karakter heksa pertama dari
+# HMAC-SHA256 atas blok baris sejak sentinel sebelumnya, kunci =
+# build_sha (sha256 paket SEBELUM sentinel disisipkan). Opt-in lewat
+# spec "sentinels": true — default MATI supaya paritas Rust (diff_test)
+# dan paket kalibrasi 102 kasus tidak berubah.
+SENTINEL_EVERY = 40
+SENTINEL_RE = re.compile(r"^@@S(\d{4}) ([0-9a-f]{3})@@$")
+# Penanda klaim dari ringkasan (Q7(d) ronde 8) — M-11 fix4 + EGM-B-1
+# fix4-b2 + EGM-B2-1 fix4-b3: penolakan SEMPIT PER-FIELD. Penanda di
+# field naratif/kutipan (title, context, sections/irisan berkas,
+# questions) BUKAN klaim bukti — menolaknya membuat paket berisi diff
+# repo ini sendiri tidak bisa dibangun (penanda itu muncul literal di
+# claim.py, build_packet.py, claim-evidence.md). Penanda di
+# conflicts/open_items juga lolos: keduanya dirender di bawah judul
+# "KONFLIK TERBUKA — HARUS DIPUTUS JUDGE", jadi sumber berpenanda di
+# sana disajikan sebagai klaim belum terverifikasi yang harus
+# diputus, bukan sebagai bukti. Tetapi penanda di field yang
+# disajikan SEBAGAI bukti/hasil — battery/battery_file (seksi "hasil
+# run langsung, bukan klaim"), evidence[*].isi/sumber (bukti ber-ID
+# yang wajib dirujuk temuan), dan change_test_map[*].change/tests/
+# note (seksi terstruktur peta cakupan tes) — DITOLAK: klaim
+# ringkasan tidak boleh masuk seksi bukti tanpa melewati claim.py
+# (extract/double juga menolaknya). Pencocokan dinormalisasi
+# (EGM-B2-2 fix4-b3): case-insensitive, karakter zero-width dibuang,
+# fullwidth dilipat ke ASCII — varian yang terbaca judge sebagai
+# penanda yang sama tidak lolos. Rust mencerminkan penolakan +
+# normalisasi yang sama persis; paritas kedua arah dikunci vektor
+# diff_test build-packet/10-/25.
+RINGKASAN_MARKER = "[DARI-RINGKASAN]"
+# Karakter format tak-terlihat yang dibuang sebelum pencocokan
+# penanda: ZWSP, ZWNJ, ZWJ, word joiner, BOM/ZWNBSP, soft hyphen.
+_PENANDA_ZERO_WIDTH = frozenset(
+    "\u200b\u200c\u200d\u2060\ufeff\u00ad")
+
+
+def _memuat_penanda(teks):
+    """True bila teks memuat penanda ringkasan sesudah normalisasi:
+    buang zero-width, lipat fullwidth (U+FF01-U+FF5E) ke ASCII,
+    lowercase. Cerminan memuat_penanda Rust (build_packet.rs) —
+    urutan dan himpunan karakternya harus sama persis."""
+    norm = []
+    for ch in str(teks):
+        if ch in _PENANDA_ZERO_WIDTH:
+            continue
+        o = ord(ch)
+        if 0xFF01 <= o <= 0xFF5E:
+            ch = chr(o - 0xFEE0)
+        norm.append(ch)
+    return "[dari-ringkasan]" in "".join(norm).lower()
+
+
+def _sentinel_tag(build_sha, blok):
+    """3 karakter tag sentinel dari HMAC atas blok baris sebelumnya."""
+    import hmac as _hmac
+    return _hmac.new(build_sha.encode("utf-8"),
+                     "\n".join(blok).encode("utf-8"),
+                     hashlib.sha256).hexdigest()[:3]
+
+
+def _baris_kritis(baris_no, isi):
+    """Klasifikasi baris kritis (Opus Q1(a)): angka, pemisah tabel,
+    baris ringkasan runner, sisi +/- diff. Kembalikan jenis atau None."""
+    if "|---" in isi:
+        return "pemisah-tabel"
+    if isi.startswith("+") or (isi.startswith("-") and len(isi) > 1
+                              and isi[1] != " "):
+        return "diff"
+    if isi.startswith("RINGKASAN") or "self-test: OK" in isi:
+        return "ringkasan"
+    if any(ch.isdigit() for ch in isi):
+        return "angka"
+    return None
+
+
+def insert_sentinels(teks, paket_id, build_sha):
+    """Sisipkan sentinel + header/footer chunk ke paket; kembalikan
+    (teks_baru, manifest). Manifest: daftar sentinel (id, tag, nomor
+    baris di paket akhir, jumlah baris blok HMAC), sha256 per seksi,
+    jumlah baris per blok, daftar baris kritis. Seksi = blok yang
+    diawali baris '## ' (kepala sebelum seksi pertama = seksi 0)."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", paket_id or ""):
+        raise ValueError(f"paket_id tidak valid: {paket_id!r}")
+    baris = teks.split("\n")
+    # Bagi jadi seksi (judul = baris '## ...', None untuk kepala).
+    seksi = []  # [(judul_atau_None, [baris])]
+    cur_judul, cur = None, []
+    for ln in baris:
+        if ln.startswith("## "):
+            seksi.append((cur_judul, cur))
+            cur_judul, cur = ln, []
+        else:
+            cur.append(ln)
+    seksi.append((cur_judul, cur))
+    n_seksi = sum(1 for j, _ in seksi if j is not None)
+    keluar = [f"=== PAKET {paket_id} | build {build_sha} | "
+              f"seksi {n_seksi} | chunk 1/1 ==="]
+    sentinel = []
+    sha_seksi = []
+    blok = []  # baris non-kosong sejak sentinel terakhir (untuk HMAC)
+    no_sentinel = [0]
+
+    def _emit(jenis_blok):
+        no_sentinel[0] += 1
+        sid = f"S{no_sentinel[0]:04d}"
+        tag = _sentinel_tag(build_sha, blok)
+        keluar.append(f"@@{sid} {tag}@@")
+        sentinel.append({"id": sid, "tag": tag,
+                         "baris": len(keluar),
+                         "blok_baris": len(blok)})
+        blok.clear()
+
+    for judul, isi_seksi in seksi:
+        teks_seksi = "\n".join(([judul] if judul else []) + isi_seksi)
+        sha_seksi.append({"seksi": len(sha_seksi), "judul": judul or "kepala",
+                          "sha256": hashlib.sha256(
+                              teks_seksi.encode("utf-8")).hexdigest()})
+        if judul is not None:
+            keluar.append(judul)
+            _emit("awal-seksi")
+        for ln in isi_seksi:
+            keluar.append(ln)
+            if ln.strip():
+                blok.append(ln)
+                if len(blok) >= SENTINEL_EVERY:
+                    _emit("blok-40")
+        if judul is not None:
+            _emit("akhir-seksi")
+    keluar.append(f"=== AKHIR CHUNK 1/1 | sentinel terakhir "
+                  f"S{no_sentinel[0]:04d} ===")
+    teks_baru = "\n".join(keluar)
+    kritis = [{"baris": i + 1, "isi": ln, "jenis": _baris_kritis(i + 1, ln)}
+              for i, ln in enumerate(keluar)
+              if _baris_kritis(i + 1, ln)]
+    manifest = {"paket_id": paket_id, "build_sha": build_sha,
+                "packet_sha256": hashlib.sha256(
+                    teks_baru.encode("utf-8")).hexdigest(),
+                "packet_chars": len(teks_baru), "chunk": "1/1",
+                "seksi": n_seksi, "sentinel": sentinel,
+                "sha256_per_seksi": sha_seksi,
+                "baris_per_blok": [s["blok_baris"] for s in sentinel],
+                "baris_kritis": kritis}
+    return teks_baru, manifest
+
+
+def build_with_manifest(spec):
+    """Bangun paket + manifest sentinel. Tanpa spec['sentinels'] yang
+    truthy, manifest berisi sentinel kosong (paket tanpa sentinel)."""
+    mentah = _build_raw(spec)
+    paket_id = spec.get("paket_id")
+    if not paket_id:
+        paket_id = "pkt-" + hashlib.sha256(
+            mentah.encode("utf-8")).hexdigest()[:8]
+    build_sha = hashlib.sha256(mentah.encode("utf-8")).hexdigest()
+    if not spec.get("sentinels"):
+        return mentah, {"paket_id": paket_id, "build_sha": build_sha,
+                        "packet_sha256": build_sha,
+                        "packet_chars": len(mentah), "chunk": "1/1",
+                        "seksi": 0, "sentinel": [], "sha256_per_seksi": [],
+                        "baris_per_blok": [], "baris_kritis": []}
+    return insert_sentinels(mentah, paket_id, build_sha)
+
+
+def tulis_manifest(manifest, packet_out):
+    """Tulis packet_manifest.json di samping berkas paket. Kembalikan
+    jalurnya (string)."""
+    jalur = Path(packet_out).parent / "packet_manifest.json"
+    jalur.parent.mkdir(parents=True, exist_ok=True)
+    jalur.write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
+                     encoding="utf-8")
+    return str(jalur)
+
+
 def render_evidence(evidence):
     lines = ["## BUKTI (ID berjangkar — temuan judge WAJIB merujuk ID ini)"]
     for ev in evidence:
@@ -195,6 +396,27 @@ def render_change_test_map(entries):
         _t = e.get("tests")
         tests = _str_list(_t) if _t else []
         note = f" — {e['note']}" if e.get("note") else ""
+        # EGM-B2-1 fix4-b3: penanda ringkasan (termasuk varian
+        # case/zero-width/fullwidth, EGM-B2-2) di change/tests/note
+        # ditolak — seksi ini peta terstruktur cakupan tes yang
+        # dipakai judge menilai bukti tes, kelas yang sama dengan
+        # battery/evidence. Hanya nilai yang benar-benar dirender
+        # yang diperiksa (note falsy tidak dirender).
+        for _field, _nilai in (("change", change),
+                               ("note", e.get("note"))):
+            if _nilai and _memuat_penanda(_nilai):
+                raise ValueError(
+                    f"change_test_map field '{_field}' memuat penanda "
+                    f"{RINGKASAN_MARKER} — klaim ringkasan tidak boleh "
+                    "masuk seksi PETA PERUBAHAN → TES; verifikasi "
+                    "lewat claim.py atau pindah ke context/sections")
+        for _tes in tests:
+            if _memuat_penanda(_tes):
+                raise ValueError(
+                    f"change_test_map field 'tests' memuat penanda "
+                    f"{RINGKASAN_MARKER} — klaim ringkasan tidak boleh "
+                    "masuk seksi PETA PERUBAHAN → TES; verifikasi "
+                    "lewat claim.py atau pindah ke context/sections")
         if tests:
             lines.append(f"- {change} → tes: {', '.join(str(t) for t in tests)}{note}")
         else:
@@ -202,7 +424,7 @@ def render_change_test_map(entries):
     return lines
 
 
-def build(spec):
+def _build_raw(spec):
     # M-1 (v1.4 fix23a): spec top-level harus dict — cerminan Rust
     # (spec.get("title") pada non-dict -> "spec tidak punya 'title'").
     # Tanpa ini, spec null/int meledak TypeError di `"title" not in spec`.
@@ -304,6 +526,20 @@ def build(spec):
             battery = [ln.rstrip() for ln in
                        Path(_bf).read_text(encoding="utf-8").splitlines()
                        if ln.strip()]
+    # EGM-B-1 fix4-b2 + normalisasi EGM-B2-2 fix4-b3: penanda
+    # ringkasan (termasuk varian case/zero-width/fullwidth) di
+    # battery akhir (dari spec maupun battery_file) ditolak — seksi
+    # ini berlabel "hasil run langsung, bukan klaim", jadi angka
+    # ringkasan tidak boleh masuk tanpa verifikasi claim.py.
+    # Battery spec yang digantikan battery_file tidak diperiksa
+    # (tidak dirender).
+    for _ln in battery:
+        if _memuat_penanda(_ln):
+            raise ValueError(
+                f"battery memuat penanda {RINGKASAN_MARKER} — klaim "
+                "ringkasan tidak boleh masuk seksi ANGKA BATERAI "
+                "(hasil run langsung); verifikasi lewat claim.py atau "
+                "pindah ke context/sections")
     if battery:
         out.append("## ANGKA BATERAI (hasil run langsung, bukan klaim)")
         out.extend(battery)
@@ -363,7 +599,15 @@ def build(spec):
     out.append(H1_HEADING)
     out.append(H1_RULE)
     out.append("")
-    return "\n".join(out)
+    teks = "\n".join(out)
+    return teks
+
+
+def build(spec):
+    """Bangun paket. spec['sentinels'] truthy -> sentinel Q1(a)
+    disisipkan (lihat build_with_manifest untuk manifestnya)."""
+    teks, _manifest = build_with_manifest(spec)
+    return teks
 
 
 # F-EGM9-1 (v1.4 fix10): "VALID" dicek BERBATAS. Substring polos
@@ -396,6 +640,17 @@ def _unsur_h1_hilang(teks):
 
 def self_test():
     import tempfile
+    checks = []
+
+    def check(name, cond, detail=None):
+        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # assert dibuang python -O dan self-test hijau tanpa
+        # menguji (hijau palsu). Semua vektor lewat check().
+        if not cond:
+            raise AssertionError(name if detail is None
+                                 else f"{name} :: {detail!r}")
+        checks.append(name)
+
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "doc.md"
         f.write_text("# Judul\n\n## A. Putusan\n\n1. X benar.\n\n## B. Lain\n\n2. Y salah.\n", encoding="utf-8")
@@ -409,16 +664,16 @@ def self_test():
             "questions": ["VALID atau TIDAK VALID?"],
         }
         pkt = build(spec)
-        assert "PAKET UJI" in pkt
-        assert "1. X benar." in pkt
-        assert "2. Y salah." not in pkt, "iris akhir gagal: seksi B ikut terambil"
-        assert "golden 7/7" in pkt
-        assert "Rubrik: rubric_v1.2.yaml sha256 " in pkt, "hash rubrik tidak dirender"
+        check('"PAKET UJI" in pkt', "PAKET UJI" in pkt)
+        check('"1. X benar." in pkt', "1. X benar." in pkt)
+        check('iris akhir gagal: seksi B ikut terambil', "2. Y salah." not in pkt)
+        check('"golden 7/7" in pkt', "golden 7/7" in pkt)
+        check('hash rubrik tidak dirender', "Rubrik: rubric_v1.2.yaml sha256 " in pkt)
         # T-58 (v1.4 fix7): H-1 ada di SEMUA paket yang dibangun —
         # termasuk spec minimal tanpa questions (jalur produksi).
-        assert H1_HEADING in pkt and H1_RULE in pkt, "seksi H-1 hilang dari paket"
+        check('seksi H-1 hilang dari paket', H1_HEADING in pkt and H1_RULE in pkt)
         pkt_min = build({"title": "T-MINIMAL"})
-        assert H1_HEADING in pkt_min and H1_RULE in pkt_min, "spec minimal tanpa questions harus tetap memuat H-1"
+        check('spec minimal tanpa questions harus tetap memuat H-1', H1_HEADING in pkt_min and H1_RULE in pkt_min)
         # F-EGM7-1 (v1.4 fix9): kesesuaian rubrik↔paket. H1_RULE adalah
         # RINGKASAN satu kalimat dari aturan §5, BUKAN kalimat yang sama
         # (klaim "sama kalimatnya" di §5/SKILL.md sudah diperbaiki).
@@ -435,7 +690,7 @@ def self_test():
         blok_h1 = rubrik[awal:akhir]
         for sisi, teks in (("§5", blok_h1), ("H1_RULE", H1_RULE)):
             hilang = _unsur_h1_hilang(teks)
-            assert not hilang, f"kesesuaian H-1 gagal: {sisi} kehilangan {hilang}"
+            check('assert: not hilang', not hilang, f"kesesuaian H-1 gagal: {sisi} kehilangan {hilang}")
         # F-EGM9-1 (v1.4 fix10): vektor negatif permanen — varian
         # sintetis in-memory dari teks asli; helper HARUS melaporkan
         # unsur yang dihapus. (P7d/P7e EGM: hilangnya outcome VALID;
@@ -463,10 +718,9 @@ def self_test():
              ["tanpa tahun"]),
         ):
             hilang_rusak = _unsur_h1_hilang(teks_rusak)
-            assert harap[0] in hilang_rusak, (
-                f"vektor negatif {nama} tidak hidup: helper melaporkan "
+            check('assert: harap[0] in hilang_rusak', harap[0] in hilang_rusak, f"vektor negatif {nama} tidak hidup: helper melaporkan "
                 f"{hilang_rusak}, harap {harap}")
-        assert "\n" not in H1_RULE, "H1_RULE harus satu kalimat (tanpa newline)"
+        check('H1_RULE harus satu kalimat (tanpa newline)', "\n" not in H1_RULE)
         # klaim palsu "sama kalimatnya" tidak boleh kembali: bukan di
         # paragraf pengiriman §5, bukan di bullet H-1 SKILL.md, bukan di
         # docstring modul ini. (Komentar H1_RULE tentang pertanyaan (2)
@@ -474,18 +728,18 @@ def self_test():
         # kini ditambah kualifikasi "(bila tidak ada cacat lain)" (T-70)
         # sehingga tidak lagi verbatim — lihat komentar H1_RULE.)
         pengiriman = rubrik[akhir:rubrik.index("\n\n", akhir)]
-        assert "sama kalimatnya" not in pengiriman, "klaim 'sama kalimatnya' kembali di §5"
+        check("klaim 'sama kalimatnya' kembali di §5", "sama kalimatnya" not in pengiriman)
         skill = (HERE.parent / "SKILL.md").read_text(encoding="utf-8")
         b_awal = skill.index("- **Aturan tingkat bukti H-1")
         b_akhir = skill.index("\n- **", b_awal)
-        assert "sama kalimatnya" not in skill[b_awal:b_akhir], "klaim 'sama kalimatnya' kembali di SKILL.md"
-        assert "sama kalimatnya" not in __doc__, "klaim 'sama kalimatnya' kembali di docstring build_packet.py"
+        check("klaim 'sama kalimatnya' kembali di SKILL.md", "sama kalimatnya" not in skill[b_awal:b_akhir])
+        check("klaim 'sama kalimatnya' kembali di docstring build_packet.py", "sama kalimatnya" not in __doc__)
         # battery_file menggantikan battery (mekanis, tanpa ketik ulang)
         bf = Path(d) / "battery.txt"
         bf.write_text("konsistensi 42/0\n", encoding="utf-8")
         pkt2 = build({"title": "T", "battery": ["SALAH 0/0"],
                       "battery_file": str(bf)})
-        assert "konsistensi 42/0" in pkt2 and "SALAH 0/0" not in pkt2
+        check('"konsistensi 42/0" in pkt2 and "SALAH 0/0" not in pkt2', "konsistensi 42/0" in pkt2 and "SALAH 0/0" not in pkt2)
         # marker hilang harus gagal keras
         try:
             build({"title": "T", "sections": [{"file": str(f), "start": "## TIDAK ADA"}]})
@@ -494,9 +748,9 @@ def self_test():
         else:
             raise AssertionError("marker hilang tidak gagal")
         # (a) bukti: cap 600 + penanda potong; id duplikat/jenis salah gagal
-        assert truncate_evidence("x" * 600, "EV-01") == "x" * 600
+        check('truncate_evidence("x" * 600, "EV-01") == "x" * 600', truncate_evidence("x" * 600, "EV-01") == "x" * 600)
         potong = truncate_evidence("y" * 601, "EV-02")
-        assert potong.endswith("[dipotong, lihat EV-02-full]") and len(potong) == 600 + len(" [dipotong, lihat EV-02-full]")
+        check('potong.endswith("[dipotong, lihat EV-02-full]") and len(potong) == 600 + len(" [dipotong, ', potong.endswith("[dipotong, lihat EV-02-full]") and len(potong) == 600 + len(" [dipotong, lihat EV-02-full]"))
         for bad in ([{"id": "EV-1x", "jenis": "tes", "sumber": "s", "isi": "i"}],
                     [{"id": "EV-01", "jenis": "tebak", "sumber": "s", "isi": "i"}],
                     [{"id": "EV-01", "jenis": "tes", "sumber": "s", "isi": "i"},
@@ -514,19 +768,19 @@ def self_test():
                                     "isi": "z" * 700}],
                       "change_test_map": [{"change": "CHG-01", "tests": ["golden"]},
                                           {"change": "CHG-02", "tests": []}]})
-        assert "EV-01 [tes] sumber: run — golden 7/7" in pkt3
-        assert "[dipotong, lihat EV-02-full]" in pkt3
-        assert "CHG-01 → tes: golden" in pkt3
-        assert "CHG-02 → TIDAK ADA TES" in pkt3
+        check('"EV-01 [tes] sumber: run — golden 7/7" in pkt3', "EV-01 [tes] sumber: run — golden 7/7" in pkt3)
+        check('"[dipotong, lihat EV-02-full]" in pkt3', "[dipotong, lihat EV-02-full]" in pkt3)
+        check('"CHG-01 → tes: golden" in pkt3', "CHG-01 → tes: golden" in pkt3)
+        check('"CHG-02 → TIDAK ADA TES" in pkt3', "CHG-02 → TIDAK ADA TES" in pkt3)
         # (f) pengacakan konflik: deterministik + seed dicatat
         src = ["A", "B", "C", "D"]
-        assert shuffle_sources(src, 7) == shuffle_sources(src, 7)
-        assert shuffle_sources(src, 7) != src or len(src) == 1
+        check('shuffle_sources(src, 7) == shuffle_sources(src, 7)', shuffle_sources(src, 7) == shuffle_sources(src, 7))
+        check('shuffle_sources(src, 7) != src or len(src) == 1', shuffle_sources(src, 7) != src or len(src) == 1)
         pkt4 = build({"title": "T", "conflict_seed": 7,
                       "conflicts": [{"id": "CONF-1", "title": "X vs Y",
                                      "sources": src, "note": "putuskan"}]})
-        assert "seed konflik: 7" in pkt4
-        assert "CONF-1: X vs Y" in pkt4
+        check('"seed konflik: 7" in pkt4', "seed konflik: 7" in pkt4)
+        check('"CONF-1: X vs Y" in pkt4', "CONF-1: X vs Y" in pkt4)
         # M-1 (v1.4 fix23a): 19 bentuk spec EGM + N-1 + ekstra — Python
         # harus menolak bersih (ValueError -> stage=konfig, atau
         # FileNotFoundError untuk battery_file yang dibaca) atau merender
@@ -630,8 +884,7 @@ def self_test():
             try:
                 build(_spec)
             except ValueError as exc:
-                assert _frag in str(exc), (
-                    f"M-1 {_nama}: pesan {exc} tidak memuat {_frag!r}")
+                check('assert: _frag in str(exc)', _frag in str(exc), f"M-1 {_nama}: pesan {exc} tidak memuat {_frag!r}")
             else:
                 raise AssertionError(
                     f"M-1 {_nama}: seharusnya ValueError ({_frag!r})")
@@ -694,7 +947,7 @@ def self_test():
         ]
         for _nama, _spec, _frag in _m1_ok:
             _pkt = build(_spec)
-            assert _frag in _pkt, f"M-1 {_nama}: paket tidak memuat {_frag!r}"
+            check('assert: _frag in _pkt', _frag in _pkt, f"M-1 {_nama}: paket tidak memuat {_frag!r}")
         # M-1 (v1.4 fix25a, EGM sapuan penuh fix24): int di luar i64
         # dirender digit eksak di SEMUA posisi str() — cerminan Rust
         # (Value::BigInt menyimpan token digit mentah; sebelumnya Rust
@@ -753,12 +1006,11 @@ def self_test():
         for _nama, _spec, _frags in _m1_bigint:
             _pkt = build(_spec)
             for _frag in _frags:
-                assert _frag in _pkt, (
-                    f"M-1 fix25a {_nama}: paket tidak memuat {_frag!r}")
+                check('assert: _frag in _pkt', _frag in _pkt, f"M-1 fix25a {_nama}: paket tidak memuat {_frag!r}")
         # N-1: sources "abc" dirender per karakter di kedua bahasa.
         _pkt_n1 = build({"title": "T",
                          "conflicts": [{"id": "C1", "sources": "abc"}]})
-        assert "sumber: b" in _pkt_n1 and "sumber: c" in _pkt_n1
+        check('"sumber: b" in _pkt_n1 and "sumber: c" in _pkt_n1', "sumber: b" in _pkt_n1 and "sumber: c" in _pkt_n1)
         # conflict_seed 7.0 deterministik; urutan sumbernya sama dengan
         # seed 7 (header paket mencetak seed apa adanya — "7.0" vs "7" —
         # jadi yang dibandingkan hanya baris sumber, bukan seluruh paket).
@@ -768,10 +1020,218 @@ def self_test():
                       "conflicts": [{"id": "C1", "sources": ["A", "B", "C", "D"]}]})
         _s_a = [ln for ln in _p_a.splitlines() if ln.strip().startswith("sumber:")]
         _s_b = [ln for ln in _p_b.splitlines() if ln.strip().startswith("sumber:")]
-        assert _s_a == _s_b, "seed 7.0 harus mengacak sama dengan seed 7"
-        assert build({"title": "T", "conflict_seed": 7.0,
-                      "conflicts": [{"id": "C1", "sources": ["A", "B", "C", "D"]}]}) == _p_a
-    print("self-test: OK (iris + gagal-keras + bukti + peta + hash rubrik + acak konflik)")
+        check('seed 7.0 harus mengacak sama dengan seed 7', _s_a == _s_b)
+        check('build({"title": "T", "conflict_seed": 7.0, "conflicts": [{"id": "C1", "sources": ["A", "B"', build({"title": "T", "conflict_seed": 7.0,
+                      "conflicts": [{"id": "C1", "sources": ["A", "B", "C", "D"]}]}) == _p_a)
+        # §17.1 / Q1(a) ronde 8: sentinel + manifest + [DARI-RINGKASAN].
+        # Paket tanpa sentinel: byte-identik dengan build lama (paritas
+        # Rust + kalibrasi tidak berubah — sentinel opt-in).
+        _mentah = _build_raw({"title": "T-SENT"})
+        check('build({"title": "T-SENT"}) == _mentah', build({"title": "T-SENT"}) == _mentah)
+        _teks, _man = build_with_manifest(
+            {"title": "T-SENT", "sentinels": True, "paket_id": "uji-1",
+             "battery": ["golden 7/7"]})
+        check('assert: _teks.startswith("=== PAKET uji-1 | build ")', _teks.startswith("=== PAKET uji-1 | build "), _teks[:80])
+        check('_man["packet_sha256"] == hashlib.sha256( _teks.encode("utf-8")).hexdigest()', _man["packet_sha256"] == hashlib.sha256(
+            _teks.encode("utf-8")).hexdigest())
+        check('paket bersentinel harus punya sentinel', _man["sentinel"])
+        # Tiap sentinel tercantum di manifest dengan baris yang benar,
+        # dan tag-nya = HMAC atas blok sejak sentinel sebelumnya.
+        _blok = []
+        _n_non_kosong = 0
+        for _i, _ln in enumerate(_teks.split("\n"), 1):
+            _m = SENTINEL_RE.match(_ln)
+            if _m:
+                _ent = next(s for s in _man["sentinel"] if s["id"] == "S" + _m.group(1))
+                check('_ent["baris"] == _i and _ent["tag"] == _m.group(2)', _ent["baris"] == _i and _ent["tag"] == _m.group(2))
+                check('_ent["tag"] == _sentinel_tag(_man["build_sha"], _blok)', _ent["tag"] == _sentinel_tag(_man["build_sha"], _blok))
+                _blok = []
+            elif _ln.strip() and not _ln.startswith("=== PAKET") \
+                    and not _ln.startswith("=== AKHIR") \
+                    and not _ln.startswith("## "):
+                _blok.append(_ln)
+                _n_non_kosong += 1
+        # Jarak antar sentinel <= 40 baris non-kosong (aturan Opus),
+        # kecuali sentinel akhir-seksi yang boleh lebih rapat.
+        _pos = [s["baris"] for s in _man["sentinel"]]
+        check('_man["baris_per_blok"] and max(_man["baris_per_blok"]) <= 40', _man["baris_per_blok"] and max(_man["baris_per_blok"]) <= 40)
+        check('sha per seksi harus ada', _man["sha256_per_seksi"])
+        check("baris 'golden 7/7' harus tercatat sebagai baris kritis angka", any(k["jenis"] == "angka" for k in _man["baris_kritis"]))
+        # 40 baris non-kosong berturut-turut -> sentinel blok-40 muncul.
+        _panjang = {"title": "T-PANJANG", "sentinels": True,
+                    "battery": [f"baris angka {i}" for i in range(85)]}
+        _tp, _mp = build_with_manifest(_panjang)
+        check('assert: len(_mp["sentinel"]) >= 2', len(_mp["sentinel"]) >= 2, _mp["sentinel"])
+        check('harus ada sentinel tepat setelah 40 baris non-kosong', any(s["blok_baris"] == 40 for s in _mp["sentinel"]))
+        # paket_id tidak valid ditolak.
+        try:
+            build_with_manifest({"title": "T", "sentinels": True,
+                                 "paket_id": "id buruk!"})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("paket_id tidak valid harus ditolak")
+        # M-11 fix4 + EGM-B-1 fix4-b2: penanda [DARI-RINGKASAN] di
+        # field naratif/kutipan (context/sections/questions) BUKAN
+        # klaim bukti — build() harus membangun paketnya (dulu
+        # ValueError; repro Opus verbatim). Di field bukti
+        # (battery/evidence) penanda ditolak — vektor di bawah.
+        _pkt_m11 = build({"title": "T",
+                          "context": ["[DARI-RINGKASAN] tidak boleh "
+                                      "dipakai sebagai bukti"]})
+        check('"[DARI-RINGKASAN] tidak boleh dipakai sebagai bukti" in _pkt_m11', "[DARI-RINGKASAN] tidak boleh dipakai sebagai bukti" in _pkt_m11)
+        # Kasus yang memotivasi M-11: paket berisi diff/irisan repo ini
+        # sendiri — berkas yang memuat penanda itu secara literal.
+        _f_m11 = Path(d) / "kutipan.md"
+        _f_m11.write_text("baris biasa\n[DARI-RINGKASAN] di dalam berkas\n",
+                          encoding="utf-8")
+        _pkt_m11b = build({"title": "T",
+                           "sections": [{"file": str(_f_m11)}]})
+        check('"[DARI-RINGKASAN] di dalam berkas" in _pkt_m11b', "[DARI-RINGKASAN] di dalam berkas" in _pkt_m11b)
+        # EGM-B-1 fix4-b2: penolakan sempit per-field — penanda di
+        # battery/battery_file/evidence isi/sumber DITOLAK (field
+        # bukti), di context/sections/questions tetap lolos.
+        _bf_m11 = Path(d) / "battery-marker.txt"
+        _bf_m11.write_text("run_judge: 177 pemeriksaan [DARI-RINGKASAN]\n",
+                           encoding="utf-8")
+        for _nama_m11, _spec_m11 in (
+            ("battery", {"title": "T",
+                         "battery": ["run_judge: 177 [DARI-RINGKASAN]"]}),
+            ("battery_file", {"title": "T",
+                              "battery_file": str(_bf_m11)}),
+            ("evidence isi",
+             {"title": "T", "evidence": [
+                 {"id": "EV-01", "jenis": "angka",
+                  "sumber": "ringkasan operator",
+                  "isi": "run_judge: 177 [DARI-RINGKASAN]"}]}),
+            ("evidence sumber",
+             {"title": "T", "evidence": [
+                 {"id": "EV-01", "jenis": "angka",
+                  "sumber": "[DARI-RINGKASAN] operator",
+                  "isi": "run_judge: 177 pemeriksaan"}]}),
+        ):
+            try:
+                build(_spec_m11)
+            except ValueError as _exc_m11:
+                check('assert: "[DARI-RINGKASAN]" in str(_exc_m11)', "[DARI-RINGKASAN]" in str(_exc_m11), _exc_m11)
+            else:
+                raise AssertionError(
+                    f"EGM-B-1: penanda di {_nama_m11} harus ditolak")
+        # Kontrol: battery + evidence bersih lolos; penanda di
+        # questions (naratif) tetap lolos.
+        _pkt_m11c = build(
+            {"title": "T", "battery": ["run_judge: 177 pemeriksaan"],
+             "evidence": [{"id": "EV-01", "jenis": "angka",
+                           "sumber": "run langsung",
+                           "isi": "run_judge: 177 pemeriksaan"}],
+             "questions": ["apakah [DARI-RINGKASAN] di atas klaim bukti?"]})
+        check('"run_judge: 177 pemeriksaan" in _pkt_m11c', "run_judge: 177 pemeriksaan" in _pkt_m11c)
+        # EGM-B2-1 fix4-b3: penanda di change_test_map
+        # change/tests/note DITOLAK (seksi bukti cakupan tes, kelas
+        # sama dengan battery/evidence). EGM-B2-2: varian
+        # case/zero-width/fullwidth penanda juga ditolak di semua
+        # field bukti (pencocokan ternormalisasi).
+        for _nama_b2, _spec_b2 in (
+            ("ctm tests", {"title": "T", "change_test_map": [
+                {"change": "CHG-01",
+                 "tests": ["run_judge 177 lolos [DARI-RINGKASAN]"]}]}),
+            ("ctm note", {"title": "T", "change_test_map": [
+                {"change": "CHG-01", "tests": ["t"],
+                 "note": "177 lolos [DARI-RINGKASAN]"}]}),
+            ("ctm change", {"title": "T", "change_test_map": [
+                {"change": "CHG-01 [DARI-RINGKASAN]",
+                 "tests": ["t"]}]}),
+            ("battery lowercase",
+             {"title": "T", "battery": ["177 [dari-ringkasan]"]}),
+            ("battery zero-width",
+             {"title": "T", "battery": ["177 [DARI-\u200bRINGKASAN]"]}),
+            ("battery fullwidth",
+             {"title": "T",
+              "battery": ["177 \uff3bDARI-RINGKASAN\uff3d"]}),
+            ("evidence isi lowercase",
+             {"title": "T", "evidence": [
+                 {"id": "EV-01", "jenis": "angka", "sumber": "run",
+                  "isi": "177 [Dari-Ringkasan]"}]}),
+            ("ctm tests fullwidth",
+             {"title": "T", "change_test_map": [
+                 {"change": "CHG-01",
+                  "tests": ["177 lolos \uff3b\uff24\uff21\uff32\uff29"
+                            "-\uff32\uff29\uff2e\uff27\uff2b\uff21"
+                            "\uff33\uff21\uff2e\uff3d"]}]}),
+        ):
+            try:
+                build(_spec_b2)
+            except ValueError as _exc_b2:
+                check(f"EGM-B2: penanda di {_nama_b2} ditolak",
+                      "[DARI-RINGKASAN]" in str(_exc_b2), _exc_b2)
+            else:
+                raise AssertionError(
+                    f"EGM-B2: penanda di {_nama_b2} harus ditolak")
+        # Kontrol sapuan field (EGM-B2-1): penanda di conflicts/
+        # open_items LOLOS — dirender sebagai konflik terbuka yang
+        # harus diputus judge, bukan bukti. Varian ternormalisasi
+        # di context (naratif) juga lolos; teks mirip-bukan-penanda
+        # di battery lolos (normalisasi tidak mematahkan pola sah).
+        _pkt_b2 = build(
+            {"title": "T",
+             "context": ["konteks [dari-ringkasan] naratif"],
+             "battery": ["177 lolos, dari ringkasan operator "
+                         "diverifikasi ulang"],
+             "conflicts": [{"id": "C1", "title": "P vs Q",
+                            "sources": ["177 [DARI-RINGKASAN]", "B"],
+                            "note": "catatan [DARI-RINGKASAN]"}],
+             "open_items": ["177 [DARI-RINGKASAN] — putuskan"]})
+        check("EGM-B2 kontrol: penanda conflicts/open_items/context "
+              "lolos sebagai konflik/naratif",
+              "sumber: 177 [DARI-RINGKASAN]" in _pkt_b2
+              and "177 [DARI-RINGKASAN] — putuskan" in _pkt_b2)
+        # Manifest ditulis di samping paket (tulis_manifest).
+        _mpath = Path(d) / "pkt-manifest.txt"
+        _mpath.write_text(_teks, encoding="utf-8")
+        _jalur = tulis_manifest(_man, str(_mpath))
+        check('Path(_jalur).is_file() and Path(_jalur).name == "packet_manifest.json"', Path(_jalur).is_file() and Path(_jalur).name == "packet_manifest.json")
+        check('json.loads(Path(_jalur).read_text(encoding="utf-8"))["paket_id"] == "uji-1"', json.loads(Path(_jalur).read_text(encoding="utf-8"))["paket_id"] == "uji-1")
+        # M-2 fix1: CLI --sentinels tanpa -o/--manifest-out (paket ke
+        # stdout) TIDAK BOLEH membuang manifest diam-diam — manifest
+        # ditulis ke packet_manifest.json di direktori kerja.
+        import subprocess as _sp
+        _spec_cli = Path(d) / "spec-cli.json"
+        _spec_cli.write_text(json.dumps(
+            {"title": "T-CLI", "sentinels": True,
+             "battery": [f"baris {i}" for i in range(45)]}),
+            encoding="utf-8")
+        _cli = _sp.run([sys.executable, str(Path(__file__).resolve()),
+                        str(_spec_cli), "--sentinels"],
+                       cwd=str(d), capture_output=True, text=True, timeout=60)
+        check('assert: _cli.returncode == 0', _cli.returncode == 0, _cli.stderr)
+        _man_cli = Path(d) / "packet_manifest.json"
+        check('manifest harus ditulis di direktori kerja', _man_cli.is_file())
+        _man_cli_data = json.loads(_man_cli.read_text(encoding="utf-8"))
+        check('manifest harus memuat sentinel', _man_cli_data["sentinel"])
+        check('assert: "manifest:" in _cli.stderr', "manifest:" in _cli.stderr, _cli.stderr)
+        _sha_cli = hashlib.sha256(_cli.stdout.encode("utf-8")).hexdigest()
+        check('packet_sha256 manifest harus cocok dengan paket stdout', _man_cli_data["packet_sha256"] == _sha_cli)
+        # M-12 fix4: spec {"sentinels": true} TANPA flag --sentinels
+        # tetap menulis manifest di samping -o (dulu dibuang diam-diam:
+        # paket bersentinel tanpa packet_manifest.json).
+        _spec_m12 = Path(d) / "spec-m12.json"
+        _spec_m12.write_text(json.dumps(
+            {"title": "T-M12", "sentinels": True,
+             "battery": ["golden 7/7"]}), encoding="utf-8")
+        _pkt_m12 = Path(d) / "pkt-m12.txt"
+        _cli_m12 = _sp.run([sys.executable, str(Path(__file__).resolve()),
+                            str(_spec_m12), "-o", str(_pkt_m12)],
+                           cwd=str(d), capture_output=True, text=True,
+                           timeout=60)
+        check('assert: _cli_m12.returncode == 0', _cli_m12.returncode == 0, _cli_m12.stderr)
+        _man_m12 = Path(d) / "packet_manifest.json"
+        check('M-12: spec sentinels:true tanpa --sentinels harus menulis manifest', _man_m12.is_file())
+        _man_m12_data = json.loads(_man_m12.read_text(encoding="utf-8"))
+        check('M-12: manifest harus memuat sentinel', _man_m12_data["sentinel"])
+        check('M-12: packet_sha256 manifest harus cocok dengan paket -o', _man_m12_data["packet_sha256"] == hashlib.sha256(
+            _pkt_m12.read_bytes()).hexdigest())
+    print(f"self-test: OK ({len(checks)} pemeriksaan: iris + gagal-keras "
+          "+ bukti + peta + hash rubrik + acak konflik)")
     return 0
 
 
@@ -779,6 +1239,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("spec", nargs="?", help="berkas spesifikasi JSON")
     ap.add_argument("-o", "--output", help="berkas keluaran paket")
+    ap.add_argument("--sentinels", action="store_true",
+                    help="sisipkan sentinel anti-korupsi tempelan Q1(a) "
+                         "(§17.1); manifest ditulis di samping -o sebagai "
+                         "packet_manifest.json, atau ke --manifest-out, "
+                         "atau (tanpa -o/--manifest-out) ke "
+                         "packet_manifest.json di direktori kerja")
+    ap.add_argument("--manifest-out", default=None,
+                    help="berkas keluaran packet_manifest.json")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -786,11 +1254,42 @@ def main():
     if not args.spec:
         ap.error("butuh spesifikasi JSON (atau --self-test)")
     spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
-    packet = build(spec)
+    if args.sentinels:
+        spec["sentinels"] = True
+    packet, manifest = build_with_manifest(spec)
     if args.output:
         Path(args.output).write_text(packet, encoding="utf-8")
     else:
         sys.stdout.write(packet)
+    # M-12 fix4: manifest ditulis bila paket BERSENTINEL — dari mana pun
+    # sentinel diminta (flag --sentinels ATAU spec["sentinels"]). Dulu
+    # syaratnya `args.sentinels and manifest["sentinel"]`, jadi spec
+    # {"sentinels": true} tanpa flag membangun paket bersentinel TANPA
+    # manifest (dibuang diam-diam); run_judge atas paket itu selalu
+    # paket-korup karena manifest tidak ditulis ulang. Manifest adalah
+    # catatan atas apa yang dibangun — bila sentinel ada, manifest
+    # HARUS ada; tidak ada jalur yang membuangnya diam-diam.
+    if manifest["sentinel"]:
+        if args.manifest_out:
+            Path(args.manifest_out).write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+            print(f"manifest: {args.manifest_out}", file=sys.stderr)
+        elif args.output:
+            jalur = tulis_manifest(manifest, args.output)
+            print(f"manifest: {jalur}", file=sys.stderr)
+        else:
+            # M-2 fix1: --sentinels tanpa -o/--manifest-out (paket ke
+            # stdout) TIDAK BOLEH membuang manifest diam-diam — paket
+            # tanpa manifest lolos pemeriksaan gema di run_judge.
+            # Manifest ditulis ke packet_manifest.json di direktori
+            # kerja dengan pesan stderr yang jelas.
+            jalur = Path("packet_manifest.json")
+            jalur.write_text(json.dumps(manifest, ensure_ascii=False,
+                                        indent=2), encoding="utf-8")
+            print(f"manifest: {jalur} (ditulis di direktori kerja — "
+                  "tanpa -o/--manifest-out, manifest TIDAK dibuang)",
+                  file=sys.stderr)
     h = hashlib.sha256(packet.encode("utf-8")).hexdigest()
     print(f"paket: {len(packet)} karakter, sha256 {h[:12]}…", file=sys.stderr)
     return 0

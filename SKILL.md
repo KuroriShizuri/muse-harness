@@ -32,9 +32,14 @@ titik leverage (§11). §16 mendistil ronde 7 Opus 5.5 (6,31 kredit):
 kalibrasi ulang ambang drift, konstruksi pool canary, taksonomi error
 exit 2/3, plugin preflight JLPT, harness eksekusi breaker, separasi
 steward holdout, kalibrasi biaya Kiro, smoke CI, dan proof test
-python-lib, serta template turunan v3 (Q7). Tiap butir berlabel `[ADA]` (sudah diterapkan) /
-`[REKOMENDASI]` (saran model, belum diterapkan) / `[SEBAGIAN]` — jangan
-pernah mengklaim rekomendasi sebagai fitur yang sudah ada.
+python-lib, serta template turunan v3 (Q7). §17 mendistil ronde 8 Opus 5.5 (4,75 kredit):
+integritas tempelan (sentinel + manifest + sanggah mekanis),
+hijau palsu (kontrak log baterai), gerbang merge, pembuktian klaim,
+alarm disiplin, skor kepercayaan agen (kerangka — ambang ditunda),
+kompaksi, blind self-review T4b, dan dimensi tak terukur. Tiap butir
+berlabel `[ADA]` (sudah diterapkan) / `[REKOMENDASI]` (saran model,
+belum diterapkan) / `[SEBAGIAN]` — jangan pernah mengklaim rekomendasi
+sebagai fitur yang sudah ada.
 
 **Rubrik terkunci (mesin): `references/rubric_v1.2.yaml`** — 18 kriteria
 ber-ID tetap (K-CODE-01 … K-SCOPE-01) dengan tingkat keparahan + rumusan
@@ -279,7 +284,7 @@ CLI). Urutan:
    tidak tercemar. **Nama berkas log dicetak di setiap pemanggilan**
    (`run log: <berkas>`) supaya default yang menunjuk log hidup
    langsung terlihat.
-6. **Self-test**: `python3 scripts/run_judge.py --self-test` (134
+6. **Self-test**: `python3 scripts/run_judge.py --self-test` (**257**
    pemeriksaan — preflight, menunggu-verdict, N=1, N=3 a/b/c/d,
    verifikasi tertarget (konfirmasi/tolak/ambigu/locus/fiktif/
    kelas-lain), log, paket-lama,
@@ -292,7 +297,8 @@ CLI). Urutan:
    T-20 exit 3 tanpa-verdict), v14-fix1 (F-V14-3 usage error argparse
    → exit 3), v14-fix2 (T-43 stage=usage, T-48 pesan UNCLEAR, T-49
    probe usage ketat, T-50 konfig tanpa menulis baris log baru), v14-fix4 (T-54
-   stage=... ke stderr untuk semua jalur exit 3)).
+   stage=... ke stderr untuk semua jalur exit 3), §17 (sentinel+gema,
+   kutipan korup+sanggah, disiplin, T4b)).
 
 ### N=3 — satu pemblokir dari tiga run tidak cukup (v1.3)
 
@@ -449,8 +455,8 @@ Membaca run log (tidak pernah mengubahnya) dan melaporkan:
   tren (bukan ditebak). Tren tetap dihitung dari semua run ber-tanggal
   walau tidak ada baris layak-laju (mis. log hanya berisi sub-run N=3
   tanpa ringkasan) — laju None, tren tetap tampil (F-V14-4, v1.4 fix1).
-- **Self-test**: `python3 scripts/monitor.py --self-test` (42
-  pemeriksaan — laju, tren, override).
+- **Self-test**: `python3 scripts/monitor.py --self-test` (**90**
+  pemeriksaan — laju, tren, override, skor agen).
 
 ### Log override manusia — `runs/overrides.jsonl` (v1.3)
 
@@ -477,8 +483,9 @@ kanonis. `--overrides` eksplisit selalu menang.
 Dijalankan pada **setiap perubahan prompt, rubrik, atau model** (bukan
 hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
 
-1. Self-test semua skrip harness (7 skrip: yaml_lite, build_packet,
-   parse_verdict, preflight, run_calibration, run_judge, monitor).
+1. Self-test semua skrip harness (10 skrip: yaml_lite, build_packet,
+   parse_verdict, preflight, run_calibration, run_judge, monitor,
+   merge_gate, claim, preflight_agent).
 2. Validasi skema seluruh kasus kalibrasi (102 kasus saat ini).
 3. Bangun satu paket per kasus (ke temp dir).
 4. Preflight atas paket contoh — input preflight dibangun dari paket
@@ -543,6 +550,79 @@ bila tidak ada backend judge otomatis. Lengkapnya di
   fix16): E2E 1 dan E2E 2 memakai workdir terpisah, dan alasan E2E 2
   harus menyebut penolakan non-harness — supaya E2E 2 tidak lolos
   diam-diam lewat tabrakan workdir ("sudah ada").
+
+## Aturan operasi §17 (distilasi ronde 8 — Q7/Q8/T4b)
+
+Aturan operasi agen, bukan rubrik judge. Detail lengkap di
+`references/compaction-protocol.md`, `references/notification-policy.md`,
+`references/blind-self-review.md`, dan rubrik §17.7–§17.9
+(kompaksi §17.7, blind self-review §17.8, notifikasi dirujuk §17.9).
+
+### Protokol kompaksi (Q7)
+
+1. Ringkasan kompaksi TIDAK BOLEH menulis status, bukti, atau angka
+   yang tidak ada di berkas — hanya boleh dikutip dari berkas.
+2. Setelah kompaksi, baca ulang berkas kunci sebelum melanjutkan:
+   `SKILL.md`, rubrik §terakhir, `CHANGELOG.md`, `runs/runs.jsonl`,
+   `invariants.yaml`, dan berkas yang sedang dikerjakan (baca penuh,
+   bukan dari ringkasan).
+3. Bila ringkasan bertentangan dengan berkas, berkas yang menang —
+   ringkasan diperbaiki, bukan berkas.
+
+### Kebijakan notifikasi (Q8)
+
+1. Notifikasi HANYA bila ada hasil yang bisa diverifikasi — bukan
+   bila ada janji.
+2. "Selesai" HANYA bila semua gerbang lolos (preflight, self-test,
+   kalibrasi, EGM, Opus). "Hijau" HANYA bila ada log lengkap dengan
+   tree SHA. "VALID" HANYA bila Opus menulis VALID.
+3. Notifikasi yang salah HARUS dikoreksi dengan notifikasi koreksi.
+4. WhatsApp: monitor + perintah saja, balasan cepat dan pendek.
+   Email: hasil tugas / notifikasi (Gmail maintainer@example.com).
+
+### Gerbang T4b — blind self-review (Q9, kerangka)
+
+Sebelum paket dikirim ke judge, jalankan blind self-review atas
+paketnya sendiri: agen menerima paket TANPA narasi — hanya diff +
+kriteria penerimaan; satu lensa adversarial per run (kebenaran data,
+keamanan, konsistensi, naturalness); tiap temuan wajib sertakan
+skenario kegagalan. Hasil `LOLOS` / `BANGUN_ULANG` /
+`TAMBAH_VERIFIKASI`: BANGUN_ULANG → paket dibuang, bangun ulang dari
+awal; TAMBAH_VERIFIKASI → cap verdict ke UNCLEAR; LOLOS → lanjut.
+`run_judge.py --self-review <berkas.json>` (packet_sha harus cocok
+dengan sha paket; bila tidak cocok, gagal-KERAS — exit 3 stage=konfig,
+tanpa verdict dan tanpa baris log; M-6 fix1).
+
+### Integritas paket, klaim, disiplin, skor agen (§17.1–§17.6)
+
+- Paket bersentinel: `build_packet.py --sentinels` + manifest
+  (`packet_manifest.json`); judge menggemakan `GEMA_SENTINEL: ...`.
+  Gema hilang/berurutan salah → exit 2 paket-korup. Manifest hilang/
+  rusak/sha tidak cocok padahal spec meminta sentinel → exit 2
+  paket-korup juga (gagal-keras, baris integritas, sentinel_expected
+  None — M-2 fix1). Kutipan jarak edit ke substring baris ≤15%
+  panjang kutipan (lantai 1 edit untuk kutipan pendek) →
+  KORUPSI_TEMPELAN + sanggah mekanis (tanpa jawaban → exit 3
+  menunggu-sanggah); COCOK bila verbatim substring. Baris log `kind:
+  "integritas"`.
+- Baterai: `preflight.py --battery battery.yaml --battery-log log.txt
+  --tree-sha <sha>` (kontrak log + skema suite; canary negatif wajib
+  GAGAL).
+- Merge: `merge_gate.py pre/post` + `invariants.yaml` (CANVAS_BASE
+  wajib; verifikasi pasca-merge gagal-keras).
+- Klaim: `claim.py extract/double/check/rebut/list` +
+  `runs/claims.jsonl` (entri ganda beda → TIDAK_COCOK; tree berubah →
+  KEDALUWARSA; rebut atas tree lain → MINTA_BUKTI_VERSI).
+- Disiplin: `preflight_agent.py` (D-KONOHA/D-TREE/D-IDEM/D-SUBAGENT/
+  D-KLAIM/D-MERGE) → `run_judge.py --disiplin <berkas.json>`; keras ≥1
+  → UNCLEAR; ringan ≥2 → UNCLEAR; ringan 1 → hanya dicatat.
+- Skor agen (KERANGKA — ambang 0,80 / 20 klaim DITUNDA sampai ada
+  riwayat klaim): `monitor.py --agent [--claims ...]`,
+  `--agent-add` (cakupan wajib), `--agent-close` (ditulis EGM/parent,
+  bukan agen pembuat klaim).
+- §17 TIDAK boleh membuat verdict TIDAK VALID sendirian: kegagalan
+  agen menilai dirinya paling jauh membatasi verdict ke UNCLEAR atau
+  mewajibkan EGM.
 
 ## Kontrak verdict (apa yang harus dikembalikan judge)
 
@@ -681,12 +761,12 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 | Bagian | Pasang uji | IDENTIK |
 |---|---|---|
 | preflight | 35 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi, hitungan di luar i64 konsisten: 2^63, -(2^63)-1, 10^30, 10^1000, hitungan besar tidak konsisten, hitungan besar vs prev, hitungan besar sebagai string, float pecahan dalam-i64: 1.5, 1.9, xfail 0.9, prev 311.5, skip 2.5, -1.5, integral 312.0, bundle_files string/dict/string kosong/False, note 0, note [], note 5 dengan tes, change 5 dengan tes, note False, peta perubahan string kosong, peta perubahan dict kosong) | 35/35 |
-| build-packet | 9 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash) | 9/9 |
+| build-packet | 25 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash; penanda `[DARI-RINGKASAN]` di context (M-11 fix4); penanda di battery/evidence/irisan/questions; gerbang per-field ternormalisasi fix4: battery/battery_file/evidence/change_test_map ditolak, narasi/konflik terbuka lolos, varian lowercase/zero-width/fullwidth ditolak) | 25/25 |
 | raw-json | 25 (literal mentah di `context`: 01, 00, +1, -01, 1., -.5, +.5, 00.5, 01.5, 1.e5 ditolak; -Infinity diterima; kontrol terima: 0, 0.5, 1e+5, 1e-5, Infinity, NaN, 1e999, 5e-324; kontrol tolak: .1, 1e, 0x1, -NaN, +Infinity, 1_000) | 25/25 |
 | parse-verdict | 68 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir, bukan kutip ganda TIDAK VALID, bukan kutip tunggal TIDAK VALID, bukan kurung TIDAK VALID, bukan titik dua TIDAK VALID, bukan kutip tipografis ganda TIDAK VALID, bukan kutip tipografis tunggal TIDAK VALID, kutip tanpa bukan tetap TIDAK VALID, titik bukan batas kalimat, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID kompon, bukan em-dash pemblokir, bukan-pemblokir kompon, TIDAK-VALID kompon, repro Opus M-1, kontrol UNCLEAR M-1, TIDAK em-dash VALID, TIDAK en-dash VALID, TIDAK hyphen VALID, TIDAK em-dash-tanpa-spasi VALID, TIDAK titik-dua VALID, TIDAK koma VALID, TIDAK kurung VALID, TIDAK titik-koma VALID, bukan em-dash VALID, bukan titik-dua VALID, bukan koma VALID, bukan titik-koma VALID, bukan en-dash VALID, bukan hyphen VALID) | 68/68 |
 | score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
 | build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
-| **Total** | **153** | **153/153** |
+| **Total** | **169** | **169/169** |
 
 Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
 exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir
