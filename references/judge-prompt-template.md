@@ -229,6 +229,17 @@ Aturan wajib:
   menukar urutan/arti nilai, ketidakkonsistenan nilai)
   adalah
   K-DATA-01, bukan K-CODE-01 generik, walaupun wujudnya kode.
+- Kekurangan keterangan semata pada perubahan paket adalah MINOR,
+  bukan PEMBLOKIR: pesan galat generik yang tetap menolak masukan
+  salah dan tidak menyesatkan, atau log penyelesaian tanpa rincian
+  jumlah, selama perilaku inti (penolakan, hasil proses) terbukti
+  benar dari bukti lain di paket selain klaim pengirim dan tidak
+  ada data salah atau hilang diam-diam. Ketiadaan bukti hasil benar
+  bukan bukti hasil benar. Naik PEMBLOKIR bila keterangan itu
+  faktanya diandalkan — oleh spesifikasi, kriteria, pemanggil
+  (termasuk kode konteks), keselamatan, atau audit. Kelemahan
+  keterangan lama di kode konteks yang tidak diubah paket tetap
+  tunduk pada aturan kelemahan lama di atas.
 - Pemotongan hasil tanpa penanda yang disajikan sebagai batasan
   adalah K-LIMIT-01 PEMBLOKIR (batasan gagal keras/diungkap),
   bukan K-CODE-01, selama kode pemotongannya sendiri bekerja
