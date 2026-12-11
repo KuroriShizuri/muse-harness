@@ -225,7 +225,8 @@ Aturan wajib:
   kebocoran) adalah K-SEC-01, dan cacat yang merusak data
   (duplikasi, kehilangan baris, NULL tersaring, kolom bergeser,
   total terlipat ganda, agregasi salah kelompok/bobot,
-  pembaruan data hilang diam-diam, ketidakkonsistenan nilai)
+  pembaruan data hilang diam-diam, transformasi format yang
+  menukar urutan/arti nilai, ketidakkonsistenan nilai)
   adalah
   K-DATA-01, bukan K-CODE-01 generik, walaupun wujudnya kode.
 - Pemotongan hasil tanpa penanda yang disajikan sebagai batasan
