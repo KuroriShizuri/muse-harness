@@ -211,7 +211,17 @@ Aturan wajib:
   melebihkan cakupan padahal data/kode benar adalah K-DOC-01
   DOKUMEN, bukan PEMBLOKIR. Selisih angka antara klaim dokumen
   dan isi berkas, selama isi berkasnya sendiri konsisten, juga
-  K-DOC-01 DOKUMEN, bukan K-DATA-01.
+  K-DOC-01 DOKUMEN, bukan K-DATA-01 — kecuali angka itu adalah
+  hasil utama yang menjadi kesimpulan paket (angka yang, bila
+  dikoreksi, mengubah kesimpulan, perbandingan, atau keputusan
+  yang dinyatakan paket) dan selisihnya material, bukan sekadar
+  pembulatan: angka utama yang salah material terhadap data/kode
+  yang konsisten adalah K-DATA-01 PEMBLOKIR, karena pembaca
+  mengandalkannya tanpa menghitung ulang isi berkas. Lokasi saja
+  (abstrak/kesimpulan) tidak cukup: angka deskriptif sekunder dan
+  angka periferal (label, keterangan, jumlah berkas) tetap
+  DOKUMEN. Pengecualian ini tidak mengubah aturan angka tes
+  (tetap K-TEST-03) dan aturan identifier di bawah.
 - Identifier yang tidak konsisten antarberkas (mis. JA-TL-5 vs
   JA-TL-05) merusak rujukan silang secara diam-diam: K-DATA-01
   PEMBLOKIR, bukan DOKUMEN.
