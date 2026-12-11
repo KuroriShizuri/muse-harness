@@ -703,6 +703,84 @@ def _baris_ok(metrik, a, b, a_ok, b_ok, arah, ket=""):
     return _baris(metrik, a, b, arah, ket)
 
 
+def _baris_diff_test(da, db):
+    """Baris gerbang diff_test: bandingkan identik+total+status lolos.
+
+    Cacat lama: hanya `identik` yang dibandingkan, jadi 174/174 (lolos)
+    vs 174/200 (26 vektor beda, gagal) terbaca sama. Skor urut:
+    (lolos, -gagal, identik, total) — status lolos menang atas jumlah
+    identik, lalu sedikitnya vektor gagal, lalu cakupan. Pengecualian
+    cakupan: transisi gagal->lolos dengan total B menyusut di bawah
+    separuh total A (mis. 1000/1001 -> 10/10) adalah memburuk, bukan
+    membaik — cakupan paritas runtuh tidak boleh tersembunyi di balik
+    status lolos; penyusutan lebih kecil tetap membaik tapi wajib
+    disebut di keterangan. Delta = selisih (identik-gagal), jadi
+    174/174 -> 174/200 berdelta -26, bukan 0. Nilai A/B ditampilkan
+    "identik/total" supaya --terima cocok persis, mis.
+    --terima "diff_test Python/Rust identik=174/200" (format lama
+    identik polos, mis. =174, tetap diterima sebagai identik B)."""
+    metrik = "diff_test Python/Rust identik"
+
+    def ukur(d):
+        identik, total = d.get("identik"), d.get("total")
+        if (not isinstance(identik, int) or isinstance(identik, bool)
+                or not isinstance(total, int) or isinstance(total, bool)
+                or total <= 0 or not 0 <= identik <= total):
+            return None
+        # lolos efektif: klaim lolos yang kontradiksi angka/exit
+        # tidak dipercaya.
+        lolos = bool(d.get("lolos")) and identik == total
+        exit_ = d.get("exit")
+        # exit False/0.0 bukan exit 0 (False == 0 di Python).
+        if not (exit_ is None
+                or (isinstance(exit_, int)
+                    and not isinstance(exit_, bool) and exit_ == 0)):
+            lolos = False
+        return (identik, total, lolos)
+
+    a, b = ukur(da), ukur(db)
+    tampil = lambda u: f"{u[0]}/{u[1]}" if u else None
+    if a is None and b is None:
+        return {"metrik": metrik, "A": None, "B": None, "delta": None,
+                "status": "tidak_dapat_dinilai",
+                "keterangan": "tidak tersedia di satu versi bila None "
+                              "(keduanya gagal menjalankan tahap)"}
+    if a is None or b is None:
+        # Satu sisi terukur, sisi lain tidak: perubahan nyata.
+        status = "memburuk" if b is None else "membaik"
+        sisi = "B" if b is None else "A"
+        return {"metrik": metrik, "A": tampil(a), "B": tampil(b),
+                "delta": None, "status": status,
+                "keterangan": f"{sisi} gagal menjalankan tahap"}
+    skor = lambda u: (1 if u[2] else 0, -(u[1] - u[0]), u[0], u[1])
+    if skor(a) == skor(b):
+        status = "sama"
+    elif skor(b) > skor(a):
+        status = "membaik"
+    else:
+        status = "memburuk"
+    ket_bagian = []
+    if a[2] and not b[2]:
+        ket_bagian.append("B tidak lolos paritas (identik<total atau exit!=0)")
+    elif b[2] and not a[2]:
+        ket_bagian.append("A tidak lolos paritas, B lolos")
+    if a[1] != b[1]:
+        ket_bagian.append(
+            f"total vektor berubah {a[1]}->{b[1]} (cakupan)")
+    # Cakupan runtuh saat gagal->lolos: status lolos tidak boleh
+    # menyembunyikan penyusutan total di bawah separuh.
+    if b[2] and not a[2] and b[1] * 2 < a[1]:
+        status = "memburuk"
+        ket_bagian.append(
+            "cakupan runtuh (total B di bawah separuh total A) — "
+            "memburuk walau B lolos; terima eksplisit via --terima "
+            "bila disengaja")
+    delta = (b[0] - (b[1] - b[0])) - (a[0] - (a[1] - a[0]))
+    return {"metrik": metrik, "A": tampil(a), "B": tampil(b),
+            "delta": delta, "status": status,
+            "keterangan": "; ".join(ket_bagian)}
+
+
 def bandingkan(ha, hb, terima=None):
     """Bangun baris-baris perbandingan gerbang dari dua hasil ukur.
     Kembalikan (baris, info). Baris non-gerbang (jumlah berkas, waktu)
@@ -889,11 +967,9 @@ def bandingkan(ha, hb, terima=None):
     da_, db_ = ta.get("diff_test") or {}, tb.get("diff_test") or {}
     ada_rs = bool(ha.get("ada_rs") or hb.get("ada_rs"))
     if ada_rs:
-        baris.append(_baris_ok("diff_test Python/Rust identik",
-                               da_.get("identik"), db_.get("identik"),
-                               da_.get("identik") is not None,
-                               db_.get("identik") is not None, "naik_baik",
-                               "tidak tersedia di satu versi bila None"))
+        # Gerbang membandingkan identik+total+status lolos, bukan
+        # identik saja (174/174 vs 174/200 bukan "sama").
+        baris.append(_baris_diff_test(da_, db_))
 
     # F-7 (v1.4 fix12b): nama --terima yang tidak dikenal HARUS gagal
     # keras — sebelumnya typo nama metrik diam-diam no-op (celah bawaan):
@@ -916,11 +992,26 @@ def bandingkan(ha, hb, terima=None):
     for b in baris:
         nilai_terima = (terima or {}).get(b["metrik"])
         if b["status"] == "memburuk" and nilai_terima is not None:
-            if nilai_terima == b["B"]:
+            cocok = nilai_terima == b["B"]
+            format_lama = False
+            if (not cocok and b["metrik"] == "diff_test Python/Rust identik"
+                    and isinstance(nilai_terima, int)
+                    and not isinstance(nilai_terima, bool)
+                    and isinstance(b["B"], str) and "/" in b["B"]):
+                # Format lama --terima "...identik=174" (identik polos,
+                # sebelum nilai B menjadi "identik/total"): cocokkan
+                # bagian identik B, jangan diam-diam no-op.
+                cocok = nilai_terima == int(b["B"].split("/", 1)[0])
+                format_lama = cocok
+            if cocok:
                 b["status"] = "sama"
                 b["keterangan"] = ((b.get("keterangan") or "")
                                    + " (diterima eksplisit via --terima "
-                                   + f"{b['metrik']}={b['B']})").strip()
+                                   + f"{b['metrik']}={b['B']}"
+                                   + ("; format lama identik polos, "
+                                      "disarankan identik/total"
+                                      if format_lama else "")
+                                   + ")").strip()
 
     info = {
         "rubrik_hash_A": ha.get("rubrik_hash"),
@@ -1132,7 +1223,8 @@ def bangun_laporan(label_a, label_b, ha, hb, baris, info, put, exit_code,
 
 def _hasil_sintetis(jumlah_kasus=100, komposisi=None, holdout_n=28,
                     kasus_hash=None, rubrik_hash="a" * 64, ada_rs=True,
-                    diff_identik=28, self_test_judge=117, self_test_ci=13):
+                    diff_identik=28, diff_total=28, diff_lolos=None,
+                    self_test_judge=117, self_test_ci=13):
     """Hasil ukur sintetis untuk vektor self-test (T-28/T-30/T-34):
     menyerupai keluaran ukur_versi tanpa menjalankan baterai."""
     if komposisi is None:
@@ -1162,8 +1254,11 @@ def _hasil_sintetis(jumlah_kasus=100, komposisi=None, holdout_n=28,
                 "jumlah_kasus": jumlah_kasus, "komposisi": komposisi,
                 "holdout_n": holdout_n, "sempurna": sempurna,
                 "holdout": dict(sempurna), "varian": varian}},
-            "diff_test": {"identik": diff_identik, "total": 28,
-                          "lolos": diff_identik is not None, "exit": 0},
+            "diff_test": {"identik": diff_identik, "total": diff_total,
+                          "lolos": (diff_identik is not None
+                                    and diff_identik == diff_total
+                                    if diff_lolos is None else diff_lolos),
+                          "exit": 0 if diff_lolos is not False else 1},
         },
         "rubrik_hash": rubrik_hash,
         "ada_rs": ada_rs,
@@ -1975,6 +2070,94 @@ def self_test():
           info30.get("diff_test_tidak_berlaku") is True)
     check("T-30 tanpa Rust -> SAMA",
           putusan(baris)[0] == "SAMA")
+
+    # Vektor gerbang diff_test total+status: identik sama bukan sama
+    # bila total/status beda (cacat 174/174 vs 174/200).
+    def _st_diff(ha, hb, terima=None):
+        bb, _ = bandingkan(ha, hb, terima=terima)
+        return _status(bb, "diff_test Python/Rust identik")
+    check("diff 174/174 lolos -> 174/200 gagal = memburuk",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=174, diff_total=200))
+          == "memburuk")
+    check("diff 174/200 gagal -> 174/174 lolos = membaik",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=200),
+                   _hasil_sintetis(diff_identik=174, diff_total=174))
+          == "membaik")
+    check("diff 174/174 -> 200/200 keduanya lolos = membaik cakupan",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=200, diff_total=200))
+          == "membaik")
+    check("diff 200/200 -> 174/174 keduanya lolos = memburuk cakupan",
+          _st_diff(_hasil_sintetis(diff_identik=200, diff_total=200),
+                   _hasil_sintetis(diff_identik=174, diff_total=174))
+          == "memburuk")
+    check("diff 174/174 -> 174/174 = sama",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=174, diff_total=174))
+          == "sama")
+    check("diff klaim lolos kontradiksi angka tidak dipercaya",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=174, diff_total=200,
+                                   diff_lolos=True))
+          == "memburuk")
+    check("diff memburuk diterima via --terima nilai identik/total",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=174, diff_total=200),
+                   terima={"diff_test Python/Rust identik": "174/200"})
+          == "sama")
+    check("diff satu sisi tak terukur -> memburuk",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=None, diff_total=None))
+          == "memburuk")
+    # MINOR EGM: cakupan runtuh gagal->lolos bukan membaik polos.
+    check("diff 1000/1001 gagal -> 10/10 lolos = memburuk cakupan runtuh",
+          _st_diff(_hasil_sintetis(diff_identik=1000, diff_total=1001),
+                   _hasil_sintetis(diff_identik=10, diff_total=10))
+          == "memburuk")
+    _bb, _ = bandingkan(_hasil_sintetis(diff_identik=1000, diff_total=1001),
+                        _hasil_sintetis(diff_identik=10, diff_total=10))
+    _baris_runtuh = [x for x in _bb
+                     if x["metrik"] == "diff_test Python/Rust identik"][0]
+    check("diff cakupan runtuh keterangan menyebut cakupan",
+          "cakupan runtuh" in _baris_runtuh["keterangan"])
+    check("diff cakupan runtuh diterima via --terima identik/total",
+          _st_diff(_hasil_sintetis(diff_identik=1000, diff_total=1001),
+                   _hasil_sintetis(diff_identik=10, diff_total=10),
+                   terima={"diff_test Python/Rust identik": "10/10"})
+          == "sama")
+    # Penyusutan kecil gagal->lolos tetap membaik, keterangan cakupan ada.
+    _bb, _ = bandingkan(_hasil_sintetis(diff_identik=174, diff_total=200),
+                        _hasil_sintetis(diff_identik=174, diff_total=174))
+    _baris_susut = [x for x in _bb
+                    if x["metrik"] == "diff_test Python/Rust identik"][0]
+    check("diff 174/200 -> 174/174 membaik + keterangan cakupan",
+          _baris_susut["status"] == "membaik"
+          and "total vektor berubah 200->174" in _baris_susut["keterangan"])
+    # MINOR EGM: delta 174/174 -> 174/200 bukan 0.
+    _bb, _ = bandingkan(_hasil_sintetis(diff_identik=174, diff_total=174),
+                        _hasil_sintetis(diff_identik=174, diff_total=200))
+    _baris_delta = [x for x in _bb
+                    if x["metrik"] == "diff_test Python/Rust identik"][0]
+    check("diff delta 174/174 -> 174/200 = -26",
+          _baris_delta["delta"] == -26)
+    # MINOR EGM: --terima format lama identik polos tetap diterima.
+    check("diff memburuk diterima via --terima format lama identik=174",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=174, diff_total=200),
+                   terima={"diff_test Python/Rust identik": 174})
+          == "sama")
+    check("diff --terima format lama identik salah tetap memburuk",
+          _st_diff(_hasil_sintetis(diff_identik=174, diff_total=174),
+                   _hasil_sintetis(diff_identik=174, diff_total=200),
+                   terima={"diff_test Python/Rust identik": 173})
+          == "memburuk")
+    # Catatan EGM: exit False bukan exit 0.
+    check("diff exit False tidak dipercaya lolos",
+          _baris_diff_test(
+              {"identik": 174, "total": 174, "lolos": True, "exit": 0},
+              {"identik": 174, "total": 174, "lolos": True,
+               "exit": False})["status"] == "memburuk")
 
     # Vektor T-34: penurunan disengaja diterima via --terima.
     ha34 = _hasil_sintetis(self_test_judge=124)
