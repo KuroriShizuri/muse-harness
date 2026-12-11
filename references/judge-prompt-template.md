@@ -194,6 +194,12 @@ Aturan wajib:
   maksimum adalah DOKUMEN.
 - Temuan berjenis TIDAK_TERBUKTI pada kriteria kelas kritis adalah
   PEMBLOKIR.
+- Kelemahan lama di kode konteks yang tidak diubah paket bukan
+  PEMBLOKIR; catat paling tinggi MINOR di luar rubrik, kecuali
+  perubahan paket memperparah atau bergantung padanya. Contoh:
+  fungsi konteks yang tidak diubah memberi hasil negatif untuk
+  masukan di luar domain yang tidak dinyatakan kontraknya bukan
+  PEMBLOKIR paket ini.
 - Satu masalah, satu temuan. Jika satu akar masalah muncul di beberapa
   CHG, buat satu temuan dengan beberapa observasi_ids.
 - Contoh atau isi ajar yang dinyatakan benar/natural padahal salah
