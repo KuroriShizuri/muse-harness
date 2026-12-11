@@ -221,6 +221,10 @@ Aturan wajib:
 - Angka ringkasan tes yang tidak cocok dengan output mentah runner
   adalah K-TEST-03 PEMBLOKIR, di berkas mana pun ringkasan itu
   ditulis (termasuk README), bukan K-DOC-01/K-DOC-02.
+- Pemotongan hasil tanpa penanda yang disajikan sebagai batasan
+  adalah K-LIMIT-01 PEMBLOKIR (batasan gagal keras/diungkap),
+  bukan K-CODE-01, selama kode pemotongannya sendiri bekerja
+  sebagaimana ditulis.
 ```
 
 ## [7] Konflik
