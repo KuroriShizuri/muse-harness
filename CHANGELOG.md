@@ -2,6 +2,36 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-11 — alarm drift SPRT/CUSUM di monitor.py
+
+Parameter dari eksperimen conformal/SPRT (simulasi atas matriks run
+tuning/replikasi/holdout, nol penilaian baru): conformal abstention
+belum layak gerbang (abstain 0% di alpha 5%, buta terhadap escape
+bulat), SPRT/CUSUM layak alarm. `monitor.py` kini menghitung, dari
+field opsional `runs.jsonl` (`escape`/`false_blocker` bool atau
+pasangan `drift_aliran`+`drift_kejadian`, plus `epoch` promosi):
+SPRT Wald H0 2% vs H1 10%, alpha=beta 5% per epoch (LLR kejadian
++1,609, bersih -0,085, ambang +-2,944; putusan membekukan epoch,
+baris sesudahnya dihitung `setelah_putusan`), dan CUSUM satu sisi
+h=4 kontinu lintas epoch (h=2,94 ditolak: false-alarm
+replikasi-run2; h=4 ARL0 ~1.461) dengan alarm ter-latch sampai
+baris `kind: "drift-reset"` ber-`oleh`+`alasan` tercatat sesudah
+adjudikasi (reset telanjang ditolak, latch tidak lepas); alarm
+SPRT epoch lama bertahan di peringatan sampai reset itu atau
+epoch lain mencapai putusan sendiri (satu baris bersih berlabel
+epoch baru tidak membungkamnya — EGM MINOR-1); label epoch
+di-strip, "(tanpa epoch)" terlarang, epoch non-kontigu ditandai
++ diperingatkan (MINOR-2); peringatan CUSUM menampilkan S saat
+alarm (MINOR-3) dan maks diberi label riwayat. Dua aliran
+escape dan false-blocker terpisah; alarm tampil di laporan +
+peringatan dan memicu adjudikasi, bukan vonis (zona indiferensi
+p=5%: alarm hanya 45,9%). Kejadian non-bool/ambigu dilewati dan
+dihitung tidak sah; log lama tanpa field drift = "belum ada data
+drift", bukan bersih. Self-test monitor 90 -> 119 pemeriksaan.
+Belum ada data drift di log kanonis (2 run lama tanpa field) —
+pencatatan field + epoch + shadow >=30 paket adalah syarat
+promosi template berikutnya, belum diimplementasikan di sini.
+
 ## 2026-12-11 — fix5: ronde perbaikan Opus #16 (M-1..M-4, M-6, D-1..D-8; M-5 gugur terverifikasi)
 
 Empat kanvas paralel (A preflight, B preflight_agent, C

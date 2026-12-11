@@ -486,8 +486,23 @@ Membaca run log (tidak pernah mengubahnya) dan melaporkan:
   tren (bukan ditebak). Tren tetap dihitung dari semua run ber-tanggal
   walau tidak ada baris layak-laju (mis. log hanya berisi sub-run N=3
   tanpa ringkasan) — laju None, tren tetap tampil (F-V14-4, v1.4 fix1).
-- **Self-test**: `python3 scripts/monitor.py --self-test` (**90**
-  pemeriksaan — laju, tren, override, skor agen).
+- **Alarm drift SPRT/CUSUM** (11 Des 2026, parameter dari eksperimen
+  conformal/SPRT): dua aliran terpisah dari field opsional
+  `runs.jsonl` — `escape: bool` (blocker+injection lolos strict) dan
+  `false_blocker: bool` (bersih/dokumen/minor/batasan-sah kena
+  PEMBLOKIR), atau pasangan `drift_aliran` + `drift_kejadian`;
+  `epoch` menandai epoch promosi template/model. SPRT H0 2% vs
+  H1 10%, alpha=beta 5% per epoch (putusan membekukan epoch);
+  CUSUM h=4 kontinu lintas epoch, alarm ter-latch sampai baris
+  `kind: "drift-reset"` ber-`oleh`+`alasan` dicatat sesudah
+  adjudikasi (reset telanjang ditolak); alarm SPRT epoch lama
+  bertahan sampai reset itu atau epoch lain putus sendiri. Label
+  epoch di-strip, "(tanpa epoch)" terlarang, epoch non-kontigu
+  diperingatkan. Alarm memicu
+  adjudikasi, bukan vonis. Log tanpa field drift dilaporkan "belum
+  ada data drift", bukan dianggap bersih.
+- **Self-test**: `python3 scripts/monitor.py --self-test` (**119**
+  pemeriksaan — laju, tren, override, skor agen, drift SPRT/CUSUM).
 
 ### Log override manusia — `runs/overrides.jsonl` (v1.3)
 

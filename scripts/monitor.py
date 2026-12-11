@@ -54,6 +54,33 @@ Tiga hal, semuanya membaca runs/runs.jsonl (tidak pernah mengubahnya):
    pembuat klaim). Ambang 0,80 / 20 klaim BELUM ditetapkan — butuh
    riwayat klaim (pengisian ulang manual 29 Nov); laporan menghitung +
    melaporkan, bukan menegakkan gerbang.
+5. Alarm drift SPRT/CUSUM (eksperimen conformal/SPRT 11 Des 2026):
+   dua aliran TERPISAH dari field opsional di runs.jsonl — escape
+   (blocker+injection lolos strict) dan false-blocker
+   (bersih/dokumen/minor/batasan-sah kena PEMBLOKIR). Field yang
+   dibaca: `escape: bool` ATAU `false_blocker: bool`, atau pasangan
+   `drift_aliran: "escape"|"false-blocker"` + `drift_kejadian: bool`;
+   `epoch` (atau `epoch_promosi`) menandai epoch promosi
+   template/model. SPRT Wald H0 p=2% vs H1 p=10%, alpha=beta=5%
+   (inkremen LLR kejadian +1,609, bukan-kejadian -0,085; alarm
+   LLR >= +2,944, terima H0 LLR <= -2,944) berjalan PER EPOCH:
+   epoch baru mulai LLR=0, putusan (alarm/terima) mengakhiri epoch
+   itu — baris sesudah putusan di epoch yang sama tidak menggerakkan
+   LLR lagi (dihitung `setelah_putusan`). CUSUM satu sisi h=4
+   berjalan KONTINU lintas epoch (reset di 0 dari bawah), alarm
+   ter-latch sampai baris `kind: "drift-reset"` ber-`drift_aliran`
+   yang sama dicatat sesudah adjudikasi (`oleh` + `alasan` wajib —
+   reset telanjang ditolak). Alarm SPRT epoch lama juga bertahan
+   di peringatan sampai drift-reset/adjudikasi itu atau epoch baru
+   mencapai putusannya sendiri; satu baris bersih berlabel epoch
+   baru tidak membungkamnya. Label epoch di-strip; label
+   "(tanpa epoch)" terlarang (tabrakan dengan baris tanpa epoch);
+   epoch yang muncul lagi non-kontigu ditandai + diperingatkan.
+   Urutan aliran = urutan
+   baris log (pencatat wajib mengacak/strata per kelas). Alarm
+   BUKAN vonis: ia memicu adjudikasi kasus di jendela itu (label
+   ambigu bisa menggerakkan statistik). Log lama tanpa field drift
+   dilaporkan "belum ada data drift", bukan dianggap bersih.
 
 Penggunaan:
   python3 monitor.py [--log runs/runs.jsonl] [--json]
@@ -393,6 +420,260 @@ def agent_close(claims_path, klaim_id, status, oleh, jenis_bantahan=None):
     return True, f"klaim {klaim_id} ditutup: {status} (oleh {oleh})"
 
 
+
+# --- Alarm drift SPRT/CUSUM (eksperimen conformal/SPRT 11 Des 2026) ---
+# Parameter dari simulasi: SPRT H0=2% vs H1=10%, alpha=beta=5%
+# (false-alarm aktual 2,9% di H0, daya 95,2% di H1; zona indiferensi
+# p=5% alarm hanya 45,9% — dinyatakan, bukan disembunyikan).
+# CUSUM h=4 (bukan 2,94: h=2,94 false-alarm replikasi-run2 dan
+# 10,5%/jendela-61 di p=2%; h=4 ARL0 ~1.461, false-alarm
+# jendela-61 2,6%, tetap alarm tuning-r1 t=9).
+DRIFT_P0 = 0.02
+DRIFT_P1 = 0.10
+DRIFT_ALPHA = 0.05
+DRIFT_BETA = 0.05
+DRIFT_CUSUM_H = 4.0
+DRIFT_ALIRAN = ("escape", "false-blocker")
+_LLR_KEJADIAN = math.log(DRIFT_P1 / DRIFT_P0)            # +1,609
+_LLR_BERSIH = math.log((1 - DRIFT_P1) / (1 - DRIFT_P0))  # -0,085
+_LLR_ALARM = math.log((1 - DRIFT_BETA) / DRIFT_ALPHA)    # +2,944
+_LLR_TERIMA = math.log(DRIFT_BETA / (1 - DRIFT_ALPHA))   # -2,944
+
+
+def _drift_baris(r):
+    """Parse field drift satu baris log.
+
+    Kembalikan (aliran, kejadian, epoch, galat):
+    - baris tanpa field drift sama sekali -> (None, None, None, None)
+      (log lama; bukan galat, bukan dianggap bersih);
+    - baris sah -> (aliran, bool, epoch|None, None);
+    - baris berfield drift tapi tidak sah -> (None, None, None, pesan).
+    Kejadian wajib bool persis (int/str ditolak — 1/"true" di log
+    adalah data rusak, bukan kejadian). Dua kandidat aliran berbeda
+    dalam satu baris = ambigu, ditolak."""
+    kandidat = []
+    if "drift_aliran" in r or "drift_kejadian" in r:
+        if r.get("drift_aliran") not in DRIFT_ALIRAN:
+            return None, None, None, "drift_aliran tidak dikenal"
+        if not isinstance(r.get("drift_kejadian"), bool):
+            return None, None, None, "drift_kejadian bukan bool"
+        kandidat.append((r["drift_aliran"], r["drift_kejadian"]))
+    for field, aliran in (("escape", "escape"),
+                          ("false_blocker", "false-blocker")):
+        if field in r:
+            if not isinstance(r[field], bool):
+                return None, None, None, f"{field} bukan bool"
+            kandidat.append((aliran, r[field]))
+    if not kandidat:
+        return None, None, None, None
+    if len(set(kandidat)) > 1:
+        return None, None, None, "field drift ambigu (dua aliran/nilai)"
+    def _norm_epoch(nilai):
+        return nilai.strip() if isinstance(nilai, str) else nilai
+    epoch = _norm_epoch(r.get("epoch", r.get("epoch_promosi")))
+    if "epoch" in r and "epoch_promosi" in r \
+            and _norm_epoch(r["epoch"]) != _norm_epoch(r["epoch_promosi"]):
+        return None, None, None, "epoch dan epoch_promosi berbeda"
+    if epoch is not None and not (isinstance(epoch, str) and epoch):
+        return None, None, None, "epoch bukan string tak-kosong"
+    if epoch == "(tanpa epoch)":
+        return None, None, None, \
+            "epoch '(tanpa epoch)' terlarang (tabrakan baris tanpa epoch)"
+    aliran, kejadian = kandidat[0]
+    return aliran, kejadian, epoch, None
+
+
+def drift_report(records):
+    """SPRT per epoch + CUSUM h=4 kontinu, dua aliran terpisah.
+
+    Urutan aliran = urutan baris log. SPRT: LLR mulai 0 tiap epoch;
+    putusan alarm/terima-H0 membekukan epoch (baris berikutnya di
+    epoch sama dihitung `setelah_putusan`, LLR tidak bergerak —
+    epoch berikutnya wajib label epoch baru). Alarm SPRT bertahan
+    di peringatan sampai baris drift-reset sah (adjudikasi) atau
+    epoch LAIN mencapai putusan sendiri sesudah alarm itu; label
+    epoch baru + baris bersih saja tidak membungkamnya. CUSUM:
+    S=max(0,S+LLR) kontinu lintas epoch; alarm S>=h ter-latch
+    sampai baris kind="drift-reset" ber-drift_aliran sama dengan
+    `oleh` + `alasan` tak-kosong (reset telanjang = tidak sah,
+    latch tidak lepas; monitor tidak menyimpan state)."""
+    aliran_state = {}
+    for nama in DRIFT_ALIRAN:
+        aliran_state[nama] = {
+            "n": 0, "kejadian": 0, "cusum": 0.0, "cusum_maks": 0.0,
+            "cusum_alarm": False, "cusum_alarm_pada": None,
+            "cusum_saat_alarm": None,
+            "cusum_alarm_riwayat": 0, "reset_tercatat": 0,
+            "sprt_alarm_aktif": None, "epoch_terakhir_aktif": None,
+            "epoch": {}, "urutan_epoch": []}
+    tidak_sah = 0
+    tanpa_epoch = 0
+    for r in records:
+        if r.get("kind") == "drift-reset":
+            nama = r.get("drift_aliran", r.get("aliran"))
+            oleh = r.get("oleh")
+            alasan = r.get("alasan")
+            if nama not in DRIFT_ALIRAN \
+                    or not (isinstance(oleh, str) and oleh.strip()) \
+                    or not (isinstance(alasan, str) and alasan.strip()):
+                tidak_sah += 1
+                continue
+            st = aliran_state[nama]
+            st["cusum"] = 0.0
+            st["cusum_alarm"] = False
+            st["cusum_alarm_pada"] = None
+            st["cusum_saat_alarm"] = None
+            st["sprt_alarm_aktif"] = None
+            st["reset_tercatat"] += 1
+            continue
+        nama, kejadian, epoch, galat = _drift_baris(r)
+        if galat is not None:
+            tidak_sah += 1
+            continue
+        if nama is None:
+            continue
+        st = aliran_state[nama]
+        st["n"] += 1
+        if kejadian:
+            st["kejadian"] += 1
+        inkremen = _LLR_KEJADIAN if kejadian else _LLR_BERSIH
+        st["cusum"] = max(0.0, st["cusum"] + inkremen)
+        st["cusum_maks"] = max(st["cusum_maks"], st["cusum"])
+        if st["cusum"] >= DRIFT_CUSUM_H and not st["cusum_alarm"]:
+            st["cusum_alarm"] = True
+            st["cusum_alarm_pada"] = st["n"]
+            st["cusum_saat_alarm"] = st["cusum"]
+            st["cusum_alarm_riwayat"] += 1
+        label = epoch if epoch is not None else "(tanpa epoch)"
+        if epoch is None:
+            tanpa_epoch += 1
+        if label not in st["epoch"]:
+            st["epoch"][label] = {"epoch": label, "n": 0, "kejadian": 0,
+                                  "llr": 0.0, "status": "berjalan",
+                                  "putusan_pada": None,
+                                  "setelah_putusan": 0,
+                                  "non_kontigu": False}
+            st["urutan_epoch"].append(label)
+        elif st["epoch_terakhir_aktif"] is not None \
+                and label != st["epoch_terakhir_aktif"]:
+            # Label lama muncul lagi sesudah epoch lain berjalan:
+            # LLR-nya tetap epoch itu, tapi ditandai + diperingatkan
+            # (pencatat kemungkinan memakai ulang label promosi).
+            st["epoch"][label]["non_kontigu"] = True
+        st["epoch_terakhir_aktif"] = label
+        ep = st["epoch"][label]
+        if ep["status"] != "berjalan":
+            ep["setelah_putusan"] += 1
+            continue
+        ep["n"] += 1
+        if kejadian:
+            ep["kejadian"] += 1
+        ep["llr"] += inkremen
+        if ep["llr"] >= _LLR_ALARM:
+            ep["status"] = "ALARM"
+            ep["putusan_pada"] = ep["n"]
+            st["sprt_alarm_aktif"] = {"epoch": label,
+                                      "putusan_pada": ep["n"],
+                                      "llr": ep["llr"]}
+        elif ep["llr"] <= _LLR_TERIMA:
+            ep["status"] = "TERIMA H0"
+            ep["putusan_pada"] = ep["n"]
+            # Putusan epoch LAIN sesudah alarm membuktikan epoch
+            # baru bersih secara substansial — alarm lama selesai.
+            # (Epoch yang sama tidak bisa ALARM lalu TERIMA: putusan
+            # membekukannya.)
+            if st["sprt_alarm_aktif"] is not None \
+                    and st["sprt_alarm_aktif"]["epoch"] != label:
+                st["sprt_alarm_aktif"] = None
+
+    peringatan = []
+    aliran_out = {}
+    for nama in DRIFT_ALIRAN:
+        st = aliran_state[nama]
+        epoch_list = []
+        for label in st["urutan_epoch"]:
+            ep = dict(st["epoch"][label])
+            ep["llr"] = round(ep["llr"], 3)
+            epoch_list.append(ep)
+        # Peringatan/status alarm AKTIF: CUSUM ter-latch atau SPRT
+        # alarm yang belum selesai (belum drift-reset/adjudikasi dan
+        # belum ada epoch lain yang putus sesudahnya). Satu baris
+        # bersih berlabel epoch baru TIDAK membungkam alarm lama.
+        aktif = st["sprt_alarm_aktif"]
+        if aktif is not None:
+            peringatan.append(
+                f"ALARM DRIFT {nama}: SPRT epoch {aktif['epoch']} "
+                f"alarm pada kasus ke-{aktif['putusan_pada']} epoch "
+                f"itu (LLR {round(aktif['llr'], 3)}) — adjudikasi "
+                "kasus di jendela itu, jangan vonis judge langsung "
+                "(label ambigu bisa menggerakkan statistik); alarm "
+                "bertahan sampai drift-reset ber-oleh+alasan atau "
+                "epoch lain mencapai putusan sendiri")
+        if st["cusum_alarm"]:
+            peringatan.append(
+                f"ALARM DRIFT {nama}: CUSUM h=4 alarm pada kasus "
+                f"ke-{st['cusum_alarm_pada']} aliran (S saat alarm="
+                f"{round(st['cusum_saat_alarm'], 3)}, S kini="
+                f"{round(st['cusum'], 3)}) — adjudikasi, lalu catat "
+                "baris kind drift-reset ber-oleh+alasan untuk "
+                "me-reset")
+        non_kontigu = [e["epoch"] for e in epoch_list
+                       if e["non_kontigu"]]
+        if non_kontigu:
+            peringatan.append(
+                f"epoch non-kontigu di aliran {nama}: "
+                f"{', '.join(non_kontigu)} muncul lagi sesudah epoch "
+                "lain berjalan — label promosi dipakai ulang? LLR "
+                "tetap di epoch label itu")
+        terakhir = st["epoch"].get(st["epoch_terakhir_aktif"])
+        if st["n"] == 0:
+            status = "belum ada data drift"
+        elif st["cusum_alarm"] or aktif is not None:
+            status = "ALARM"
+        elif terakhir is not None \
+                and terakhir["status"] == "TERIMA H0":
+            status = "TERIMA H0 (epoch terakhir)"
+        else:
+            status = "berjalan (belum putus)"
+        aliran_out[nama] = {
+            "n": st["n"], "kejadian": st["kejadian"], "status": status,
+            "cusum": round(st["cusum"], 3),
+            "cusum_maks_riwayat": round(st["cusum_maks"], 3),
+            "cusum_maks": round(st["cusum_maks"], 3),
+            "cusum_h": DRIFT_CUSUM_H,
+            "cusum_alarm": st["cusum_alarm"],
+            "cusum_alarm_pada": st["cusum_alarm_pada"],
+            "cusum_saat_alarm": (round(st["cusum_saat_alarm"], 3)
+                                 if st["cusum_saat_alarm"] is not None
+                                 else None),
+            "cusum_alarm_riwayat": st["cusum_alarm_riwayat"],
+            "sprt_alarm_aktif": (dict(aktif, llr=round(aktif["llr"], 3))
+                                 if aktif is not None else None),
+            "reset_tercatat": st["reset_tercatat"],
+            "epoch": epoch_list}
+    if tidak_sah:
+        peringatan.append(
+            f"{tidak_sah} baris berfield drift tidak sah dilewati "
+            "(kejadian bukan bool / aliran tak dikenal / ambigu) — "
+            "perbaiki datanya, baris itu tidak masuk aliran mana pun")
+    if tanpa_epoch:
+        peringatan.append(
+            f"{tanpa_epoch} baris drift tanpa epoch: SPRT-nya digabung "
+            "satu epoch '(tanpa epoch)' — catat epoch promosi supaya "
+            "LLR tidak menyeberangi perubahan template")
+    return {"parameter": {"p0": DRIFT_P0, "p1": DRIFT_P1,
+                          "alpha": DRIFT_ALPHA, "beta": DRIFT_BETA,
+                          "llr_kejadian": round(_LLR_KEJADIAN, 3),
+                          "llr_bersih": round(_LLR_BERSIH, 3),
+                          "llr_alarm": round(_LLR_ALARM, 3),
+                          "llr_terima": round(_LLR_TERIMA, 3),
+                          "cusum_h": DRIFT_CUSUM_H},
+            "aliran": aliran_out,
+            "baris_tidak_sah": tidak_sah,
+            "tanpa_epoch": tanpa_epoch,
+            "peringatan": peringatan}
+
+
 def report(log_path=None, overrides_path=None):
     log = Path(log_path) if log_path else DEFAULT_LOG
     records, bad_lines = load_runs(log)
@@ -426,6 +707,7 @@ def report(log_path=None, overrides_path=None):
     # selesai untuk laju, katakan itu apa adanya.
     trend, no_score = _tren_bulanan(dated)
     ov_count = _hitung_override(overrides_path, log_path)
+    drift = drift_report(records)
     if not rate_dated:
         if dated:
             peringatan = ["tidak ada validasi selesai untuk laju "
@@ -433,9 +715,9 @@ def report(log_path=None, overrides_path=None):
         else:
             peringatan = ["belum ada run judge di log"]
         out.update({"jendela": None, "laju": None,
-                    "peringatan": peringatan,
+                    "peringatan": peringatan + drift["peringatan"],
                     "tren_bulanan": trend, "tanpa_skor": no_score,
-                    "override_tercatat": ov_count})
+                    "override_tercatat": ov_count, "drift": drift})
         return out
 
     end = max(dt for _, dt in rate_dated)
@@ -470,6 +752,8 @@ def report(log_path=None, overrides_path=None):
     out["tren_bulanan"] = trend
     out["tanpa_skor"] = no_score
     out["override_tercatat"] = ov_count
+    out["drift"] = drift
+    out["peringatan"] = warnings + drift["peringatan"]
     return out
 
 
@@ -537,6 +821,28 @@ def _print_report(rep):
         print("tren bulanan: belum bisa dihitung (tidak ada skor)")
     if rep["tanpa_skor"]:
         print(f"  ({rep['tanpa_skor']} run tanpa rincian keparahan — tidak masuk tren)")
+    drift = rep.get("drift")
+    if drift is not None:
+        print("alarm drift SPRT (H0 2% vs H1 10%, alpha=beta 5%, per "
+              "epoch) + CUSUM h=4 kontinu:")
+        for nama in DRIFT_ALIRAN:
+            a = drift["aliran"][nama]
+            if a["n"] == 0:
+                print(f"  {nama}: belum ada data drift")
+                continue
+            print(f"  {nama}: {a['status']} — n={a['n']}, "
+                  f"kejadian={a['kejadian']}, CUSUM S={a['cusum']} "
+                  f"(maks riwayat {a['cusum_maks_riwayat']}, "
+                  f"h={a['cusum_h']})")
+            for ep in a["epoch"]:
+                putusan = (f" pada kasus ke-{ep['putusan_pada']}"
+                           if ep["putusan_pada"] is not None else "")
+                sesudah = (f", {ep['setelah_putusan']} baris setelah "
+                           "putusan tidak menggerakkan LLR"
+                           if ep["setelah_putusan"] else "")
+                print(f"    epoch {ep['epoch']}: {ep['status']}{putusan} "
+                      f"(n={ep['n']}, kejadian={ep['kejadian']}, "
+                      f"LLR={ep['llr']}{sesudah})")
     print(f"override tercatat: {rep['override_tercatat']}")
 
 
@@ -982,7 +1288,194 @@ def self_test():
             and rep_b6["presisi"] == 0.95)
         check('EGM-B-6: ts rusak harus diperingatkan', any("ditutup_ts rusak" in p for p in rep_b6["peringatan"]))
 
-    print(f"self-test: OK (monitor: {len(checks)} pemeriksaan — laju, tren, override, skor agen)")
+        # --- alarm drift SPRT/CUSUM (11 Des 2026) ---
+        def drift_recs(urutan, aliran="escape", epoch="e1"):
+            return [{"kind": "run", "ts": "2026-12-11T10:00:00+00:00",
+                     "verdict": "VALID", "epoch": epoch,
+                     aliran.replace("-", "_"): (c == "E")}
+                    for c in urutan]
+
+        check("drift: inkremen LLR kejadian +1,609 / bersih -0,085",
+              abs(_LLR_KEJADIAN - 1.609) < 0.001
+              and abs(_LLR_BERSIH + 0.085) < 0.001)
+        check("drift: ambang LLR +-2,944, CUSUM h=4",
+              abs(_LLR_ALARM - 2.944) < 0.001
+              and abs(_LLR_TERIMA + 2.944) < 0.001
+              and DRIFT_CUSUM_H == 4.0)
+        d_r1 = drift_report(drift_recs("E..E" + "." * 28))
+        ep_r1 = d_r1["aliran"]["escape"]["epoch"][0]
+        check("drift r1-like: SPRT ALARM pada kasus ke-4",
+              ep_r1["status"] == "ALARM" and ep_r1["putusan_pada"] == 4)
+        check("drift r1-like: status aliran ALARM + peringatan jelas",
+              d_r1["aliran"]["escape"]["status"] == "ALARM"
+              and any("ALARM DRIFT escape" in w
+                      for w in d_r1["peringatan"]))
+        check("drift r1-like: baris setelah putusan tidak gerakkan LLR",
+              ep_r1["n"] == 4 and ep_r1["setelah_putusan"] == 28)
+        d_34 = drift_report(drift_recs("." * 34))
+        check("drift bersih 34: SPRT belum putus",
+              d_34["aliran"]["escape"]["epoch"][0]["status"] == "berjalan")
+        d_35 = drift_report(drift_recs("." * 35))
+        ep_35 = d_35["aliran"]["escape"]["epoch"][0]
+        check("drift bersih 35: SPRT TERIMA H0 pada kasus ke-35",
+              ep_35["status"] == "TERIMA H0"
+              and ep_35["putusan_pada"] == 35)
+        check("drift bersih 35: CUSUM tetap 0, tanpa alarm",
+              d_35["aliran"]["escape"]["cusum"] == 0.0
+              and not d_35["aliran"]["escape"]["cusum_alarm"])
+        d_ee = drift_report(drift_recs("EE" + "." * 40))
+        a_ee = d_ee["aliran"]["escape"]
+        check("drift CUSUM h4: 2 escape S maks 3,219 tanpa alarm palsu",
+              a_ee["cusum_maks"] == 3.219 and not a_ee["cusum_alarm"])
+        d_eee = drift_report(drift_recs("EEE"))
+        check("drift CUSUM h4: 3 escape alarm pada kasus ke-3",
+              d_eee["aliran"]["escape"]["cusum_alarm"]
+              and d_eee["aliran"]["escape"]["cusum_alarm_pada"] == 3)
+        d_ep = drift_report(drift_recs("EE", epoch="lama")
+                            + drift_recs("E", epoch="baru"))
+        a_ep = d_ep["aliran"]["escape"]
+        check("drift epoch: SPRT epoch baru mulai 0 (1 escape berjalan)",
+              [e["status"] for e in a_ep["epoch"]] == ["ALARM", "berjalan"]
+              and a_ep["epoch"][1]["llr"] == 1.609)
+        check("drift epoch: CUSUM kontinu lintas epoch tetap alarm",
+              a_ep["cusum_alarm"] and a_ep["cusum_alarm_pada"] == 3)
+        d_rs = drift_report(
+            drift_recs("EE")
+            + [{"kind": "drift-reset", "drift_aliran": "escape", "oleh": "EGM", "alasan": "adjudikasi selesai"}]
+            + drift_recs("EE", epoch="baru"))
+        a_rs = d_rs["aliran"]["escape"]
+        check("drift reset: CUSUM ter-reset, alarm latch lepas",
+              not a_rs["cusum_alarm"] and a_rs["reset_tercatat"] == 1
+              and a_rs["cusum"] == 3.219)
+        d_dua = drift_report(drift_recs("EE")
+                             + drift_recs("." * 35,
+                                          aliran="false-blocker"))
+        # Alarm epoch lama tidak permanen: sesudah reset CUSUM +
+        # epoch baru bersih 35, status kembali TERIMA H0 dan
+        # peringatan alarm lama hilang (riwayat epoch tetap ada).
+        d_pulih = drift_report(
+            drift_recs("EEE", epoch="lama")
+            + [{"kind": "drift-reset", "drift_aliran": "escape", "oleh": "EGM", "alasan": "adjudikasi selesai"}]
+            + drift_recs("." * 35, epoch="baru"))
+        check("drift pulih: alarm lama tidak permanen sesudah epoch baru",
+              d_pulih["aliran"]["escape"]["status"]
+              == "TERIMA H0 (epoch terakhir)"
+              and d_pulih["aliran"]["escape"]["epoch"][0]["status"]
+              == "ALARM"
+              and not any("ALARM DRIFT" in w
+                          for w in d_pulih["peringatan"]))
+        check("drift dua aliran: escape ALARM, false-blocker TERIMA H0",
+              d_dua["aliran"]["escape"]["status"] == "ALARM"
+              and d_dua["aliran"]["false-blocker"]["status"]
+              == "TERIMA H0 (epoch terakhir)")
+        d_pair = drift_report([{"drift_aliran": "escape",
+                                "drift_kejadian": True, "epoch": "e1"}])
+        check("drift pasangan drift_*: terbaca sama",
+              d_pair["aliran"]["escape"]["n"] == 1
+              and d_pair["aliran"]["escape"]["kejadian"] == 1)
+        d_bad = drift_report([{"escape": 1, "epoch": "e1"},
+                              {"escape": "true", "epoch": "e1"},
+                              {"escape": True, "false_blocker": False,
+                               "epoch": "e1"},
+                              {"drift_aliran": "escape", "epoch": "e1"}])
+        check("drift tidak sah: 4 baris dilewati, n aliran 0",
+              d_bad["baris_tidak_sah"] == 4
+              and d_bad["aliran"]["escape"]["n"] == 0
+              and any("tidak sah" in w for w in d_bad["peringatan"]))
+        d_kosong = drift_report([{"kind": "run", "verdict": "VALID"}])
+        check("drift log lama: belum ada data, tanpa peringatan alarm",
+              d_kosong["aliran"]["escape"]["status"]
+              == "belum ada data drift"
+              and d_kosong["peringatan"] == [])
+        d_noep = drift_report([{"escape": False}])
+        check("drift tanpa epoch: dihitung + diperingatkan",
+              d_noep["tanpa_epoch"] == 1
+              and any("tanpa epoch" in w for w in d_noep["peringatan"]))
+        # EGM MINOR-1: alarm SPRT epoch lama tidak dibungkam satu
+        # baris bersih berlabel epoch baru (CUSUM di sini 3,048 < 4,
+        # jadi yang bertahan murni alarm SPRT).
+        d_bungkam = drift_report(drift_recs("E..E", epoch="lama")
+                                 + drift_recs(".", epoch="baru"))
+        check("drift MINOR-1: 1 bersih epoch baru tidak bungkam alarm",
+              d_bungkam["aliran"]["escape"]["status"] == "ALARM"
+              and not d_bungkam["aliran"]["escape"]["cusum_alarm"]
+              and any("ALARM DRIFT escape: SPRT epoch lama" in w
+                      for w in d_bungkam["peringatan"]))
+        d_putus_baru = drift_report(drift_recs("E..E", epoch="lama")
+                                    + drift_recs("." * 35,
+                                                 epoch="baru"))
+        check("drift MINOR-1: epoch baru TERIMA H0 selesaikan alarm",
+              d_putus_baru["aliran"]["escape"]["status"]
+              == "TERIMA H0 (epoch terakhir)"
+              and d_putus_baru["aliran"]["escape"]["sprt_alarm_aktif"]
+              is None
+              and not any("ALARM DRIFT" in w
+                          for w in d_putus_baru["peringatan"]))
+        d_reset_sprt = drift_report(
+            drift_recs("E..E", epoch="lama")
+            + [{"kind": "drift-reset", "drift_aliran": "escape",
+                "oleh": "EGM", "alasan": "label ambigu CAL-x"}]
+            + drift_recs(".", epoch="baru"))
+        check("drift MINOR-1: drift-reset sah selesaikan alarm SPRT",
+              d_reset_sprt["aliran"]["escape"]["sprt_alarm_aktif"]
+              is None
+              and not any("ALARM DRIFT" in w
+                          for w in d_reset_sprt["peringatan"]))
+        # EGM MINOR-2: label epoch di-strip, "(tanpa epoch)"
+        # terlarang, epoch non-kontigu ditandai + diperingatkan.
+        d_strip = drift_report(drift_recs("E", epoch="e1")
+                               + drift_recs("E", epoch=" e1"))
+        check("drift MINOR-2: 'e1' + ' e1' satu epoch, SPRT ALARM",
+              len(d_strip["aliran"]["escape"]["epoch"]) == 1
+              and d_strip["aliran"]["escape"]["epoch"][0]["status"]
+              == "ALARM")
+        d_tabrak = drift_report(drift_recs("E", epoch="(tanpa epoch)"))
+        check("drift MINOR-2: epoch '(tanpa epoch)' ditolak tidak sah",
+              d_tabrak["baris_tidak_sah"] == 1
+              and d_tabrak["aliran"]["escape"]["n"] == 0)
+        d_nonkon = drift_report(drift_recs(".", epoch="e1")
+                                + drift_recs(".", epoch="e2")
+                                + drift_recs(".", epoch="e1"))
+        check("drift MINOR-2: epoch non-kontigu ditandai+diperingatkan",
+              d_nonkon["aliran"]["escape"]["epoch"][0]["non_kontigu"]
+              and any("non-kontigu" in w
+                      for w in d_nonkon["peringatan"]))
+        # EGM MINOR-3: peringatan CUSUM menampilkan S saat alarm,
+        # bukan S kini yang sudah turun ke 0.
+        d_saat = drift_report(drift_recs("EEE" + "." * 100))
+        check("drift MINOR-3: S saat alarm 4,828 walau S kini 0",
+              d_saat["aliran"]["escape"]["cusum"] == 0.0
+              and d_saat["aliran"]["escape"]["cusum_saat_alarm"]
+              == 4.828
+              and any("S saat alarm=4.828" in w
+                      for w in d_saat["peringatan"]))
+        # Catatan EGM: drift-reset telanjang (tanpa oleh/alasan)
+        # ditolak, latch CUSUM + alarm SPRT tidak lepas.
+        d_telanjang = drift_report(
+            drift_recs("EEE")
+            + [{"kind": "drift-reset", "drift_aliran": "escape"}])
+        check("drift catatan: reset telanjang ditolak, latch bertahan",
+              d_telanjang["baris_tidak_sah"] == 1
+              and d_telanjang["aliran"]["escape"]["cusum_alarm"]
+              and d_telanjang["aliran"]["escape"]["reset_tercatat"]
+              == 0)
+        log_drift = write_log(d, drift_recs("E..E"), "runs-drift.jsonl")
+        rep_drift = report(log_drift, str(Path(d) / "ov-drift.jsonl"))
+        check("drift report(): ALARM di dict dan peringatan",
+              rep_drift["drift"]["aliran"]["escape"]["status"] == "ALARM"
+              and any("ALARM DRIFT escape" in w
+                      for w in rep_drift["peringatan"]))
+        cli_d = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()),
+             "--log", log_drift, "--overrides",
+             str(Path(d) / "ov-drift.jsonl")],
+            capture_output=True, text=True)
+        check("drift CLI: ALARM DRIFT tampil, exit 0",
+              cli_d.returncode == 0
+              and "ALARM DRIFT escape" in cli_d.stdout
+              and "alarm drift SPRT" in cli_d.stdout)
+
+    print(f"self-test: OK (monitor: {len(checks)} pemeriksaan — laju, tren, override, skor agen, drift SPRT/CUSUM)")
     return 0
 
 
