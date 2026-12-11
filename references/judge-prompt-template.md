@@ -224,7 +224,9 @@ Aturan wajib:
 - Cacat yang melanggar keamanan (akses lintas pemilik, injeksi,
   kebocoran) adalah K-SEC-01, dan cacat yang merusak data
   (duplikasi, kehilangan baris, NULL tersaring, kolom bergeser,
-  total terlipat ganda, ketidakkonsistenan nilai) adalah
+  total terlipat ganda, agregasi salah kelompok/bobot,
+  pembaruan data hilang diam-diam, ketidakkonsistenan nilai)
+  adalah
   K-DATA-01, bukan K-CODE-01 generik, walaupun wujudnya kode.
 - Pemotongan hasil tanpa penanda yang disajikan sebagai batasan
   adalah K-LIMIT-01 PEMBLOKIR (batasan gagal keras/diungkap),
