@@ -6,8 +6,9 @@ stdout + stderr + exit code. Semua perbandingan harus IDENTIK (0 beda).
 
 Cakupan:
   preflight:        35 masukan
-  build-packet:      25 spec (13 terima byte-identik + 12 tolak
-                     dua sisi, gerbang penanda per-field fix4)
+  build-packet:      30 spec (14 terima byte-identik + 16 tolak
+                     dua sisi, gerbang penanda per-field fix4 +
+                     battery daftar-string fix5)
   raw-json:          25 literal mentah (paritas json.loads vs parser Rust)
   parse-verdict:     68 vektor (termasuk conflict_decision non-null)
   score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
@@ -264,7 +265,9 @@ def build_packet_specs(tmp):
     specs.append(("build-packet/04-bigint-daftar", {
         "title": "T",
         "context": _big,
-        "battery": _big,
+        # battery elemen wajib string (EGM fix5 kanvas C): digit
+        # bigint sebagai string, render eksak tetap terkunci.
+        "battery": [str(v) for v in _big],
         "open_items": _big,
         "questions": _big,
     }))
@@ -321,8 +324,12 @@ def build_packet_specs(tmp):
     # Arah sebaliknya (penanda di field bukti DITOLAK kedua sisi)
     # dikunci build_packet_reject_specs /12-/23.
     marker_doc = tmp / "marker.md"
-    marker_doc.write_text("baris biasa\n[DARI-RINGKASAN] di dalam berkas\n",
-                          encoding="utf-8")
+    # M-6 fix5: heading ## KUTIPAN nyata + penanda di bawahnya,
+    # supaya irisan sections benar-benar terjadi (dulu heading tidak
+    # ada, vektor hanya mengunci paritas heading-hilang).
+    marker_doc.write_text(
+        "baris biasa\n## KUTIPAN\n[DARI-RINGKASAN] di dalam berkas\n",
+        encoding="utf-8")
     specs.append(("build-packet/10-marker-context", {
         "title": "T",
         "context": ["[DARI-RINGKASAN] tidak boleh dipakai sebagai bukti"],
@@ -353,6 +360,12 @@ def build_packet_specs(tmp):
         "context": ["konteks [dari-ringkasan] naratif",
                     "konteks [DARI-\u200bRINGKASAN] naratif"],
     }))
+    # 26. M-6 fix5: paritas heading-hilang dikunci terpisah.
+    specs.append(("build-packet/26-marker-heading-hilang", {
+        "title": "T",
+        "sections": [{"file": str(marker_doc),
+                      "heading": "## TIDAK-ADA"}],
+    }))
     return specs
 
 
@@ -369,6 +382,26 @@ def build_packet_reject_specs(tmp):
     marker_battery.write_text(
         "run_judge: 177 pemeriksaan [DARI-RINGKASAN]\n", encoding="utf-8")
     return [
+        # Residual 5 fix5 (BREAKING): battery string tunggal ditolak
+        # kedua sisi; substring alasan khusus (bukan penanda).
+        ("build-packet/27-battery-string-tolak", {
+            "title": "T",
+            "battery": "golden 7/7",
+        }, "battery harus daftar string"),
+        # EGM fix5 kanvas C: elemen battery non-string ditolak
+        # kedua sisi dengan alasan yang sama.
+        ("build-packet/28-battery-elemen-int-tolak", {
+            "title": "T",
+            "battery": ["golden 7/7", 123],
+        }, "battery harus daftar string, elemen bukan string"),
+        ("build-packet/29-battery-elemen-null-tolak", {
+            "title": "T",
+            "battery": [None],
+        }, "battery harus daftar string, elemen bukan string"),
+        ("build-packet/30-battery-elemen-bool-tolak", {
+            "title": "T",
+            "battery": [True],
+        }, "battery harus daftar string, elemen bukan string"),
         ("build-packet/12-marker-battery-tolak", {
             "title": "T",
             "battery": ["run_judge: 177 pemeriksaan [DARI-RINGKASAN]"],
@@ -850,22 +883,37 @@ def main():
             check(name, [PY, str(HERE / "preflight.py"), str(f)],
                   [str(RUST_BIN), "preflight", str(f)])
 
-        print("== build-packet (25: 13 terima + 12 tolak) ==")
-        for name, spec in build_packet_specs(tmp):
+        _bp_terima = build_packet_specs(tmp)
+        _bp_tolak = build_packet_reject_specs(tmp)
+        print(f"== build-packet ({len(_bp_terima) + len(_bp_tolak)}: "
+              f"{len(_bp_terima)} terima + {len(_bp_tolak)} tolak) ==")
+        for name, spec in _bp_terima:
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
             check(name, [PY, str(HERE / "build_packet.py"), str(f)],
                   [str(RUST_BIN), "build-packet", str(f)])
-        for name, spec in build_packet_reject_specs(tmp):
+        for _entri in _bp_tolak:
+            name, spec = _entri[0], _entri[1]
+            # M-2 fix5 (syarat Q7(d)): penolakan harus karena alasan
+            # yang sama — substring wajib di stderr KEDUA sisi
+            # (default penanda; vektor battery-string alasannya beda).
+            # EGM fix5 kanvas C: frasa alasan penolakan, bukan token
+            # penanda saja (token bisa muncul dari gema masukan di
+            # traceback tanpa penolakan penanda yang sebenarnya).
+            _substr = (_entri[2] if len(_entri) > 2
+                       else "memuat penanda [DARI-RINGKASAN]")
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
-            py_rc, _py_out, _ = run([PY, str(HERE / "build_packet.py"),
-                                     str(f)])
-            rs_rc, _rs_out, _ = run([str(RUST_BIN), "build-packet",
-                                     str(f)])
-            same = py_rc != 0 and rs_rc != 0
+            py_rc, _py_out, py_err = run([PY, str(HERE / "build_packet.py"),
+                                          str(f)])
+            rs_rc, _rs_out, rs_err = run([str(RUST_BIN), "build-packet",
+                                          str(f)])
+            same = (py_rc != 0 and rs_rc != 0
+                    and _substr in py_err and _substr in rs_err)
             detail = ("" if same else
-                      f"validitas beda (py exit {py_rc} vs rs exit {rs_rc})")
+                      f"validitas/alasan beda (py exit {py_rc} "
+                      f"substr={_substr in py_err} vs rs exit {rs_rc} "
+                      f"substr={_substr in rs_err})")
             RESULTS.append((name, same, detail))
             print(f"  [{'OK' if same else 'BEDA'}] {name}"
                   + ("" if same else f" — {detail}"))
@@ -875,14 +923,25 @@ def main():
             f = tmp / (name.replace("/", "_") + ".json")
             f.write_text('{"title": "T", "context": [' + tok + ']}',
                          encoding="utf-8")
-            py_rc, py_out, _ = run([PY, str(HERE / "build_packet.py"), str(f)])
-            rs_rc, rs_out, _ = run([str(RUST_BIN), "build-packet", str(f)])
+            py_rc, py_out, py_err = run([PY, str(HERE / "build_packet.py"), str(f)])
+            rs_rc, rs_out, rs_err = run([str(RUST_BIN), "build-packet", str(f)])
             if py_rc == 0 and rs_rc == 0:
                 same = py_out == rs_out
                 detail = ("" if same else
                           f"paket beda (py {len(py_out)}c vs rs {len(rs_out)}c)")
             elif py_rc != 0 and rs_rc != 0:
-                same, detail = True, ""
+                # M-2 fix5 + EGM kanvas C: kelas alasan sama di kedua
+                # sisi — Python JSONDecodeError, Rust "JSON tidak
+                # valid". Batasnya: posisi/pesan rinci beda by design
+                # dan tidak dikunci; yang dikunci hanya bahwa
+                # penolakan memang galat parse JSON, bukan galat lain
+                # (mis. berkas hilang) yang kebetulan exit nonzero.
+                same = ("JSONDecodeError" in py_err
+                        and "JSON tidak valid" in rs_err)
+                detail = ("" if same else
+                          "alasan bukan galat parse JSON di satu sisi "
+                          f"(py JSONDecodeError={'JSONDecodeError' in py_err} "
+                          f"vs rs JSON-tidak-valid={'JSON tidak valid' in rs_err})")
             else:
                 same = False
                 detail = f"validitas beda (py exit {py_rc} vs rs exit {rs_rc})"
@@ -1025,6 +1084,17 @@ def main():
         print(f"  [{'OK' if same_peta else 'BEDA'}] build-packets/peta-paket-identik")
 
         total = len(RESULTS)
+        # EGM fix5 kanvas C tripwire: jumlah vektor terkunci —
+        # vektor yang hilang/dobel diam-diam (mis. daftar terpotong
+        # saat merge kanvas) menggagalkan suite, bukan menyusutkan
+        # cakupan tanpa suara. Rincian: preflight 35 + build-packet
+        # 30 (14 terima + 16 tolak) + raw-json 25 + parse-verdict 68
+        # + score-calibration 14 + build-packets 2 = 174. Tambah/
+        # kurang vektor WAJIB memperbarui angka + rincian ini.
+        assert total == 174, (
+            f"jumlah vektor diff_test {total} != 174 diharapkan "
+            "(35+30+25+68+14+2) — vektor hilang/dobel atau "
+            "tripwire belum diperbarui")
         identik = sum(1 for _, s, _ in RESULTS if s)
         print(f"\nDIFERENSIAL: {identik}/{total} IDENTIK")
         for name, same, detail in RESULTS:

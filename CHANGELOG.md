@@ -2,6 +2,116 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-11 — fix5: ronde perbaikan Opus #16 (M-1..M-4, M-6, D-1..D-8; M-5 gugur terverifikasi)
+
+Empat kanvas paralel (A preflight, B preflight_agent, C
+paritas/build, D dokumen), tiap kanvas EGM goldfish review blind
+sebelum merge parent. Residual 1, 4, dan 5 tertutup ronde ini
+(rinciannya di butir masing-masing di bawah). Angka akhir pohon
+gabungan: diff_test 174/174 (build-packet 30), build_packet 164,
+claim 36, preflight_agent 113.
+
+**BREAKING (jujur, eksplisit):** (1) `battery` bukan-list
+(string tunggal/tipe lain) kini ditolak Python+Rust, dan elemen
+`battery` non-string (int/null/bool) juga ditolak sepakat kedua
+sisi — spec lama berbentuk string yang dulu diperiksa per
+karakter kini gagal; (2) baris GATE/CANARY kontradiktif ganda
+dalam satu run kini gagal ambigu (dulu terakhir-menang), termasuk
+baris GATE suite sendiri yang malformed; (3) butir invarian dict
+kini wajib teks-saja (kunci dan nilai string tak-kosong;
+`{"foo": None}`/angka/bool ditolak, tidak dikonversi `str()`);
+(4) `summary_regex` struktur/sintaks tidak sah kini `ValueError`
+berpesan struktur (dulu struktur salah mengembalikan `None`);
+(5) D-KLAIM kini meloloskan kelas pengenal berkode yang dulu
+pelanggaran, dan klaim menyamar kata huruf kecil + angka kini
+kena; (6) D-IDEM mematerialisasi symlink di salinan (skrip
+melihat berkas/direktori reguler, bukan tautan).
+
+- **M-1 (kanvas A, residual 4 tertutup):** GATE/CANARY kontradiktif
+  dalam run terakhir ditolak ambigu kedua urutan, cermin ringkasan
+  kontradiktif; duplikat identik tetap lolos; baris GATE suite
+  sendiri malformed (`LOLOS=2`/`true`/tanpa LOLOS) gagal, bukan
+  diabaikan. D-6: struktur/sintaks `summary_regex` tidak sah
+  berpesan "struktur summary_regex tidak sah", terbedakan dari
+  regex sah tanpa baris cocok.
+- **M-3 (kanvas B):** D-KLAIM tidak lagi salah-positif pengenal
+  (`M-1`/`HP-4`/`N=3`/`#15`/`fix5-1`/huruf kecil); klaim angka
+  nyata sebaris tetap kena; trade-off `N=`/`#` dibatasi digit dan
+  dinyatakan.
+- **M-4 + residual 1 (kanvas B):** D-IDEM tidak crash non-root
+  atas berkas/direktori tak terbaca, fifo, symlink absolut/relatif
+  (target dimaterialisasi di salinan, luar pohon tidak termutasi
+  maupun di-chmod), pohon dalam 600 level; uid/gid/xattr/mode
+  fifo/akar terhash; isi berubah diakhiri chmod 000 terdeteksi.
+  Batas dinyatakan: isi target symlink tak terbaca, socket/device
+  sumber, DAG hardlink, ACL POSIX.
+- **M-2/M-6 (kanvas C):** vektor tolak diff_test wajib frasa alasan
+  penolakan di stderr kedua sisi Python+Rust (bukan sekadar exit
+  nonzero); vektor irisan `## KUTIPAN` berheading nyata + paritas
+  heading-hilang terpisah; vektor `-o` membuktikan manifest di
+  subdirektori `-o`, bukan cwd; paritas penanda claim vs
+  build_packet terkunci termasuk homoglyph; tripwire jumlah
+  vektor diff_test 174.
+- **M-5 gugur terverifikasi:** contoh `summary_regex` dokumen
+  memang lolos assert sesudah `_r_dok`; tidak ada perubahan.
+
+- **D-3 daftar pengaburan penanda yang diketahui (residual 2):**
+  daftar ini yang diketahui, BUKAN daftar lengkap — normalisasi
+  hanya membuang enam karakter zero-width tertentu dan melipat
+  fullwidth, jadi kelas pengaburan lain di luar daftar ini juga
+  bisa lolos. Selain kurung CJK 【…】, homoglyph, spasi/newline di
+  dalam kurung, underscore, dan en-dash yang sudah tercatat di
+  entri fix4, pengaburan berikut juga masih lolos gerbang penanda
+  ternormalisasi: NBSP di dalam kurung, U+034F (combining grapheme
+  joiner), combining mark lain (mis. U+0301 disisipkan di dalam
+  kata penanda), variation selector (U+FE00–U+FE0F dan
+  U+E0100–U+E01EF), U+061C (Arabic letter mark), LRM/RLM dan
+  karakter bidi lain. Diterima sebagai residual: menuntut
+  pengaburan disengaja.
+- **D-3 residual 4 tertutup (kanvas A, M-1):** baris GATE/CANARY
+  kontradiktif ganda dalam satu run yang di fix4 dibaca
+  terakhir-menang (baris basi tanpa TREE_SHA bisa membalik FAIL
+  menjadi PASS) kini ditolak ambigu; lihat butir M-1 di atas.
+- **D-3 residual 5 tertutup (kanvas C):** `battery` string tunggal
+  yang di fix4 diperiksa per karakter kini ditolak bukan-list
+  Python+Rust, elemen non-string juga ditolak; BREAKING untuk
+  spec lama berbentuk string, lihat daftar BREAKING di atas.
+- **D-3 BREAKING a2 yang belum masuk daftar BREAKING fix4:**
+  (6) ringkasan ganda kontradiktif dalam run terakhir ditolak
+  (HP-4; duplikat identik tetap lolos); (7) `invarian:
+  false/0/true` ditolak (HP-5); (8) grup posisional keempat pada
+  summary_regex ditolak. Ketiganya perilaku baru fix4 yang
+  sebelumnya hanya tercatat di butir kanvas a.
+- **D-4 label M-13:** konversi assert→check() adalah EGM-B2-3,
+  bukan M-13; M-13 adalah sidecar `.gema-retry`. Label dokumen
+  dan komentar kode konteks konversi assert diperbaiki jadi
+  EGM-B2-3; M-13 yang tersisa hanya konteks sidecar.
+- **D-5 redaksi residual 6:** assert telanjang yang tersisa bukan
+  hanya di skrip luar wilayah b — vektor baru fix4 di
+  `preflight.py` sendiri juga assert telanjang. Hitungan pohon gabungan fix5, metode: jumlah node `ast.Assert` per berkas
+  (parse AST, bukan grep kata — grep ikut menghitung penyebutan
+  "assert" di komentar): preflight 138, parse_verdict 122,
+  run_calibration 135, konoha_usage 22, compare_harness 17,
+  yaml_lite 11, diff_test 3, preflight_agent 1, ci_calibration 1.
+  Soal `-O`/`PYTHONOPTIMIZE`: grep atas
+  `scripts/ci_calibration.py` kosong — itu hanya membuktikan
+  teks berkas itu tidak menyebutnya, BUKAN jaminan cara CI
+  dipanggil; pemanggilan `python3 -O scripts/ci_calibration.py`
+  atau env `PYTHONOPTIMIZE` dari luar tetap membuang assert
+  telanjang itu. Larangan jalannya dicatat sebagai prasyarat di
+  SKILL.md; penegakan mekanis (mis. cek `__debug__`) belum ada.
+- **D-1/D-2/D-7 label rubrik:** peringatan Wilson/kerangka [ADA]
+  sebagai peringatan tercetak monitor.py, penegakan ambang
+  0,80/20 [REKOMENDASI — ambang ditunda]; kompaksi §17.7 [ADA]
+  sebagai aturan operasi, penegakan mekanis belum ada; sanggah tak
+  valid [ADA] kini berujukan titik keputusan sebenarnya:
+  `parse_sanggah` + cabang fail-closed di `run_flow`
+  (`run_judge.py`); vektor DITARIK/DIPERTAHANKAN ada, vektor
+  khusus sanggah-tak-valid belum ada.
+- **D-8 prasyarat lingkungan self-test** dicatat di SKILL.md
+  (git, tzdata + time.tzset Unix, root/non-root untuk vektor
+  chmod, commit.gpgsign).
+
 ## 2026-12-11 — v14-distill-s17-fix4: ronde perbaikan Opus #15 (verdict VALID, 8,24 kredit; 0 PEMBLOKIR, 14 MINOR M-1..M-14, 11 DOKUMEN D-1..D-11)
 
 Ronde perbaikan atas pohon distilasi §17 fix3 (yang divalidasi Opus
@@ -45,7 +155,7 @@ membalik keputusan Q7(d).
   (claim 17 → 24/21); `merge_gate post` simetris dua arah +
   `canvas_base.json`/`merge-gate-post.json` diabaikan inventaris
   hanya pada path root persis (merge_gate 18 → 29); manifest spec
-  tidak dibuang; sidecar `.gema-retry` hanya dibersihkan bila
+  tidak dibuang; sidecar `.gema-retry` (M-13) hanya dibersihkan bila
   manifest ada + gema benar-benar lolos; `agent_close` menolak
   penutupan kedua + jejak `riwayat_penutupan`, jendela celah menurut
   urutan penutupan, `ditutup_ts` rusak diurutkan paling baru +
@@ -90,7 +200,7 @@ membalik keputusan Q7(d).
 - **D-3 angka self-test basi (kanvas c + sinkron koordinator
   merge):** angka akhir pohon gabungan — run_judge 257 (177 + 80
   eksekusi yang sebelumnya assert telanjang, kini `check()` yang
-  raise eksplisit, M-13; invarian `selftest_run_judge` expect
+  raise eksplisit, EGM-B2-3; invarian `selftest_run_judge` expect
   177 → 257 karena itu), monitor 90, merge_gate 29, claim 24/21,
   build_packet 159, preflight_agent 37, diff_test 169/169
   (build-packet 25). Dokumen disinkronkan ke angka ini.

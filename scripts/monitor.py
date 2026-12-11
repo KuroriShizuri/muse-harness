@@ -562,7 +562,7 @@ def self_test():
     checks = []
 
     def check(name, cond, detail=None):
-        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # EGM-B2-3 fix4-b3: raise eksplisit, bukan assert —
         # assert dibuang python -O dan self-test hijau tanpa
         # menguji (hijau palsu). Semua vektor lewat check().
         if not cond:

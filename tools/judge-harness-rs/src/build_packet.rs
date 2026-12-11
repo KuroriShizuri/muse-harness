@@ -409,9 +409,34 @@ pub fn build(spec: &Value) -> Result<String, String> {
     if !context.is_empty() {
         out.push(String::new());
     }
+    // Residual 5 fix5 (BREAKING), cerminan build_packet.py: battery
+    // hanya daftar string; string tunggal/tipe lain ditolak (dulu
+    // string dipecah per karakter).
     let mut battery: Vec<String> = match spec.get("battery") {
         None => Vec::new(),
-        Some(v) => str_list(v)?,
+        Some(Value::Arr(a)) => {
+            // EGM fix5 kanvas C: elemen non-string ditolak, cerminan
+            // build_packet.py (dulu py_str diam-diam: [123] -> "123").
+            let mut v = Vec::with_capacity(a.len());
+            for x in a {
+                match x {
+                    Value::Str(s) => v.push(s.clone()),
+                    _ => {
+                        return Err(format!(
+                            "battery harus daftar string, elemen bukan string: {}",
+                            x.py_repr()
+                        ))
+                    }
+                }
+            }
+            v
+        }
+        Some(v) => {
+            return Err(format!(
+                "battery harus daftar string, bukan string tunggal/tipe lain: {}",
+                v.py_repr()
+            ))
+        }
     };
     if let Some(bf) = spec.get("battery_file") {
         let bf_str = bf.py_str();

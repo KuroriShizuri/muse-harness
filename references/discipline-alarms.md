@@ -63,9 +63,11 @@ preflight_agent; `_terapkan_batas_disiplin` menerapkan cap (keras≥1
 
 ## Self-test
 
-- `preflight_agent.py --self-test` (**37 pemeriksaan**): keenam cek +
+- `preflight_agent.py --self-test` (**113 pemeriksaan**): keenam cek +
   kombinasi keras/ringan + dilewati + C-8 (tahun saja lolos) +
   vektor M-4/M-5/M-6/M-7 fix4 (idem, subagent semua-send, klaim
-  tanggal/§/versi, jam-beku lintas zona waktu).
+  tanggal/§/versi, jam-beku lintas zona waktu). Fix5: pengenal
+  D-KLAIM tidak salah-positif, D-IDEM berkas/dir tak terbaca,
+  fifo, symlink materialisasi, pohon dalam, uid/gid/xattr.
 - `run_judge.py --self-test` (§17): disiplin keras → UNCLEAR;
   disiplin ringan-2 → UNCLEAR; disiplin ringan-1 → hanya dicatat.

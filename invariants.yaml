@@ -13,7 +13,7 @@
 # M-1 4, M-2 5, M-6 1; + 3 cek fix2 N-M-1; bertambah bersama self-test
 # run_judge.py); invarian memakai angka TERUKUR, bukan angka Opus, dan
 # diperbarui tiap kali self-test run_judge bertambah.
-# 11 Des 2026 fix4-b3 (M-13/EGM-B2-3): 33 assert telanjang self-test
+# 11 Des 2026 fix4-b3 (EGM-B2-3): 33 assert telanjang self-test
 # run_judge diubah ke check() (80 eksekusi: 30 tunggal + 9 prompt_vids
 # + 30 loop _m1_cli_err + 11 loop _m1_cli_ok) -> 177 + 80 = 257.
 # Koordinator merge WAJIB menyebut ID selftest_run_judge + alasan ini

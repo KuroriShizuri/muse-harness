@@ -86,12 +86,14 @@ docstring claim.py).
 
 ## Self-test
 
-- `claim.py --self-test` (24 pemeriksaan di lingkungan bergit):
+- `claim.py --self-test` (36 pemeriksaan di lingkungan bergit):
   extract/double/check/rebut/list, entri ganda berbeda → TIDAK_COCOK,
   tree berubah → KEDALUWARSA, rebut tanpa tree_sha →
   MINTA_BUKTI_VERSI, M-3 fix1 (extract → check satu tree dengan klaim
   di dalam tree → COCOK), M-8 fix4 (pohon git: ubah tanpa commit →
-  KEDALUWARSA; commit kosong → tetap COCOK). Tiga vektor M-8 butuh
+  KEDALUWARSA; commit kosong → tetap COCOK). Fix5: paritas
+  `_memuat_penanda` claim vs build_packet terkunci (termasuk
+  homoglyph di luar kelas ternormalisasi). Tiga vektor M-8 butuh
   `git` di PATH; tanpa git self-test mencetak skip eksplisit dan
-  hitungan turun ke 21 — lingkungan CI wajib menyediakan git supaya
+  hitungan turun ke 33 — lingkungan CI wajib menyediakan git supaya
   regresi M-8 benar-benar teruji (EGM-B-7).

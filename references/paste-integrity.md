@@ -137,7 +137,11 @@ Implementasi: `klasifikasi_kutipan` (jarak Levenshtein ke substring
 baris terbaik, ambang 15% panjang kutipan + lantai 1 edit untuk
 kutipan pendek; COCOK bila verbatim substring — M-1 fix1),
 `periksa_kutipan`, `bangun_prompt_sanggah`, `parse_sanggah` di
-`run_judge.py`. Jawaban sanggah: baris pertama `SANGGAH: DITARIK` atau
+`run_judge.py`; titik keputusan gugur/berdirinya temuan adalah
+cabang fail-closed di `run_flow` (fungsi yang sama yang
+menjalankan sanggah), bukan `bangun_prompt_sanggah` yang hanya
+membangun prompt. Vektor self-test DITARIK/DIPERTAHANKAN ada;
+vektor khusus sanggah-tak-valid belum ada. Jawaban sanggah: baris pertama `SANGGAH: DITARIK` atau
 `SANGGAH: DIPERTAHANKAN`; bila dipertahankan, baris
 `KUTIPAN_BARU: "<kutipan verbatim dari teks berkas>"`. Sanggah yang tak
 terurai atau kutipan barunya tidak ada di paket → temuan gugur

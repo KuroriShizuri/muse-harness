@@ -41,6 +41,37 @@ berlabel `[ADA]` (sudah diterapkan) / `[REKOMENDASI]` (saran model,
 belum diterapkan) / `[SEBAGIAN]` — jangan pernah mengklaim rekomendasi
 sebagai fitur yang sudah ada.
 
+## Prasyarat lingkungan self-test
+
+- `git` tersedia di PATH (vektor claim/preflight membuat repo
+  sementara dan commit sungguhan).
+- tzdata + `time.tzset` Unix: vektor zona waktu
+  `preflight_agent.py` memakai `os.environ["TZ"]` + `tzset()`,
+  yang tidak ada di Windows; di luar Unix vektor itu tidak
+  berlaku.
+- Root/non-root: vektor D-IDEM uid-agnostik sejak fix5
+  (chmod 777↔600, placeholder tak-terbaca); self-test
+  preflight_agent hijau sama sebagai root dan non-root.
+- `commit.gpgsign`: prasyarat umum SEMUA self-test yang commit
+  ke repo sementara (claim, preflight, dan skrip lain yang
+  vektornya commit), bukan hanya contoh claim di bawah. Vektor
+  itu gagal di lingkungan dengan gpgsign global aktif tanpa
+  kunci. Commit dijalankan subproses git dari dalam self-test,
+  jadi `git -c commit.gpgsign=false` di perintah luar TIDAK
+  menjangkaunya. Netralkan lewat env yang diwarisi subproses,
+  dipakai untuk setiap self-test yang commit (contoh claim hanya
+  ilustrasi):
+  `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign
+  GIT_CONFIG_VALUE_0=false python3 scripts/claim.py --self-test`
+  — helper `_git` vektor memakai `dict(os.environ, ...)`, jadi
+  env itu ikut terbawa. Perhatian: contoh ini menimpa
+  `GIT_CONFIG_COUNT` yang sudah ada; gabungkan indeksnya bila
+  env itu sudah dipakai config lain. Alternatif: matikan
+  gpgsign di config global pengguna yang menjalankan self-test.
+- CI/self-test tidak boleh jalan dengan `-O`/`PYTHONOPTIMIZE`:
+  sebagian vektor masih assert telanjang (residual tercatat di
+  CHANGELOG) dan akan terbuang diam-diam di bawah `-O`.
+
 **Rubrik terkunci (mesin): `references/rubric_v1.2.yaml`** — 18 kriteria
 ber-ID tetap (K-CODE-01 … K-SCOPE-01) dengan tingkat keparahan + rumusan
 lulus/gagal. SHA-256 berkas ini masuk ke setiap paket dan wajib dikutip
@@ -485,7 +516,8 @@ hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
 
 1. Self-test semua skrip harness (10 skrip: yaml_lite, build_packet,
    parse_verdict, preflight, run_calibration, run_judge, monitor,
-   merge_gate, claim, preflight_agent).
+   merge_gate, claim, preflight_agent; hitungan fix5: build_packet
+   164, claim 36, preflight_agent 113, diff_test 174/174).
 2. Validasi skema seluruh kasus kalibrasi (102 kasus saat ini).
 3. Bangun satu paket per kasus (ke temp dir).
 4. Preflight atas paket contoh — input preflight dibangun dari paket
@@ -761,12 +793,12 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 | Bagian | Pasang uji | IDENTIK |
 |---|---|---|
 | preflight | 35 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi, hitungan di luar i64 konsisten: 2^63, -(2^63)-1, 10^30, 10^1000, hitungan besar tidak konsisten, hitungan besar vs prev, hitungan besar sebagai string, float pecahan dalam-i64: 1.5, 1.9, xfail 0.9, prev 311.5, skip 2.5, -1.5, integral 312.0, bundle_files string/dict/string kosong/False, note 0, note [], note 5 dengan tes, change 5 dengan tes, note False, peta perubahan string kosong, peta perubahan dict kosong) | 35/35 |
-| build-packet | 25 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash; penanda `[DARI-RINGKASAN]` di context (M-11 fix4); penanda di battery/evidence/irisan/questions; gerbang per-field ternormalisasi fix4: battery/battery_file/evidence/change_test_map ditolak, narasi/konflik terbuka lolos, varian lowercase/zero-width/fullwidth ditolak) | 25/25 |
+| build-packet | 30 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash; penanda `[DARI-RINGKASAN]` di context (M-11 fix4); penanda di battery/evidence/irisan/questions; gerbang per-field ternormalisasi fix4: battery/battery_file/evidence/change_test_map ditolak, narasi/konflik terbuka lolos, varian lowercase/zero-width/fullwidth ditolak; fix5: heading `## KUTIPAN` hilang, battery string/elemen int/null/bool ditolak kedua sisi) | 30/30 |
 | raw-json | 25 (literal mentah di `context`: 01, 00, +1, -01, 1., -.5, +.5, 00.5, 01.5, 1.e5 ditolak; -Infinity diterima; kontrol terima: 0, 0.5, 1e+5, 1e-5, Infinity, NaN, 1e999, 5e-324; kontrol tolak: .1, 1e, 0x1, -NaN, +Infinity, 1_000) | 25/25 |
 | parse-verdict | 68 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir, bukan kutip ganda TIDAK VALID, bukan kutip tunggal TIDAK VALID, bukan kurung TIDAK VALID, bukan titik dua TIDAK VALID, bukan kutip tipografis ganda TIDAK VALID, bukan kutip tipografis tunggal TIDAK VALID, kutip tanpa bukan tetap TIDAK VALID, titik bukan batas kalimat, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID kompon, bukan em-dash pemblokir, bukan-pemblokir kompon, TIDAK-VALID kompon, repro Opus M-1, kontrol UNCLEAR M-1, TIDAK em-dash VALID, TIDAK en-dash VALID, TIDAK hyphen VALID, TIDAK em-dash-tanpa-spasi VALID, TIDAK titik-dua VALID, TIDAK koma VALID, TIDAK kurung VALID, TIDAK titik-koma VALID, bukan em-dash VALID, bukan titik-dua VALID, bukan koma VALID, bukan titik-koma VALID, bukan en-dash VALID, bukan hyphen VALID) | 68/68 |
 | score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
 | build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
-| **Total** | **169** | **169/169** |
+| **Total** | **174** | **174/174** |
 
 Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
 exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir

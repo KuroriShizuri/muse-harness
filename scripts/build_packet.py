@@ -511,6 +511,25 @@ def _build_raw(spec):
         out.append(line)
     if context:
         out.append("")
+    # Residual 5 fix5 (BREAKING): battery string tunggal dulu dipecah
+    # per karakter oleh _str_list (paritas terjaga tapi semantik
+    # rusak); kini battery HANYA daftar string, tipe lain ditolak.
+    # Field daftar lain (context/open_items/questions) tidak berubah.
+    if "battery" in spec and not isinstance(spec["battery"], list):
+        raise ValueError(
+            "battery harus daftar string, bukan string tunggal/tipe "
+            f"lain: {spec['battery']!r}")
+    # EGM fix5 kanvas C: elemen battery non-string juga ditolak
+    # (dulu di-string-kan diam-diam oleh _str_list: [123] -> "123",
+    # [None] -> "None" masuk seksi hasil run langsung). Cerminan
+    # build_packet.rs. Pemeriksaan sebelum battery_file mengganti,
+    # sama seperti pemeriksaan tipe di atas.
+    if "battery" in spec:
+        for _el in spec["battery"]:
+            if not isinstance(_el, str):
+                raise ValueError(
+                    "battery harus daftar string, elemen bukan "
+                    f"string: {_el!r}")
     battery = _str_list_opt(spec, "battery")
     # M-1 (v1.4 fix23a): battery_file di-string-kan seperti Rust (py_str)
     # lalu dibaca — 123/0/null mencoba membaca berkas "123"/"0"/"None"
@@ -643,7 +662,7 @@ def self_test():
     checks = []
 
     def check(name, cond, detail=None):
-        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # EGM-B2-3 fix4-b3: raise eksplisit, bukan assert —
         # assert dibuang python -O dan self-test hijau tanpa
         # menguji (hijau palsu). Semua vektor lewat check().
         if not cond:
@@ -820,9 +839,24 @@ def self_test():
             ("context-null",
              {"title": "T", "context": None}, "nilai bukan daftar/string"),
             ("battery-int",
-             {"title": "T", "battery": 123}, "nilai bukan daftar/string"),
+             {"title": "T", "battery": 123}, "battery harus daftar string"),
             ("battery-null",
-             {"title": "T", "battery": None}, "nilai bukan daftar/string"),
+             {"title": "T", "battery": None}, "battery harus daftar string"),
+            ("battery-string",
+             {"title": "T", "battery": "golden 7/7"},
+             "battery harus daftar string"),
+            ("battery-elemen-int",
+             {"title": "T", "battery": ["golden 7/7", 123]},
+             "battery harus daftar string, elemen bukan string"),
+            ("battery-elemen-null",
+             {"title": "T", "battery": [None]},
+             "battery harus daftar string, elemen bukan string"),
+            ("battery-elemen-bool",
+             {"title": "T", "battery": [True]},
+             "battery harus daftar string, elemen bukan string"),
+            ("battery-elemen-daftar",
+             {"title": "T", "battery": [["golden 7/7"]]},
+             "battery harus daftar string, elemen bukan string"),
             ("open_items-int",
              {"title": "T", "open_items": 123}, "nilai bukan daftar/string"),
             ("questions-int",
@@ -922,7 +956,9 @@ def self_test():
              {"title": "T", "change_test_map": [123]},
              "- ? → TIDAK ADA TES"),
             ("context-[123]", {"title": "T", "context": [123]}, "123"),
-            ("battery-[123]", {"title": "T", "battery": [123]}, "123"),
+            # battery-[123] TIDAK di sini lagi (EGM fix5 kanvas C):
+            # elemen battery non-string kini ditolak — vektor tolak
+            # battery-elemen-* di atas.
             ("open_items-[123]", {"title": "T", "open_items": [123]}, "123"),
             ("questions-[123]", {"title": "T", "questions": [123]}, "123"),
             ("context-[None]", {"title": "T", "context": [None]}, "None"),
@@ -959,9 +995,15 @@ def self_test():
         # bahasa (EGM N-4) — paritas sudah lewat penolakan.
         _big = [2**63, -2**63 - 1, 10**30, 2**64, -10**30, 10**100]
         _m1_bigint = []
-        for _k in ("context", "battery", "open_items", "questions"):
+        for _k in ("context", "open_items", "questions"):
             _m1_bigint.append((f"{_k}-bigint", {"title": "T", _k: _big},
                                [str(v) for v in _big]))
+        # battery: elemen wajib string (EGM fix5 kanvas C), jadi
+        # digit bigint masuk sebagai string dan tetap dirender eksak.
+        _m1_bigint.append(("battery-bigint-string",
+                           {"title": "T",
+                            "battery": [str(v) for v in _big]},
+                           [str(v) for v in _big]))
         _m1_bigint += [
             ("evidence-isi-bigint",
              {"title": "T", "evidence": [{"id": "EV-01", "jenis": "tes",
@@ -1218,13 +1260,19 @@ def self_test():
         _spec_m12.write_text(json.dumps(
             {"title": "T-M12", "sentinels": True,
              "battery": ["golden 7/7"]}), encoding="utf-8")
-        _pkt_m12 = Path(d) / "pkt-m12.txt"
+        # M-6/M-12 fix5: -o di subdirektori LAIN dari cwd supaya
+        # manifest di samping -o terbedakan dari manifest di cwd.
+        _cwd_m12 = Path(d) / "cwd-m12"; _cwd_m12.mkdir()
+        _out_m12 = Path(d) / "out-m12"; _out_m12.mkdir()
+        _pkt_m12 = _out_m12 / "pkt-m12.txt"
         _cli_m12 = _sp.run([sys.executable, str(Path(__file__).resolve()),
                             str(_spec_m12), "-o", str(_pkt_m12)],
-                           cwd=str(d), capture_output=True, text=True,
+                           cwd=str(_cwd_m12), capture_output=True, text=True,
                            timeout=60)
         check('assert: _cli_m12.returncode == 0', _cli_m12.returncode == 0, _cli_m12.stderr)
-        _man_m12 = Path(d) / "packet_manifest.json"
+        _man_m12 = _out_m12 / "packet_manifest.json"
+        check('M-12: manifest TIDAK ditulis di cwd',
+              not (_cwd_m12 / "packet_manifest.json").exists())
         check('M-12: spec sentinels:true tanpa --sentinels harus menulis manifest', _man_m12.is_file())
         _man_m12_data = json.loads(_man_m12.read_text(encoding="utf-8"))
         check('M-12: manifest harus memuat sentinel', _man_m12_data["sentinel"])

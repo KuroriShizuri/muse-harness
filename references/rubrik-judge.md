@@ -1657,7 +1657,15 @@ mekanis: [ADA] — rekomendasi Opus yang kini diimplementasikan di
   [ADA]; COCOK bila verbatim substring dari teks paket
   (perilaku pra-§17) [ADA]; sanggah mekanis
   (DITARIK/DIPERTAHANKAN + KUTIPAN_BARU verbatim) [ADA];
-  sanggah tak valid → temuan gugur (fail-closed) [ADA].
+  sanggah tak valid → temuan gugur (fail-closed) [ADA]
+  (implementasi: sanggah mekanis N=1 di `run_judge.py` —
+  `parse_sanggah` mengurai jawaban, titik keputusannya cabang
+  fail-closed di `run_flow`: jawaban tak terurai atau
+  KUTIPAN_BARU tidak ada di paket → temuan masuk himpunan
+  dijatuhkan dan verdict dihitung ulang dari temuan tersisa;
+  `bangun_prompt_sanggah` hanya membangun promptnya. Vektor
+  self-test DITARIK dan DIPERTAHANKAN ada; vektor khusus
+  sanggah-tak-valid belum ada).
   Batas: pemisah tabel terpotong (substring verbatim) tetap COCOK dan
   kutipan jauh (mis. P1 "25.6" vs "19.2=19.2") tetap RUJUKAN_FIKTIF —
   lihat references/paste-integrity.md [ADA].
@@ -1787,17 +1795,21 @@ riwayat klaim. Detail: `references/agent-claim-score.md`.
 - Ambang 0,80 / 20 klaim BELUM ditetapkan — butuh riwayat klaim
   (pengisian ulang manual 29 Nov); laporan menghitung + melaporkan,
   bukan menegakkan gerbang [REKOMENDASI — ambang ditunda].
-- Peringatan kerangka: <10 klaim tertutup → "Data kurang. Pakai
-  aturan paling ketat (EGM wajib)."; Wilson < 0,80 → EGM wajib lebih
-  dulu; ≥1 DIBANTAH pohon-salah/hijau-palsu dalam 10 klaim terakhir
-  → EGM wajib lebih dulu; celah > 0,5 → blind self-review wajib
-  dengan lensa cakupan [ADA].
+- Peringatan kerangka [ADA] (dihitung + dicetak `monitor.py`):
+  <10 klaim tertutup → "Data kurang. Pakai aturan paling ketat
+  (EGM wajib)."; Wilson < 0,80 → peringatan EGM wajib lebih dulu;
+  ≥1 DIBANTAH pohon-salah/hijau-palsu dalam 10 klaim terakhir →
+  peringatan EGM wajib lebih dulu; celah > 0,5 → peringatan blind
+  self-review dengan lensa cakupan. Penegakan ambang 0,80/20 klaim
+  sebagai gerbang yang memblokir [REKOMENDASI — ambang ditunda]:
+  peringatan di atas tidak menegakkan apa pun secara mekanis.
 
 ### 17.7 Kompaksi
 
-[ADA] sebagai aturan operasi agen — tempatnya di SKILL.md
-(§17.7), bukan rubrik judge; rubrik hanya merujuknya. Detail:
-`references/compaction-protocol.md`.
+[ADA] sebagai aturan operasi agen; penegakan mekanis belum ada —
+tidak ada cek di `scripts/` yang memverifikasi kepatuhan kompaksi.
+Tempatnya di SKILL.md (§17.7), bukan rubrik judge; rubrik hanya
+merujuknya. Detail: `references/compaction-protocol.md`.
 
 - Ringkasan kompaksi TIDAK BOLEH menulis status, bukti, atau angka
   yang tidak ada di berkas [ADA].

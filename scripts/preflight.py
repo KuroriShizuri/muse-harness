@@ -239,12 +239,20 @@ def _ambil_ran_skip_pass(summary_regex, baris_list):
     — fallback posisional hanya untuk 1 grup TANPA nama.
     M-3 fix4: himpunan grup bernama HARUS tepat {RAN, SKIP, PASS}
     (urutan bebas) atau tepat {RAN} (RAN-saja); grup bernama lain
-    atau campuran bernama+posisional DITOLAK (None) — dulu grup
+    atau campuran bernama+posisional DITOLAK — dulu grup
     bernama tak lengkap jatuh ke fallback posisional sehingga FAIL
     dibaca sebagai SKIP (RAN=7 FAIL=0 SKIP=1 -> (7, 0, 1)).
     N-M-3 fix4-a2: mode posisional sama ketatnya — tepat 1 atau
     tepat 3 grup; grup posisional keempat (mis. FAIL) dulu dibuang
     diam-diam (len(g) >= 3 hanya membaca tiga pertama).
+    D-6 fix5: struktur grup tidak sah -> ValueError "struktur
+    summary_regex tidak sah: ..." (HP-4), DIBEDAKAN dari regex sah
+    yang tidak cocok dengan baris mana pun (None) — dulu keduanya
+    None sehingga pemanggil melaporkan struktur rusak sebagai
+    "tidak cocok", menyesatkan perbaikan battery.yaml. Sintaks
+    regex yang tidak sah (re.error saat kompilasi) memakai pesan
+    struktur yang sama — battery.yaml-nya yang rusak, bukan
+    log-nya yang tidak cocok.
     N-M-1 fix4-a2: SEMUA baris yang cocok di baris_list (run
     terakhir, lihat check_battery) dibaca; dua ringkasan dengan
     hitungan BERBEDA = bukti kontradiktif -> ValueError (HP-4),
@@ -253,7 +261,9 @@ def _ambil_ran_skip_pass(summary_regex, baris_list):
     try:
         rx = re.compile(summary_regex)
     except re.error as exc:
-        raise ValueError(f"summary_regex tidak valid: {exc}")
+        raise ValueError(
+            "struktur summary_regex tidak sah: sintaks regex tidak "
+            f"valid: {exc} (HP-4)") from exc
     if rx.groupindex:
         if (set(rx.groupindex) == {"RAN", "SKIP", "PASS"}
                 and rx.groups == 3):
@@ -261,13 +271,20 @@ def _ambil_ran_skip_pass(summary_regex, baris_list):
         elif set(rx.groupindex) == {"RAN"} and rx.groups == 1:
             mode = "ran"
         else:
-            return None
+            raise ValueError(
+                "struktur summary_regex tidak sah: grup bernama "
+                f"{sorted(rx.groupindex)} dari {rx.groups} grup — harus "
+                "tepat {RAN, SKIP, PASS} atau tepat {RAN} tanpa grup "
+                "posisional campuran (HP-4)")
     elif rx.groups == 3:
         mode = "pos3"
     elif rx.groups == 1:
         mode = "ran"
     else:
-        return None
+        raise ValueError(
+            "struktur summary_regex tidak sah: "
+            f"{rx.groups} grup posisional — harus tepat 1 (RAN-saja) "
+            "atau tepat 3 (RAN, SKIP, PASS) (HP-4)")
     hasil = []
     for ln in baris_list:
         m = rx.search(ln)
@@ -451,19 +468,51 @@ def check_battery(battery_data, log_text, tree_sha):
         # HP-2: baris ringkasan terstruktur GATE= (bukan exit code).
         # M-2 fix4: nama di GATE=<nama> dicocokkan dengan nama suite,
         # dan yang dibaca adalah GATE run terakhir (bukan yang pertama).
+        # M-1 fix5: GATE ganda KONTRADIktif dalam run terakhir ditolak
+        # ambigu (HP-4, cermin ringkasan kontradiktif N-M-1) — dulu
+        # gate[-1] terakhir-menang sehingga baris basi LOLOS=1 sesudah
+        # LOLOS=0 membalik gagal jadi lolos. Duplikat identik tetap
+        # lolos (tidak menyembunyikan apa pun). BREAKING: log
+        # kontradiktif yang dulu lolos kini gagal.
+        # CATATAN fix5: baris GATE suite SENDIRI yang malformed
+        # (LOLOS di luar tepat 0/1 — mis. 2, true, 01 — atau bentuk
+        # lain yang menyimpang) GAGAL sebagai malformed, tidak
+        # diabaikan: dulu baris seperti itu tidak cocok regex mana
+        # pun sehingga LOLOS=2 di samping LOLOS=1 lolos diam-diam,
+        # dan LOLOS=2 sendirian dilaporkan menyesatkan sebagai
+        # "tidak memuat baris GATE". GATE suite lain yang malformed
+        # tetap bukan urusan suite ini.
         gate = [ln.strip() for ln in run_akhir
                 if re.match(r"^\s*GATE=" + re.escape(nama) +
                             r"\s+LOLOS=[01]\s*$", ln.strip())]
+        gate_malformed = [
+            ln.strip() for ln in run_akhir
+            if re.match(r"^\s*GATE=" + re.escape(nama) + r"(?:\s|$)",
+                        ln.strip())
+            and ln.strip() not in gate]
         gate_lain = [ln.strip() for ln in run_akhir
                      if re.match(r"^\s*GATE=\S+\s+LOLOS=[01]\s*$", ln.strip())
                      and ln.strip() not in gate]
-        if not gate:
+        if gate_malformed:
+            _catat(f"baterai-gate:{nama}", False,
+                   "baris GATE suite sendiri malformed: "
+                   + "; ".join(gate_malformed)
+                   + f" — bentuk wajib GATE={nama} LOLOS=<0/1> "
+                   "(HP-2: nilai di luar 0/1 tidak diabaikan)")
+            semua_ok = False
+        elif not gate:
             _catat(f"baterai-gate:{nama}", False,
                    ("run terakhir blok tidak memuat baris "
                     f"GATE={nama} LOLOS=<0/1> (HP-2: exit code saja tidak "
                     "cukup)" if not gate_lain else
                     "run terakhir blok memuat GATE suite lain, bukan "
                     f"GATE={nama}: {gate_lain[0]}"))
+            semua_ok = False
+        elif len({g.rsplit("LOLOS=", 1)[1] for g in gate}) > 1:
+            _catat(f"baterai-gate:{nama}", False,
+                   "GATE ganda kontradiktif di run terakhir: "
+                   + " vs ".join(gate)
+                   + " (HP-4: nilai ambigu, bukan baris terakhir)")
             semua_ok = False
         elif gate[-1].endswith("LOLOS=0"):
             _catat(f"baterai-gate:{nama}", False,
@@ -484,16 +533,27 @@ def check_battery(battery_data, log_text, tree_sha):
         # status bersih" di contoh dokumen) menjadi dict satu kunci
         # — isinya tetap invarian tertulis, dan contoh dokumen harus
         # lolos apa adanya (vektor N-D-1 fix2). Butir bool/angka/
-        # null/kosong tetap ditolak.
+        # null/kosong tetap ditolak. CATATAN fix5: butir dict harus
+        # memuat nilai string tak-kosong di SEMUA kuncinya —
+        # {"foo": None} dulu lolos hanya karena dict-nya tak-kosong,
+        # padahal tidak ada invarian tertulis di dalamnya.
+        # Format dict TEKS-SAJA ini DISENGAJA, bukan kelonggaran:
+        # invarian adalah pernyataan tertulis, jadi kunci DAN nilai
+        # butir dict wajib string tak-kosong — angka/bool/null di
+        # posisi mana pun bukan invarian tertulis dan TIDAK
+        # dikonversi lewat str() agar lolos.
         _inv = suite["invarian"]
         _inv_ok = (isinstance(_inv, str) and bool(_inv.strip())) or (
             isinstance(_inv, list) and bool(_inv) and all(
                 (isinstance(x, str) and x.strip())
-                or (isinstance(x, dict) and bool(x)) for x in _inv))
+                or (isinstance(x, dict) and bool(x) and all(
+                    isinstance(k, str) and k.strip()
+                    and isinstance(v, str) and v.strip()
+                    for k, v in x.items())) for x in _inv))
         if not _inv_ok:
             _catat(f"baterai-invarian:{nama}", False,
                    "invarian eksternal kosong/bukan string atau daftar "
-                   "string (HP-5: tautologi)")
+                   "string/dict teks-saja (HP-5: tautologi)")
             semua_ok = False
         else:
             _catat(f"baterai-invarian:{nama}", True,
@@ -528,6 +588,19 @@ def check_battery(battery_data, log_text, tree_sha):
                 if not canary:
                     _catat(nama_cek, False,
                            f"hasil canary negatif {cn} tidak tercatat")
+                    semua_ok = False
+                elif len({c.rsplit("HASIL=", 1)[1].strip()
+                          for c in canary}) > 1:
+                    # M-1 fix5: HASIL ganda kontradiktif per nama
+                    # ditolak ambigu (HP-4) — dulu canary[-1]
+                    # terakhir-menang: GAGAL lalu LOLOS gagal, tetapi
+                    # LOLOS lalu GAGAL lolos (lubang nyata). Duplikat
+                    # identik tetap lolos.
+                    _catat(nama_cek, False,
+                           f"CANARY_NEGATIF={cn} ganda kontradiktif di "
+                           "run terakhir: " + " vs ".join(canary)
+                           + " (HP-4: nilai ambigu, bukan baris "
+                           "terakhir)")
                     semua_ok = False
                 elif canary[-1].endswith("HASIL=LOLOS"):
                     # D-7 fix4: pesan lama ("seluruh baterai exit 2
@@ -1056,27 +1129,37 @@ def self_test():
                   "GATE=golden LOLOS=1\n"
                   "CANARY_NEGATIF=fix1 HASIL=GAGAL\n")
     assert check_battery(_bat_skip3, _log_skip3, "9f8eabc")["ok"] is True
+    # D-6 fix5: struktur grup tidak sah -> ValueError berpesan
+    # "struktur summary_regex tidak sah", bukan None (yang dulu
+    # dilaporkan pemanggil sebagai tidak-cocok).
+    def _struktur_gagal(pola, baris):
+        try:
+            _ambil_ran_skip_pass(pola, baris)
+        except ValueError as exc:
+            assert "struktur summary_regex tidak sah" in str(exc), exc
+            return
+        raise AssertionError(f"struktur harus ditolak: {pola}")
     # N-C-4 fix3: grup bernama tunggal bukan RAN ditolak; kontrol RAN
     # bernama dan posisional tunggal tetap (177, 0, 177).
-    assert _ambil_ran_skip_pass("OK \\((?P<X>\\d+) pemeriksaan",
-                                ["OK (177 pemeriksaan"]) is None
-    assert _ambil_ran_skip_pass("OK \\((?P<SKIP>\\d+) pemeriksaan",
-                                ["OK (177 pemeriksaan"]) is None
+    _struktur_gagal("OK \\((?P<X>\\d+) pemeriksaan",
+                    ["OK (177 pemeriksaan"])
+    _struktur_gagal("OK \\((?P<SKIP>\\d+) pemeriksaan",
+                    ["OK (177 pemeriksaan"])
     assert _ambil_ran_skip_pass("OK \\((?P<RAN>\\d+) pemeriksaan",
                                 ["OK (177 pemeriksaan"]) == (177, 0, 177)
     assert _ambil_ran_skip_pass("OK \\((\\d+) pemeriksaan",
                                 ["OK (177 pemeriksaan"]) == (177, 0, 177)
-    # M-3 fix4: grup bernama tak lengkap / campuran ditolak (None) —
+    # M-3 fix4: grup bernama tak lengkap / campuran ditolak —
     # dulu FAIL dibaca posisional sebagai SKIP.
-    assert _ambil_ran_skip_pass(
+    _struktur_gagal(
         r"RAN=(?P<RAN>\d+) FAIL=(?P<FAIL>\d+) SKIP=(?P<SKIP>\d+)",
-        ["RAN=7 FAIL=0 SKIP=1"]) is None
-    assert _ambil_ran_skip_pass(
+        ["RAN=7 FAIL=0 SKIP=1"])
+    _struktur_gagal(
         r"RAN=(?P<RAN>\d+) SKIP=(?P<SKIP>\d+)",
-        ["RAN=7 SKIP=1"]) is None  # 2 grup bernama -> tolak
-    assert _ambil_ran_skip_pass(
+        ["RAN=7 SKIP=1"])  # 2 grup bernama -> tolak
+    _struktur_gagal(
         r"RAN=(?P<RAN>\d+) SKIP=(\d+) PASS=(\d+)",
-        ["RAN=7 SKIP=0 PASS=7"]) is None  # campuran -> tolak
+        ["RAN=7 SKIP=0 PASS=7"])  # campuran -> tolak
     # Kontrol non-regresi fix3: 3 grup bernama urutan acak tetap jalan;
     # 3 posisional tetap jalan; 2 posisional tetap ditolak.
     assert _ambil_ran_skip_pass(
@@ -1085,14 +1168,115 @@ def self_test():
     assert _ambil_ran_skip_pass(
         r"RAN=(\d+) SKIP=(\d+) PASS=(\d+)",
         ["RAN=7 SKIP=1 PASS=6"]) == (7, 1, 6)
-    assert _ambil_ran_skip_pass(
-        r"RAN=(\d+) SKIP=(\d+)", ["RAN=7 SKIP=1"]) is None
+    _struktur_gagal(r"RAN=(\d+) SKIP=(\d+)", ["RAN=7 SKIP=1"])
     # N-M-3 fix4-a2: grup posisional keempat (FAIL) DITOLAK — dulu
     # dibuang diam-diam dan (7, 0, 7) dikembalikan tanpa FAIL pernah
     # sampai ke pemeriksaan persamaan.
-    assert _ambil_ran_skip_pass(
+    _struktur_gagal(
         r"RAN=(\d+) SKIP=(\d+) PASS=(\d+) FAIL=(\d+)",
-        ["RAN=7 SKIP=0 PASS=7 FAIL=7"]) is None
+        ["RAN=7 SKIP=0 PASS=7 FAIL=7"])
+    # D-6 fix5: pesan struktur vs tidak-cocok dibedakan di
+    # check_battery — grup {RAN, FAIL} -> detail struktur; regex sah
+    # tanpa baris cocok -> detail tidak-cocok (bukan struktur).
+    _c = _bat_gagal(_bat_log_ok, yaml_text=_bat_yaml.replace(
+        "'RAN=(\\d+) SKIP=(\\d+) PASS=(\\d+)'",
+        "'RAN=(?P<RAN>\\d+) FAIL=(?P<FAIL>\\d+)'"))
+    assert "struktur summary_regex tidak sah" in \
+        _c["baterai-hitungan:golden"]["detail"], _c
+    _c = _bat_gagal(_bat_log_ok.replace("RAN=7", "JALAN=7"))
+    assert "tidak cocok dengan baris mana pun" in \
+        _c["baterai-hitungan:golden"]["detail"], _c
+    assert "struktur" not in _c["baterai-hitungan:golden"]["detail"], _c
+    # EGM fix5: sintaks summary_regex tidak sah (re.error) HARUS
+    # ValueError berpesan struktur yang sama — bukan pesan lain dan
+    # bukan dilaporkan sebagai tidak-cocok di check_battery.
+    _struktur_gagal(r"RAN=(\d+", ["RAN=7"])
+    _struktur_gagal(r"RAN=(*\d+)", ["RAN=7"])
+    _bat_rx = yaml_lite.load(_bat_yaml)
+    _bat_rx["suites"][0]["summary_regex"] = r"RAN=(\d+"
+    _r_rx = check_battery(_bat_rx, _bat_log_ok, "9f8eabc")
+    assert _r_rx["ok"] is False, _r_rx
+    _d_rx = {c["name"]: c for c in _r_rx["checks"]}[
+        "baterai-hitungan:golden"]["detail"]
+    assert "struktur summary_regex tidak sah" in _d_rx, _r_rx
+    assert "sintaks regex tidak valid" in _d_rx, _r_rx
+    assert "tidak cocok dengan baris mana pun" not in _d_rx, _r_rx
+    # M-1 fix5: GATE ganda kontradiktif di run yang sama HARUS gagal
+    # ambigu kedua urutan — dulu terakhir-menang (0 lalu 1 lolos).
+    for _dup_gate in ("GATE=golden LOLOS=0\nGATE=golden LOLOS=1",
+                      "GATE=golden LOLOS=1\nGATE=golden LOLOS=0"):
+        _c = _bat_gagal(_bat_log_ok.replace("GATE=golden LOLOS=1",
+                                            _dup_gate))
+        assert _c["baterai-gate:golden"]["ok"] is False, _c
+        assert "kontradiktif" in _c["baterai-gate:golden"]["detail"], _c
+    # Kontrol M-1: duplikat GATE identik LOLOS=1 tetap lolos;
+    # duplikat LOLOS=0 gagal sebagai LOLOS=0, bukan ambigu.
+    assert check_battery(
+        yaml_lite.load(_bat_yaml),
+        _bat_log_ok.replace("GATE=golden LOLOS=1",
+                            "GATE=golden LOLOS=1\nGATE=golden LOLOS=1"),
+        "9f8eabc")["ok"] is True
+    _c = _bat_gagal(_bat_log_ok.replace(
+        "GATE=golden LOLOS=1", "GATE=golden LOLOS=0\nGATE=golden LOLOS=0"))
+    assert "LOLOS=0" in _c["baterai-gate:golden"]["detail"], _c
+    assert "kontradiktif" not in _c["baterai-gate:golden"]["detail"], _c
+    # CATATAN fix5: GATE suite sendiri bernilai di luar tepat 0/1
+    # HARUS gagal malformed — sendirian maupun di samping baris
+    # valid (dulu diabaikan: LOLOS=2 + LOLOS=1 lolos).
+    for _gate_buruk in ("GATE=golden LOLOS=2", "GATE=golden LOLOS=true",
+                        "GATE=golden LOLOS=01"):
+        for _log_gate in (
+                _bat_log_ok.replace("GATE=golden LOLOS=1", _gate_buruk),
+                _bat_log_ok.replace(
+                    "GATE=golden LOLOS=1",
+                    _gate_buruk + "\nGATE=golden LOLOS=1"),
+                _bat_log_ok.replace(
+                    "GATE=golden LOLOS=1",
+                    "GATE=golden LOLOS=1\n" + _gate_buruk)):
+            _c = _bat_gagal(_log_gate)
+            assert _c["baterai-gate:golden"]["ok"] is False, _c
+            assert "malformed" in _c["baterai-gate:golden"]["detail"], _c
+    # Kontrol CATATAN: GATE malformed milik suite LAIN (termasuk
+    # nama berawalan sama) bukan urusan suite ini.
+    assert check_battery(
+        yaml_lite.load(_bat_yaml),
+        _bat_log_ok + "GATE=lain LOLOS=2\nGATE=golden-extra LOLOS=true\n",
+        "9f8eabc")["ok"] is True
+    # M-1 fix5: CANARY ganda kontradiktif per nama HARUS gagal ambigu
+    # kedua urutan — dulu LOLOS lalu GAGAL lolos (lubang nyata).
+    for _dup_can in ("CANARY_NEGATIF=fix1 HASIL=GAGAL\n"
+                     "CANARY_NEGATIF=fix1 HASIL=LOLOS",
+                     "CANARY_NEGATIF=fix1 HASIL=LOLOS\n"
+                     "CANARY_NEGATIF=fix1 HASIL=GAGAL"):
+        _c = _bat_gagal(_bat_log_ok.replace(
+            "CANARY_NEGATIF=fix1 HASIL=GAGAL", _dup_can))
+        assert _c["baterai-canary:golden"]["ok"] is False, _c
+        assert "kontradiktif" in _c["baterai-canary:golden"]["detail"], _c
+    # Kontrol M-1: duplikat CANARY identik GAGAL tetap lolos.
+    assert check_battery(
+        yaml_lite.load(_bat_yaml),
+        _bat_log_ok.replace("CANARY_NEGATIF=fix1 HASIL=GAGAL",
+                            "CANARY_NEGATIF=fix1 HASIL=GAGAL\n"
+                            "CANARY_NEGATIF=fix1 HASIL=GAGAL"),
+        "9f8eabc")["ok"] is True
+    # CATATAN fix5: invarian butir dict {"foo": None} HARUS gagal —
+    # dulu lolos karena dict tak-kosong. Nilai kosong/angka juga
+    # gagal; kontrol dict bernilai string tak-kosong tetap lolos
+    # (bentuk hasil parse yaml_lite atas butir ber-": ").
+    # EGM fix5: format dict teks-saja DISENGAJA — kunci non-teks/
+    # kosong juga gagal, bukan hanya nilai.
+    for _inv_dict in ([{"foo": None}], [{"foo": ""}], [{"foo": 7}],
+                      [{"foo": "bar", "baz": None}], [{7: "bar"}],
+                      [{"": "bar"}], [{None: "bar"}]):
+        _bat_inv = yaml_lite.load(_bat_yaml)
+        _bat_inv["suites"][0]["invarian"] = _inv_dict
+        _r_inv = check_battery(_bat_inv, _bat_log_ok, "9f8eabc")
+        assert _r_inv["ok"] is False, _r_inv
+        assert {c["name"]: c for c in _r_inv["checks"]}[
+            "baterai-invarian:golden"]["ok"] is False, _r_inv
+    _bat_inv = yaml_lite.load(_bat_yaml)
+    _bat_inv["suites"][0]["invarian"] = [{"foo": "bar"}]
+    assert check_battery(_bat_inv, _bat_log_ok, "9f8eabc")["ok"] is True
     print("self-test: OK (preflight: aritmetika + hash + total/skip + peta + injection kuat/lemah)")
     return 0
 

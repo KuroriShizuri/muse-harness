@@ -273,7 +273,7 @@ def self_test():
     checks = []
 
     def check(nama, cond, detail=None):
-        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # EGM-B2-3 fix4-b3: raise eksplisit, bukan assert —
         # assert dibuang python -O dan self-test hijau tanpa
         # menguji (hijau palsu). Semua vektor lewat check().
         if not cond:
@@ -353,6 +353,19 @@ def self_test():
             except ValueError:
                 check(f"double varian penanda {_var!r} -> ValueError",
                       True)
+        # CATATAN fix5: _memuat_penanda claim = salinan ketiga;
+        # kunci kesetaraan dengan build_packet atas daftar varian
+        # (termasuk di luar kelas ternormalisasi: NBSP, homoglyph,
+        # kurung CJK, underscore, en-dash — keduanya harus sepakat).
+        import build_packet as _bp
+        for _var in ("[DARI-RINGKASAN]", "[dari-ringkasan]",
+                     "[DARI-\u200bRINGKASAN]", "\uff3bDARI-RINGKASAN\uff3d",
+                     "[DARI\u00a0RINGKASAN]", "[DARI_RINGKASAN]",
+                     "[DARI\u2013RINGKASAN]", "\u3010DARI-RINGKASAN\u3011",
+                     "[D\u0410RI-RINGK\u0410S\u0410N]",
+                     "teks biasa", "", None):
+            check(f"paritas penanda claim/build_packet {_var!r}",
+                  _memuat_penanda(_var) == _bp._memuat_penanda(_var or ""))
         # _tree_sha: berubah bila isi pohon berubah; stabil bila sama.
         t1 = _tree_sha(str(tree))
         (tree / "a.txt").write_text("isi a berubah\n", encoding="utf-8")

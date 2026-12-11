@@ -87,7 +87,7 @@ distilasi awal — D-7 fix1):
 3. `runs/runs.jsonl` tetap 2 baris.
 4. `run_judge.py --self-test` lolos — expect ditulis `"257"` (angka
    TERUKUR fix4 — self-test bertambah karena konversi assert→check
-   M-13; fix2 menulis 177, fix1 174, distilasi 134, Opus menulis
+   EGM-B2-3; fix2 menulis 177, fix1 174, distilasi 134, Opus menulis
    117 — era v1.3, stale).
    Invarian memakai angka terukur dan harus diperbarui tiap kali
    self-test run_judge bertambah.

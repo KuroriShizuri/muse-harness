@@ -2226,7 +2226,7 @@ def self_test():
     checks = []
 
     def check(name, cond, detail=None):
-        # EGM-B2-3/M-13 fix4-b3: raise eksplisit, bukan assert —
+        # EGM-B2-3 fix4-b3: raise eksplisit, bukan assert —
         # assert dibuang python -O dan self-test hijau tanpa
         # menguji (hijau palsu). Semua vektor lewat check().
         if not cond:
@@ -3203,7 +3203,7 @@ def self_test():
               and not log54c.exists())
 
         # F-3 + F-5 (v1.4 fix12c): pindai isi paket + jalur crash bersih.
-        # (Dulu assert telanjang demi hitungan 177; M-13/EGM-B2-3
+        # (Dulu assert telanjang demi hitungan 177; EGM-B2-3
         # fix4-b3 mengubahnya ke check() dan expect dinaikkan.)
         import io as _io, contextlib as _ctx
         spec_inj = {"title": "PAKET UJI run_judge (injection)",
@@ -3344,7 +3344,7 @@ def self_test():
         # T-83 (v1.4 fix19): KeyError dari bug harness (mock) -> exit 3
         # stage=harness-bug, traceback ke stderr, tanpa menulis baris log baru.
         # (Dulu assert telanjang demi hitungan 177; diubah ke
-        # check() di M-13/EGM-B2-3 fix4-b3.)
+        # check() di EGM-B2-3 fix4-b3.)
         _run_flow_asli = globals()["run_flow"]
 
         def _run_flow_keyerror(*a, **k):
@@ -3374,7 +3374,7 @@ def self_test():
         # entri bukan-dict, rubric int, seed 7.0, sources string) ->
         # jalan sampai menunggu-verdict dengan paket terbangun. Vektor
         # ini dulu assert telanjang demi hitungan 177; diubah ke
-        # check() di M-13/EGM-B2-3 fix4-b3. M-1 fix24a (EGM
+        # check() di EGM-B2-3 fix4-b3. M-1 fix24a (EGM
         # merge-level fix23): seed int di
         # luar i64 (2**63, -2**63-1) juga ditolak; batas i64 tetap
         # diterima.
@@ -3391,7 +3391,7 @@ def self_test():
             ({"title": "T", "evidence": None}, "evidence bukan daftar"),
             ({"title": "T", "context": 123}, "nilai bukan daftar/string"),
             ({"title": "T", "context": None}, "nilai bukan daftar/string"),
-            ({"title": "T", "battery": 123}, "nilai bukan daftar/string"),
+            ({"title": "T", "battery": 123}, "battery harus daftar string"),
             ({"title": "T", "open_items": 123}, "nilai bukan daftar/string"),
             ({"title": "T", "questions": 123}, "nilai bukan daftar/string"),
             ({"title": "T", "battery_file": 123}, "No such file"),
@@ -3589,7 +3589,7 @@ def self_test():
         # (kesempatan ulang), BUKAN m-output langsung. Sidecar
         # dibersihkan saat gema sukses.
         # (Dulu assert telanjang demi hitungan 177 yang dipatok
-        # invariants.yaml; putusan M-13/EGM-B2-3 fix4-b3: semua
+        # invariants.yaml; putusan EGM-B2-3 fix4-b3: semua
         # vektor check() dan expect invarian dinaikkan.)
         code, _s = run_flow(str(_spec_s), pf_good, "kiro-web", "Opus 5.5",
                             "UJI", "vX", _pkt_s, [_v_salah], [], 1,
