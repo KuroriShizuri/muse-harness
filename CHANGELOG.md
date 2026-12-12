@@ -2,6 +2,21 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul konflik bukti/klausul setara di slim tier
+
+Kepala slim tier: "dua klausul umum bertentangan tanpa
+spesifik/pengecualian=KONFLIK wajib jangan putuskan" diganti
+"bukti/klausul umum setara bertentangan tanpa spesifik
+bernama/pengecualian=KONFLIK wajib jangan putuskan" (440→457
+karakter); kalimat spesifik bernama/pengecualian eksplisit
+mengalahkan umum tetap. Bukti: set kausal-bias 16 kasus, 6 lengan,
+192 penilaian, semua lengan escape blocker 0/16, muse-hemat 31/32
+(konflik dua studi setara jadi PEMBLOKIR); kandidat v1 ringkas
+ditolak EGM blind (penentu kabur); kandidat v2 regresi 32/32
+konflik 12/12 escape blocker 0/12 vs live 28/32 konflik 8/12 pada
+ulangan yang sama, kontrol aman utuh. Detail di
+`references/judge-slim-tier.md`.
+
 ## 2026-12-12 — klausul penentu spesifik-vs-umum di slim tier
 
 Kepala slim tier: "konflik setara abstain" diganti klausul v3
