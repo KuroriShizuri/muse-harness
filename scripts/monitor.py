@@ -24,7 +24,7 @@ Tiga hal, semuanya membaca runs/runs.jsonl (tidak pernah mengubahnya):
    skor = 100 - 25*pemblokir - 10*dokumen - 3*minor, dibatasi 0..100.
    Skor rata-rata per bulan (YYYY-MM) + delta vs bulan sebelumnya
    (naik/turun). Rumus ini TIDAK PERNAH menentukan verdict — aturan
-   "0 pemblokir = VALID" tetap menjadi gerbang (ResearchRubrics rec b:
+   "0 pemblokir = VALID" tetap menjadi gerbang (pola kriteria biner rec b:
    skor rata-rata menyembunyikan satu pemblokir). Run log lama tanpa
    severity_counts (sebelum v1.3) tidak punya skor — dicatat "tanpa
    rincian keparahan" dan tidak masuk tren (bukan ditebak).

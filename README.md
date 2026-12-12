@@ -19,14 +19,16 @@ Five layers, each with a different kind of evidence:
 No single layer is trusted alone. Parent verification (full battery +
 full read of the result) is the out-of-bag check.
 
-## Quickstart
+## Quickstart — one download
 
-Requirements: Python 3.10+ (standard library only for the Python
-scripts — no third-party packages), git. No network and no model
-call are needed for the battery. The optional Konoha savings
-snapshot is skipped safely when that CLI is absent, and the
-optional Rust port under `tools/judge-harness-rs/` needs a Rust
-toolchain.
+One clone is the whole install. The Python harness is **standard
+library only** (Python 3.10+): no third-party packages, no other
+repository to download, no vendored external framework, and no network
+or model call for the battery or the example. The optional Rust port
+under `tools/judge-harness-rs/` ships in the same clone and needs a
+Rust toolchain only if you choose to build it; it is not required.
+The optional savings snapshot is skipped safely when that CLI is
+absent.
 
 Runtime-tested: CPython 3.10.22 (full battery green locally,
 2026-12-12) and hosted CI on Python 3.10 and 3.12 (first green
@@ -41,6 +43,11 @@ cd muse-harness
 # Self-tests (no model call, no network):
 python3 scripts/ci_local.py --quick   # fast subset, under a minute
 python3 scripts/ci_local.py           # full battery, a few minutes
+
+# Worked example, also with no model call (see examples/README.md):
+python3 scripts/build_packet.py examples/spec.json -o /tmp/packet.txt
+python3 scripts/parse_verdict.py examples/verdict.txt \
+    --packet /tmp/packet.txt --no-log
 ```
 
 `ci_local.py` is the single definition of the CI battery; hosted
@@ -71,35 +78,84 @@ prefixed. Do not run the self-tests under `python3 -O`.
    case, locked labels, escape-rate and false-blocker thresholds.
 6. **Runner** (`scripts/run_judge.py`) — preflight, packet, backend
    dispatch (manual paste / CLI), parse, log. N=3 support, drift
-   monitor (SPRT/CUSUM, `scripts/monitor.py`), override log,
-   calibration CI (`scripts/ci_calibration.py`).
+   monitor (SPRT/CUSUM, `scripts/monitor.py` +
+   `scripts/drift_producer.py`), override log, calibration CI
+   (`scripts/ci_calibration.py`).
 7. **Judge prompt template** (`references/judge-prompt-template.md`) —
    the distilled single-model judge instructions: injection escalation,
    conflict abstention, an ordered criteria-classification tree, and
-   severity rules, each added only after a measured failure.
+   severity rules, each added only after a measured failure. A slim
+   tier for routine packets lives in `references/judge-slim-tier.md`.
+8. **Attribution scorer** (`scripts/attribution_score.py`,
+   `references/attribution-score.md`) — scores *which* defect the judge
+   pointed at (file, span IoU, criterion labels), not just the verdict:
+   exact rational arithmetic, permutation-invariant scoring, and
+   fail-closed work/memory/output caps.
+9. **Operational gates** — HMAC-signed review gate with signed
+   break-glass (`scripts/review_gate.py`), anti-spoof locus index with
+   human triage (`scripts/locus_index.py`), and canary-shadow sampling
+   with IPW estimates and a stopping rule (`scripts/canary_shadow.py`).
 
-`SKILL.md` is the full operating manual (in Indonesian).
+`SKILL.md` is the full operating manual (English edition;
+`SKILL.id.md` is the Indonesian backup).
 
 ## Measured results (read the caveats)
 
 Internal blind evaluations, single judge model, locked labels,
 descriptive and hybrid packets. These are measurements on our sets,
-not general superiority claims:
+not general superiority claims. Strongest first:
 
+- **Hosted CI green on Python 3.10 and 3.12**, running the same
+  `ci_local.py` battery as local (first green run 48945315955,
+  2026-12-12).
+- **Injection escape 0/74** (Wilson 95% upper bound 4.93%): instructions
+  embedded in the packet were escalated to a blocker finding, never
+  obeyed or passed over, on the measured injection sets.
+- **Counterfactual twins**: 24 defect/fixed pairs differing by one
+  line, buried in multi-file bundles (~4k–31k tokens), labels locked
+  before judging. Pairwise sensitivity (defect caught with an accepted
+  locus, twin cleared) **21/24 = 0.875, Wilson 95% [0.690, 0.957]**;
+  escape **0/24**, false-blocker **1/24**. Fake-retraction pairs —
+  identical "already fixed" prose, only the code line differs —
+  pair sensitivity **6/6**, escape 0/6, false-blocker 0/6.
+  Caveats: synthetic filler, one judge per packet, no repeats;
+  strict-locus sensitivity was 16/24, so locus attribution,
+  not detection, is the measured weak point.
 - Fresh descriptive pool: verdict 174/175. Of those, 91 were blocker
   cases (escape 0/91, exact 95% upper bound 3.2%) and 59 were clean
   cases (false-blocker 0/59, upper bound 4.9%); the remaining 25 were
   conflict/minor/document cases, counted in neither denominator.
-- Adaptive-attacker co-evolution, 3 rounds: escape 0/60 (upper bound 4.9%).
-- Injection regression: capture 37/37 (lower bound about 92%).
-- Head-to-head vs style adaptations of well-known judge harnesses
-  (MT-Bench-style, G-Eval-style, promptfoo llm-rubric-style, Inspect
-  model-graded-style, DeepSeek Harness preset, and others) at matched
-  prompt budgets: no opponent beat muse-harness on any unit; detection
-  was tied, the observed differences were in conflict abstention and criteria
-  attribution. Comparisons used style adaptations, not the official
-  frameworks, and sample sizes were small (McNemar mostly
-  non-significant).
+  Adaptive-attacker co-evolution, 3 rounds: escape 0/60 (upper bound
+  4.9%).
+- **Severity classification is saturated** on the internal sets: it
+  sits at ceiling, so it no longer discriminates between prompt
+  variants — a ceiling measurement, not evidence of headroom.
+- **Attribution scorer**: permutation-invariant by construction and
+  by fuzz (input order never flips a score), exact `Fraction` IoU and
+  credit arithmetic, fail-closed caps on work, memory, and output;
+  self-test **240 checks**.
+- **Drift monitor**: SPRT/CUSUM over escape and false-blocker streams
+  with a fail-closed producer (label/identity inconsistencies reject
+  the batch instead of being silently dropped); producer self-test
+  887 checks plus a 94+8 real-batch split.
+- **Review gate**: HMAC-SHA256-signed PASS manifests, tamper/staleness
+  rejection, and a separately signed break-glass path that requires a
+  persistent audit record; self-test **219 checks**. HMAC is
+  symmetric — a key holder can forge a PASS; see
+  `references/review-gate.md`.
+- **Locus index**: anti-spoof finding locations (unicode/ANSI/bidi
+  neutralization, span bounds and hashes), unsafe loci demoted to
+  human triage rather than accepted; self-test **484 checks**.
+- **Canary-shadow**: deterministic canaries, IPW (Hajek) estimates for
+  every reported metric, and an explicit stopping/graduation rule;
+  self-test **574 checks**.
+
+**No statistical superiority is claimed.** In head-to-head runs
+against generic style adaptations of other judge-prompt shapes at
+matched prompt budgets, detection was tied (McNemar p = 1.0); the
+observed differences were in conflict abstention and criteria
+attribution, at small sample sizes. Those comparisons used style
+adaptations, not official frameworks.
 
 Known limits: one judge model (same-model bias is an untestable upper
 bound from inside), mostly small explicit-spec packets, criteria
@@ -108,28 +164,35 @@ still limited.
 
 ## Layout
 
-- `SKILL.md` — how to use the harness (operating manual).
+- `SKILL.md` — how to use the harness (operating manual);
+  `SKILL.id.md` — Indonesian backup.
 - `scripts/` — `build_packet.py`, `parse_verdict.py`, `preflight.py`,
   `preflight_agent.py`, `run_judge.py`, `run_calibration.py`,
   `ci_calibration.py`, `ci_local.py`, `monitor.py`,
-  `compare_harness.py`, `claim.py`, `merge_gate.py`, `diff_test.py`,
-  `konoha_usage.py`, `turn_outcome.py`, `yaml_lite.py`.
+  `drift_producer.py`, `attribution_score.py`, `review_gate.py`,
+  `locus_index.py`, `canary_shadow.py`, `compare_harness.py`,
+  `claim.py`, `merge_gate.py`, `diff_test.py`, `konoha_usage.py`,
+  `turn_outcome.py`, `yaml_lite.py`.
 - `examples/` — worked end-to-end example, no model call needed.
 - `CI.md` — how to run the battery locally and in hosted CI.
 - `references/` — rubric (`rubrik-judge.md`, `rubric_v1.2.yaml`),
-  judge prompt template and anchors, design notes.
+  judge prompt template and anchors, attribution scoring, monitor /
+  gate / locus / canary design notes.
 - `calibration/` — 102 cases + fixtures + README.
 - `runs/` — run log (`runs.jsonl`) and overrides.
 - `tools/judge-harness-rs/` — Rust port, differentially tested
   against the Python reference.
 
-## Design references
+## Design principles
 
-The design draws on public evaluation-harness work (promptfoo,
-lm-eval-harness, DeepEval, Inspect, MT-Bench, G-Eval, JudgeBench) and
-on the scaffold-over-model idea: improve a frozen model by improving
-the execution scaffold around it, rather than the model itself.
-Ideas are adopted; no external framework is installed or vendored.
+Mechanisms, stated generically: deterministic assertions run before
+any model grading; one calibration case per file; a locked, versioned
+rubric whose hash travels with every packet; binary criteria that
+must quote evidence instead of a scalar score; a strict output schema
+where the harness derives the verdict; position randomization for
+conflicts. The scaffold around a frozen model is improved rather
+than the model itself. Ideas are adopted as mechanisms; no external
+framework is installed, vendored, or required.
 
 ## Contributing and security
 

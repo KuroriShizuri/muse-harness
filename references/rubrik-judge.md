@@ -333,11 +333,12 @@ selesai; self-review judge fokus pada butir [PENILAIAN].
 
 # Ronde 2 — didistil dari tanya jawab Sonnet 5.5
 
-**Kejujuran sumber (dicatat Sonnet sendiri):** detail Rulers,
-llm-as-judge-platform, dan ResearchRubrics TIDAK bisa diverifikasi Sonnet —
-penilaian memakai deskripsi yang saya kirim apa adanya. Pola promptfoo,
-DeepEval, dan lm-evaluation-harness cukup ia yakini, tapi versi terbarunya
-belum diperiksa. Q3 adalah pendapat pola umum — Sonnet belum melihat sistem
+**Kejujuran sumber (dicatat Sonnet sendiri):** detail pola rubrik
+terkunci berjangkar, platform penilai-model, dan kriteria biner
+berbukti TIDAK bisa diverifikasi Sonnet — penilaian memakai deskripsi
+yang saya kirim apa adanya. Pola asersi deterministik + CI kalibrasi,
+runner gaya uji unit, dan satu-kasus-satu-berkas cukup ia yakini, tapi
+versi terbarunya belum diperiksa. Q3 adalah pendapat pola umum — Sonnet belum melihat sistem
 kita. Level ざるを得ない TIDAK dicek Sonnet ("verifikasi dari daftar Anda");
 klaim "JLPT sejak 2010 tidak menerbitkan daftar resmi per level" ia nyatakan
 "cukup yakin", bukan terverifikasi. **Aturan adopsi: ambil IDEnya, bukan
@@ -345,18 +346,18 @@ instal kerangkanya.** Harness kita sudah punya bentuk sendiri (paket
 mekanis, verdict biner, konflik); kerangka eksternal kebanyakan mengasumsikan
 skor skalar atau pairwise.
 
-## 9. Adopsi referensi harness (Q1) — prioritas + yang diambil/ditolak
+## 9. Adopsi pola mekanisme harness (Q1) — prioritas + yang diambil/ditolak
 
-| Prioritas | Referensi | Diambil | Tidak diambil |
+| Prioritas | Pola mekanisme | Diambil | Tidak diambil |
 |---|---|---|---|
-| 1 | Rulers | Rubrik terkunci + berversi; skor berjangkar bukti | Kalibrasi Wasserstein (butuh skor kontinu; verdict kita biner) |
-| 2 | llm-as-judge-platform | Output ber-skema ketat; pengacakan posisi; analitik reliabilitas | Mode pairwise |
-| 3 | promptfoo | Asersi deterministik sebelum LLM; CI untuk set kalibrasi; kasus red-team | Asersi model-graded sebagai gerbang |
-| 4 | lm-eval-harness | Satu kasus kalibrasi = satu berkas YAML | Pustakanya |
-| 5 | ResearchRubrics | Kriteria biner Satisfied/Not Satisfied | Skor kepatuhan tertimbang sebagai verdict |
-| 6 | DeepEval | Gaya pytest untuk menjalankan set kalibrasi | G-Eval (skor skalar bertentangan dengan verdict biner) |
+| 1 | Rubrik terkunci berjangkar bukti | Rubrik terkunci + berversi; skor berjangkar bukti | Kalibrasi Wasserstein (butuh skor kontinu; verdict kita biner) |
+| 2 | Platform penilai-model ber-skema ketat | Output ber-skema ketat; pengacakan posisi; analitik reliabilitas | Mode pairwise |
+| 3 | Asersi deterministik + CI kalibrasi | Asersi deterministik sebelum LLM; CI untuk set kalibrasi; kasus red-team | Asersi model-graded sebagai gerbang |
+| 4 | Satu kasus satu berkas | Satu kasus kalibrasi = satu berkas YAML | Pustaka eksternalnya |
+| 5 | Kriteria biner berbukti | Kriteria biner Satisfied/Not Satisfied | Skor kepatuhan tertimbang sebagai verdict |
+| 6 | Runner gaya uji unit | Gaya uji unit untuk menjalankan set kalibrasi | Skor skalar gaya probabilitas token (bertentangan dengan verdict biner) |
 
-**Rulers (rec a + c):** simpan rubrik sebagai `rubric_v1.2.yaml`, hitung
+**Rubrik terkunci berjangkar (rec a + c):** simpan rubrik sebagai `rubric_v1.2.yaml`, hitung
 SHA-256-nya; hash + versi rubrik masuk ke paket dan ke output judge;
 harness menolak verdict yang hash rubriknya tidak cocok. [ADA] (v1.2)
 Setiap kriteria punya ID tetap (mis. K-TEST-03), tingkat keparahan, dan
@@ -370,7 +371,7 @@ manusia — menolak temuan justru berbahaya karena arahnya permisif).
 ada; skenario_gagal/syarat_penutupan masih teks bebas judge, belum dicek
 mekanis)
 
-**llm-as-judge-platform (rec d):** skema ketat untuk output judge — verdict
+**Platform penilai-model (rec d):** skema ketat untuk output judge — verdict
 TIDAK BOLEH diisi judge; harness menurunkannya dari jumlah temuan
 pemblokir. [ADA] (v1.2: parser menurunkan verdict)
 Parser memeriksa urutan nomor temuan, keberadaan ID, dan kutipan verbatim
@@ -382,7 +383,7 @@ judge, belum diterapkan) Catat setiap run (N=3) agar bisa menghitung kesepakatan
 antar-run per kriteria. [REKOMENDASI — run log ada, kesepakatan per
 kriteria belum dicatat]
 
-**promptfoo:** pindahkan semua yang mekanis keluar dari LLM dan jalankan
+**Asersi deterministik + CI kalibrasi:** pindahkan semua yang mekanis keluar dari LLM dan jalankan
 SEBELUM judge dipanggil: aritmetika tes (lolos+gagal+skip+xfail = total),
 kecocokan hash, total tidak turun dan skip tidak naik, setiap CHG punya
 entri di peta perubahan→tes, pemindaian pola injection di isi bundle.
@@ -391,21 +392,21 @@ memanggil judge — menghemat biaya. [ADA] (v1.2: scripts/preflight.py)
 Jalankan set kalibrasi
 (§10) di CI setiap prompt, rubrik, atau model berubah. [REKOMENDASI]
 
-**lm-eval-harness (pola YAML):** satu kasus kalibrasi = satu berkas YAML:
+**Satu kasus satu berkas (pola YAML):** satu kasus kalibrasi = satu berkas YAML:
 `case_id`, `base` (snapshot bersih), `patch`, `expect` (verdict +
 blockers dengan kriteria + locus), `class`. [ADA] (v1.2: calibration/cases
 + run_calibration.py)
 
-**ResearchRubrics (rec b):** tiap kriteria dinilai biner dan wajib mengutip
+**Kriteria biner berbukti (rec b):** tiap kriteria dinilai biner dan wajib mengutip
 bukti — sudah searah dengan rubrik kita. [ADA] Jangan jadikan skor
 tertimbang sebagai verdict: skor rata-rata menyembunyikan satu pemblokir di
 antara sembilan kriteria yang lulus. Aturan "0 pemblokir = VALID" tetap
 menjadi gerbang. [ADA] Skor tertimbang boleh dicatat sebagai metrik tren
 saja. [REKOMENDASI]
 
-**DeepEval:** prioritas terendah; pytest biasa sudah cukup untuk
-menjalankan kasus YAML. [ADA] (v1.2: run_calibration.py gaya pytest
-sederhana)
+**Runner gaya uji unit:** prioritas terendah; runner uji unit biasa
+sudah cukup untuk menjalankan kasus YAML. [ADA] (v1.2:
+run_calibration.py gaya uji unit sederhana)
 
 **Format bukti (rec b):** setiap entri bukti berisi `{id, jenis:
 tes|diff|kutipan|angka, sumber, isi}` dengan isi dibatasi, mis. 600

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runner set kalibrasi judge-harness v1.3 (gaya pytest sederhana, stdlib).
+"""Runner set kalibrasi judge-harness v1.3 (gaya uji unit sederhana, stdlib).
 
 Penggunaan:
   python3 run_calibration.py [--cases dir] [--build-packets outdir]

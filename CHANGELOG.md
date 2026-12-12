@@ -2,6 +2,30 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — scorer atribusi + README feats + sapu referensi eksternal
+
+`scripts/attribution_score.py` + `references/attribution-score.md`
+baru (stdlib saja): skor atribusi multi-defect — assignment bipartite
+eksak (IoU span `Fraction`, kredit label global, supresi
+precedence), permutasi input tidak membalik skor, cap fail-closed
+kerja/memori/keluaran; terdaftar di `SCRIPTS_SELF_TEST`
+ci_calibration, self-test 240 pemeriksaan. Klaim RSS bentuk tepat di
+batas cap memori opsi dilonggarkan ke <= ~225 MB. Seluruh repo disapu
+dari nama/tautan repo kompetitor dan sumber pola eksternal — diganti
+deskripsi generik mekanismenya (asersi deterministik + CI kalibrasi,
+satu kasus satu berkas, kriteria biner berbukti, lengan pembanding
+generik); angka benchmark yang dinyatakan hanya angka harness ini.
+README ditulis ulang bagian feats terukur dengan caveat jujur:
+hosted CI 3.10/3.12 hijau, injeksi escape 0/74 (Wilson atas 4,93%),
+counterfactual twins sensitivitas 21/24 Wilson [0,690; 0,957]
+escape 0/24 false-blocker 1/24 fake-retraction 6/6, severity jenuh
+di ceiling, atribusi/monitor SPRT-CUSUM/gate HMAC/locus/
+canary-shadow dengan angka self-testnya; superioritas statistik
+TIDAK diklaim (McNemar p=1,0 seri). Instalasi sekali download
+dinyatakan eksplisit: satu clone, stdlib saja, Python 3.10+, tanpa
+dependensi repo eksternal; quickstart + contoh terverifikasi dari
+clone bersih lokal.
+
 ## 2026-12-12 — producer drift/epoch + shadow replay SPRT/CUSUM
 
 `scripts/drift_producer.py` baru (Muse-only, stdlib): mengisi field

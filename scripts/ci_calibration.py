@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """CI set kalibrasi judge-harness v1.3.
 
-Dijalankan pada SETIAP perubahan prompt, rubrik, atau model (promptfoo rec:
-set kalibrasi di CI setiap prompt/rubrik/model berubah). Satu perintah,
+Dijalankan pada SETIAP perubahan prompt, rubrik, atau model (pola umum: set
+kalibrasi di CI setiap prompt/rubrik/model berubah). Satu perintah,
 exit non-zero bila ada yang gagal — tidak ada "lolos sebagian".
 
 Langkah:
   1. Self-test semua skrip harness di SCRIPTS_SELF_TEST (termasuk
-     review_gate, locus_index, canary_shadow).
+     review_gate, locus_index, canary_shadow,
+     attribution_score).
   2. Validasi skema seluruh kasus kalibrasi (run_calibration.load_cases).
   3. Bangun satu paket per kasus (run_calibration.build_case_packet).
   4. Preflight atas paket contoh: input preflight dibangun dari paket
@@ -43,7 +44,8 @@ SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "drift_producer",
                      "merge_gate", "claim", "preflight_agent",
                      "turn_outcome", "ci_local", "review_gate",
-                     "locus_index", "canary_shadow"]
+                     "locus_index", "canary_shadow",
+                     "attribution_score"]
 
 
 def _timeout_subtest():
