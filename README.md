@@ -22,8 +22,17 @@ full read of the result) is the out-of-bag check.
 ## Quickstart
 
 Requirements: Python 3.10+ (standard library only for the Python
-scripts), git. The optional Rust port under `tools/judge-harness-rs/`
-needs a Rust toolchain.
+scripts — no third-party packages), git. No network and no model
+call are needed for the battery. The optional Konoha savings
+snapshot is skipped safely when that CLI is absent, and the
+optional Rust port under `tools/judge-harness-rs/` needs a Rust
+toolchain.
+
+Runtime-tested: CPython 3.10.22 (full battery green locally,
+2026-12-12) and hosted CI on Python 3.10 and 3.12 (first green
+run 48945315955, 2026-12-12). Other Python versions are not
+runtime-tested for this tree. Some self-tests assume Unix
+(`time.tzset`); Windows is not runtime-tested.
 
 ```bash
 git clone https://github.com/KuroriShizuri/muse-harness.git
@@ -35,9 +44,7 @@ python3 scripts/ci_local.py           # full battery, a few minutes
 ```
 
 `ci_local.py` is the single definition of the CI battery; hosted
-CI, once enabled, runs the same command (see `CI.md`). No other
-tooling is required: the optional Konoha savings snapshot is
-skipped safely when that CLI is absent.
+CI runs the same command on Python 3.10 and 3.12 (see `CI.md`).
 
 Note: some self-tests spawn git subprocesses. If your global git config
 forces commit signing, run them with
@@ -108,7 +115,7 @@ still limited.
   `compare_harness.py`, `claim.py`, `merge_gate.py`, `diff_test.py`,
   `konoha_usage.py`, `turn_outcome.py`, `yaml_lite.py`.
 - `examples/` — worked end-to-end example, no model call needed.
-- `CI.md` — how to run the battery locally and enable hosted CI.
+- `CI.md` — how to run the battery locally and in hosted CI.
 - `references/` — rubric (`rubrik-judge.md`, `rubric_v1.2.yaml`),
   judge prompt template and anchors, design notes.
 - `calibration/` — 102 cases + fixtures + README.
