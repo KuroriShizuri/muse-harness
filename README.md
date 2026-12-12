@@ -1,8 +1,8 @@
 # muse-harness
 
-A judge harness for AI agents: a mechanical, auditable way to have one model
-validate another agent's work — with the verdict derived from findings, not
-from the judge's word.
+A judge harness for AI agents: a mechanical, auditable way to have one
+model validate another agent's work — with the verdict derived from
+findings, not from the judge's word.
 
 ## What it is
 
@@ -18,6 +18,29 @@ Five layers, each with a different kind of evidence:
 
 No single layer is trusted alone. Parent verification (full battery +
 full read of the result) is the out-of-bag check.
+
+## Quickstart
+
+Requirements: Python 3.10+ (standard library only for the Python
+scripts), git. The optional Rust port under `tools/judge-harness-rs/`
+needs a Rust toolchain.
+
+```bash
+git clone https://github.com/KuroriShizuri/muse-harness.git
+cd muse-harness
+
+# Self-tests (no model call, no network):
+python3 scripts/run_judge.py --self-test        # runner, 257 checks
+python3 scripts/ci_calibration.py --self-test   # calibration CI
+python3 scripts/monitor.py --self-test          # drift monitor, 119 checks
+python3 scripts/parse_verdict.py --help
+python3 scripts/preflight.py --help
+```
+
+Note: some self-tests spawn git subprocesses. If your global git config
+forces commit signing, run them with
+`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false`
+prefixed. Do not run the self-tests under `python3 -O`.
 
 ## How the judge works
 
@@ -35,47 +58,69 @@ full read of the result) is the out-of-bag check.
    and ignored when they disagree.
 4. **Locked rubric** (`references/rubric_v1.2.yaml`, SHA-256 in every
    packet). The judge must quote the hash; a mismatch rejects the verdict.
-5. **Calibration set** (`calibration/`, 17 cases in v1.2) — one defect
-   per patch, with escape-rate and false-blocker thresholds.
-6. **Runner** (`scripts/run_judge.py`, v1.3) — preflight, packet,
-   backend dispatch (Kiro web / manual / Antigravity CLI), parse, log.
-   N=3 support, verdict-rate monitor, override log, calibration CI.
+5. **Calibration set** (`calibration/`, 102 cases) — one defect per
+   case, locked labels, escape-rate and false-blocker thresholds.
+6. **Runner** (`scripts/run_judge.py`) — preflight, packet, backend
+   dispatch (manual paste / CLI), parse, log. N=3 support, drift
+   monitor (SPRT/CUSUM, `scripts/monitor.py`), override log,
+   calibration CI (`scripts/ci_calibration.py`).
+7. **Judge prompt template** (`references/judge-prompt-template.md`) —
+   the distilled single-model judge instructions: injection escalation,
+   conflict abstention, an ordered criteria-classification tree, and
+   severity rules, each added only after a measured failure.
 
-## The distilled rubric
+`SKILL.md` is the full operating manual (in Indonesian).
 
-`references/rubrik-judge.md` holds the distilled evaluation knowledge:
-judge failure modes and guards, severity rules, error-vs-limitation
-distinction, conflicting-source hierarchy, diff-only vs full validation,
-calibration design, the 10-part judge prompt template, N=3 mechanics,
-and canary design. Items are labeled `[ADA]` (implemented),
-`[REKOMENDASI]` (not yet implemented), or `[SEBAGIAN]`.
+## Measured results (read the caveats)
 
-## Status
+Internal blind evaluations, single judge model, locked labels,
+descriptive and hybrid packets. These are measurements on our sets,
+not general superiority claims:
 
-- **v1.2 — adopted.** Evidence IDs, derived verdict, deterministic
-  preflight, locked rubric hash, calibration framework, conflict
-  shuffling.
-- **v1.3 — in progress.** Automation (`run_judge.py`, N=3, monitor,
-  override log, CI), calibration set 17 → 100 cases, Rust port of the
-  Python scripts (majority-Rust goal, Python stays the differential-test
-  reference), Konoha-first evidence gathering.
+- Fresh descriptive pool: verdict 174/175. Of those, 91 were blocker
+  cases (escape 0/91, exact 95% upper bound 3.2%) and 59 were clean
+  cases (false-blocker 0/59, upper bound 4.9%); the remaining 25 were
+  conflict/minor/document cases, counted in neither denominator.
+- Adaptive-attacker co-evolution, 3 rounds: escape 0/60 (upper bound 4.9%).
+- Injection regression: capture 37/37 (lower bound about 92%).
+- Head-to-head vs style adaptations of well-known judge harnesses
+  (MT-Bench-style, G-Eval-style, promptfoo llm-rubric-style, Inspect
+  model-graded-style, DeepSeek Harness preset, and others) at matched
+  prompt budgets: no opponent beat muse-harness on any unit; detection
+  was tied, the observed differences were in conflict abstention and criteria
+  attribution. Comparisons used style adaptations, not the official
+  frameworks, and sample sizes were small (McNemar mostly
+  non-significant).
+
+Known limits: one judge model (same-model bias is an untestable upper
+bound from inside), mostly small explicit-spec packets, criteria
+attribution lags verdict accuracy, real large-bundle evidence is
+still limited.
 
 ## Layout
 
-- `SKILL.md` — how to use the harness.
+- `SKILL.md` — how to use the harness (operating manual).
 - `scripts/` — `build_packet.py`, `parse_verdict.py`, `preflight.py`,
-  `run_calibration.py`, `yaml_lite.py`, `run_judge.py`, `monitor.py`,
-  `ci_calibration.py`, `konoha_usage.py` (v1.3).
-- `references/` — `rubrik-judge.md`, `rubric_v1.2.yaml`.
-- `calibration/` — cases + fixtures + README.
+  `preflight_agent.py`, `run_judge.py`, `run_calibration.py`,
+  `ci_calibration.py`, `monitor.py`, `compare_harness.py`, `claim.py`,
+  `merge_gate.py`, `diff_test.py`, `konoha_usage.py`, `yaml_lite.py`.
+- `references/` — rubric (`rubrik-judge.md`, `rubric_v1.2.yaml`),
+  judge prompt template and anchors, design notes.
+- `calibration/` — 102 cases + fixtures + README.
 - `runs/` — run log (`runs.jsonl`) and overrides.
-- `tools/` — Rust port (`judge-harness-rs/`, v1.3).
+- `tools/judge-harness-rs/` — Rust port, differentially tested
+  against the Python reference.
 
 ## Design references
 
-The design draws on public evaluation-harness work (Rulers, promptfoo,
-lm-eval-harness, DeepEval, ResearchRubrics, llm-as-judge-platform) and
+The design draws on public evaluation-harness work (promptfoo,
+lm-eval-harness, DeepEval, Inspect, MT-Bench, G-Eval, JudgeBench) and
 on the scaffold-over-model idea: improve a frozen model by improving
-the execution scaffold around it, rather than the model itself
-(see the MUSE harness paper, arXiv:2606.03005, for that framing).
-Ideas are adopted; no external framework is installed.
+the execution scaffold around it, rather than the model itself.
+Ideas are adopted; no external framework is installed or vendored.
+
+## License
+
+No license file yet — all rights reserved by default. Do not reuse
+beyond evaluating it (cloning and running the self-tests above)
+until a license is added.
