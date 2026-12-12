@@ -6,8 +6,8 @@ set kalibrasi di CI setiap prompt/rubrik/model berubah). Satu perintah,
 exit non-zero bila ada yang gagal — tidak ada "lolos sebagian".
 
 Langkah:
-  1. Self-test semua skrip harness (yaml_lite, build_packet,
-     parse_verdict, preflight, run_calibration, run_judge, monitor).
+  1. Self-test semua skrip harness di SCRIPTS_SELF_TEST (termasuk
+     review_gate, locus_index, canary_shadow).
   2. Validasi skema seluruh kasus kalibrasi (run_calibration.load_cases).
   3. Bangun satu paket per kasus (run_calibration.build_case_packet).
   4. Preflight atas paket contoh: input preflight dibangun dari paket
@@ -42,7 +42,8 @@ SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "preflight", "run_calibration", "run_judge", "monitor",
                      "drift_producer",
                      "merge_gate", "claim", "preflight_agent",
-                     "turn_outcome", "ci_local"]
+                     "turn_outcome", "ci_local", "review_gate",
+                     "locus_index", "canary_shadow"]
 
 
 def _timeout_subtest():
