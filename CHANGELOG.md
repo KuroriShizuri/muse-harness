@@ -2,6 +2,18 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul penalti dihapus penuh di slim tier
+
+Kepala slim tier: "tanpa biaya/penalti/efek=KONFLIK" diganti
+"tanpa biaya/penalti/efek tersisa (dihapus/dikreditkan penuh
+sebelum tindakan)=KONFLIK" (907→960 karakter). Bukti: set
+tenggat-eksternal 16 kasus, 6 lengan, 192 penilaian, muse-hemat
+29/32 escape 0/16 konflik 7/8 (penalti dihapus penuh miss 1/2;
+kecuali tiga lapis dan biaya kumulatif lintas reset escape 0/16
+semua lengan); regresi segar kandidat 27/32 escape 0/12 konflik
+10/12 vs live 22/32 konflik 6/12, McNemar p=0,062, kontrol aman
+penalti terdebet/eskalasi/sebagian dihapus utuh.
+
 ## 2026-12-12 — klausul ralat sesudah tenggat di slim tier
 
 Kepala slim tier: "ralat seketika terkonfirmasi" diganti "ralat
