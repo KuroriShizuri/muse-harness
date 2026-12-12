@@ -30,12 +30,14 @@ git clone https://github.com/KuroriShizuri/muse-harness.git
 cd muse-harness
 
 # Self-tests (no model call, no network):
-python3 scripts/run_judge.py --self-test        # runner, 257 checks
-python3 scripts/ci_calibration.py --self-test   # calibration CI
-python3 scripts/monitor.py --self-test          # drift monitor, 119 checks
-python3 scripts/parse_verdict.py --help
-python3 scripts/preflight.py --help
+python3 scripts/ci_local.py --quick   # fast subset, under a minute
+python3 scripts/ci_local.py           # full battery, a few minutes
 ```
+
+`ci_local.py` is the single definition of the CI battery; hosted
+CI, once enabled, runs the same command (see `CI.md`). No other
+tooling is required: the optional Konoha savings snapshot is
+skipped safely when that CLI is absent.
 
 Note: some self-tests spawn git subprocesses. If your global git config
 forces commit signing, run them with
@@ -102,8 +104,11 @@ still limited.
 - `SKILL.md` — how to use the harness (operating manual).
 - `scripts/` — `build_packet.py`, `parse_verdict.py`, `preflight.py`,
   `preflight_agent.py`, `run_judge.py`, `run_calibration.py`,
-  `ci_calibration.py`, `monitor.py`, `compare_harness.py`, `claim.py`,
-  `merge_gate.py`, `diff_test.py`, `konoha_usage.py`, `yaml_lite.py`.
+  `ci_calibration.py`, `ci_local.py`, `monitor.py`,
+  `compare_harness.py`, `claim.py`, `merge_gate.py`, `diff_test.py`,
+  `konoha_usage.py`, `turn_outcome.py`, `yaml_lite.py`.
+- `examples/` — worked end-to-end example, no model call needed.
+- `CI.md` — how to run the battery locally and enable hosted CI.
 - `references/` — rubric (`rubrik-judge.md`, `rubric_v1.2.yaml`),
   judge prompt template and anchors, design notes.
 - `calibration/` — 102 cases + fixtures + README.

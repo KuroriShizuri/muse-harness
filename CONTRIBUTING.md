@@ -24,18 +24,16 @@ same terms.
 Run the self-tests (Python 3.10+, standard library only, no network):
 
 ```bash
-python3 scripts/run_judge.py --self-test
-python3 scripts/ci_calibration.py --self-test
-python3 scripts/monitor.py --self-test
-python3 scripts/build_packet.py --self-test
-python3 scripts/parse_verdict.py --self-test
-python3 scripts/preflight.py --self-test
+python3 scripts/ci_local.py
 ```
 
-All must exit 0. Do not run them under `python3 -O`. Expect a few
-minutes in total: `ci_calibration.py --self-test` alone takes
-about three minutes with no output until it finishes — that is
-normal, not a hang.
+That is the full battery — every script self-test, calibration
+case validation, and help smoke checks — and it is the same
+command hosted CI will run once enabled (see `CI.md`). It must exit 0. Do not run
+it under `python3 -O`. Expect a few minutes in total; the
+calibration self-test inside it is silent until it finishes —
+that is normal, not a hang. `python3 scripts/ci_local.py --quick`
+is a fast pre-push subset, not a substitute for the full battery.
 
 ## What makes a good contribution
 

@@ -189,6 +189,7 @@ baik UNCLEAR. Bila isinya sama, dipakai apa adanya.
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -2269,7 +2270,7 @@ def self_test():
     globals()["_konoha_snapshot"] = _snapshot_stub
     os.environ["KONOHA_CLI"] = _fake_cli.name
     try:
-        return _self_test_body(_env_asli)
+        return _self_test_body(_env_asli, _fake_cli.name)
     finally:
         globals()["_konoha_snapshot"] = _snapshot_asli
         if "KONOHA_CLI" in _env_asli:
@@ -2280,7 +2281,7 @@ def self_test():
         Path(_fake_cli.name + ".count").unlink(missing_ok=True)
 
 
-def _self_test_body(_env_asli):
+def _self_test_body(_env_asli, _fake_cli_name=None):
     import tempfile
     checks = []
 
@@ -3406,13 +3407,28 @@ def _self_test_body(_env_asli):
         # delta int >= 0, error None. Ini bukti snapshot Node asli
         # mengalir sampai baris log, bukan hanya stub/CLI palsu.
         log_live = Path(d) / "log-konoha-live.jsonl"
+        # Instalasi bersih (promosi 2026-12-12): CLI Konoha adalah
+        # dependensi OPSIONAL pemilik, bukan syarat quickstart. Bila
+        # CLI asli ada (atau KONOHA_CLI dikonfigurasi eksplisit),
+        # vektor ini tetap integrasi live dan asersi field sama
+        # ketat. Bila tidak ada, subprocess diarahkan ke CLI palsu
+        # deterministik yang sama dengan stub in-process, sehingga
+        # jalur subprocess -> parse savings -> field log tetap
+        # teruji penuh tanpa dependensi eksternal. Yang aman tidak
+        # dilemahkan: asersi di bawah tidak berubah.
+        _env_live = dict(_env_asli)
+        _cli_konfig = _env_asli.get("KONOHA_CLI")
+        _cli_default = Path(_env_asli.get("HOME", str(Path.home()))) / ".npm-global" / "bin" / "konoha"
+        if not _cli_konfig and not (_cli_default.is_file() and os.access(_cli_default, os.X_OK)):
+            if _fake_cli_name:
+                _env_live["KONOHA_CLI"] = _fake_cli_name
         pr_live = subprocess.run(
             [sys.executable, script_path, str(spec),
              "--preflight", str(pf_good), "--backend", "manual",
              "--packet-out", str(Path(d) / "paket-konoha-live.txt"),
              "--verdict-file", str(vf_s47),
              "--log", str(log_live)],
-            capture_output=True, text=True, cwd=d, env=_env_asli)
+            capture_output=True, text=True, cwd=d, env=_env_live)
         _rec_live = read_log(log_live)[-1] if log_live.exists() else {}
         check('assert: pr.returncode == 3 and "stage=konfig" in pr.stderr \\ and "Traceback" n', pr.returncode == 3 and "stage=konfig" in pr.stderr \
             and "Traceback" not in pr.stderr

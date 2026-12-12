@@ -2,6 +2,23 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — instalasi bersih + CI lokal (promosi)
+
+Audit reproduksibilitas menemukan blocker promosi nyata:
+`run_judge.py --self-test` gagal di instalasi bersih karena vektor
+integrasi mewajibkan CLI Konoha lokal pemilik, padahal README
+menjanjikan stdlib saja tanpa network. Perbaikan win-win: CLI asli
+ada (atau `KONOHA_CLI` dikonfigurasi) tetap integrasi live dengan
+asersi field sama ketat; CLI tidak ada, vektor subprocess memakai
+CLI palsu deterministik yang sudah ada dan asersi tidak berubah —
+257 pemeriksaan hijau di kedua jalur. Ditambah
+`scripts/ci_local.py` (satu definisi baterai CI, `--quick` subset,
+self-test 9 pemeriksaan, terdaftar di ci_calibration) dan `CI.md`
+(status hosted CI jujur + YAML siap tempel via web UI tanpa scope
+workflow + private vulnerability reporting). SECURITY.md kini
+menyatakan spec adalah kode (claim/merge_gate/preflight_agent
+menjalankan perintah dari berkas masukan).
+
 ## 2026-12-12 — klausul konflik bukti/klausul setara di slim tier
 
 Kepala slim tier: "dua klausul umum bertentangan tanpa
