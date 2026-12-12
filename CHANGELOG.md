@@ -2,6 +2,17 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul ralat sesudah tenggat di slim tier
+
+Kepala slim tier: "ralat seketika terkonfirmasi" diganti "ralat
+terkonfirmasi sebelum penerima bertindak tanpa biaya/penalti/efek
+=KONFLIK walau lewat tenggat internal; penalti/tindakan/eksekusi
+otomatis terlanjur=PEMBLOKIR" (823→907 karakter). Bukti: set
+biaya-kumulatif 16 kasus, 6 lengan, 192 penilaian, muse-hemat
+28/32 escape 0/16 konflik 6/8 (ralat sesudah tenggat tanpa efek
+0/2); regresi segar kandidat 29/32 escape 0/16 konflik 7/8 vs
+live 26/32 konflik 5/8, McNemar p=0,375, kontrol aman utuh.
+
 ## 2026-12-12 — klausul ralat seketika terkonfirmasi di slim tier
 
 Kepala slim tier: daftar KONFLIK ditambah "ralat seketika
