@@ -40,6 +40,7 @@ import run_calibration  # noqa: E402
 
 SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "preflight", "run_calibration", "run_judge", "monitor",
+                     "drift_producer",
                      "merge_gate", "claim", "preflight_agent",
                      "turn_outcome", "ci_local"]
 

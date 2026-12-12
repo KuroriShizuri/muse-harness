@@ -2,6 +2,152 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — producer drift/epoch + shadow replay SPRT/CUSUM
+
+`scripts/drift_producer.py` baru (Muse-only, stdlib): mengisi field
+`drift_aliran`/`drift_kejadian`/`epoch` yang dibaca monitor dari log
+verdict berlabel — observasi JSONL generik atau batch nyata
+manifest+ringkasan+YAML kasus. Kelas blocker/injection -> aliran
+escape (kejadian = escape strict verdict/kriteria/locus), kelas
+bersih/dokumen/minor/batasan-sah -> aliran false-blocker (kejadian =
+kena PEMBLOKIR atau verdict eksplisit TIDAK VALID), konflik
+tak-dapat-diputuskan dan abstain pada kelas bersih
+dilewati+dihitung di luar denominator; konflik
+dapat-diputuskan (`dapat_diputuskan: true`, CAL-101/CAL-102)
+dinilai seperti kasus biasa sesuai expect (VALID ->
+false-blocker, TIDAK VALID+blockers -> escape strict).
+Fail-closed hasil EGM blind (T1-T9): label hilang/tak dikenal/
+bertipe salah/saling bertentangan (kelas vs class, expect_verdict
+vs expect.verdict, class manifest vs YAML), blocker tanpa blockers
+berlabel, temuan/severity hilang, n/case_id duplikat, duplikat
+drift_id dalam satu batch, konflik isi pada drift_id sama (batch
+terkoreksi tidak dibuang diam-diam), baris lama append rusak/
+non-objek, dan masukan batch rusak semuanya MENOLAK batch exit 2;
+epoch divalidasi di muka untuk semua mode termasuk batch
+kosong/konflik-saja (epoch null = absen); case_id wajib string dan
+ter-containment di --cases-dir. EGM blind ronde 2 (6 blocker)
+ditutup fail-closed: identitas observasi = (sumber, epoch,
+case_id) — duplikat identitas lintas aliran (escape vs
+false-blocker) maupun lintas status (terhitung vs konflik/
+abstain/gagal_pipe) ditolak dalam batch dan terhadap berkas
+tujuan, termasuk log lama yang sudah memuat identitas duplikat;
+`kelas: null` + `class: X` dinormalisasi ke X sehingga append
+ulang ekuivalen idempoten (baris lama berkelas null/inkonsisten
+ditolak konsisten); baris konflik/abstain/gagal_pipe divalidasi
+penuh sebelum dilewati (gagal_pipe tetap memuat+memvalidasi YAML
+kasus dan label manifest/ringkasan); append atomik (validasi+
+konflik+serialisasi sebelum tulis, kegagalan tulis di-rollback,
+tidak ada append sebagian) dan terserialisasi lock eksklusif fd
+berkas tujuan (fcntl.flock/msvcrt) untuk append konkuren; path
+tidak bisa dibuat (mkdir), karakter surrogate/NUL di input/
+argumen/path, dan kunci JSON duplikat = DITOLAK exit 2 tanpa
+traceback. EGM blind ronde 3 (2 blocker + 1 major) ditutup
+fail-closed: baris lama beralias monitor (`escape`/
+`false_blocker`/`aliran`/`epoch_promosi`) divalidasi konsisten
+penuh dan masuk registry identitas (append sama = duplikat,
+beda/tidak lengkap/alias bertentangan dengan drift_*/class/epoch
+= ditolak adjudikasi, baris drift-reset sah divalidasi bukan
+observasi); verdict eksplisit tidak menyembunyikan kejadian
+(PEMBLOKIR berpresedensi atas abstain/VALID di false-blocker,
+verdict non-abstain vs konflik TIDAK_DAPAT_DIPUTUSKAN ditolak
+semua kelas/mode); field label dikenal input/batch
+(epoch_promosi, escape/false_blocker, gagal_pipe generik
+dilewati+dihitung, expect_verdict/blockers/patch_file ringkasan,
+verdict/temuan ekstra manifest/YAML) digabung wajib konsisten
+atau ditolak, tidak diabaikan; append lewat-saja tidak
+menciptakan berkas kosong, identitas adalah string persis
+sesudah strip (case/codepoint-sensitive), ts tidak diparse.
+EGM blind ronde 4 (2 blocker + 2 major) ditutup fail-closed:
+konflik dapat-diputuskan terhitung sesuai expect, bukan
+dilewati (konflik tak-dapat tetap skip tervalidasi; expect
+VALID/TIDAK VALID/blockers padanya ditolak); baris alias
+monitor lama berlabel verdict/temuan/konflik/expect/blockers
+parsial tanpa kelas+temuan lengkap ditolak adjudikasi, bukan
+duplikat bersih; `konflik[].putusan` wajib enum kanonis persis
+SUMBER_A/SUMBER_B/BUKAN_KONFLIK/TIDAK_DAPAT_DIPUTUSKAN (entri
+tanpa putusan/substring/token di kunci lain ditolak); label
+sisa top-level manifest (escape/false_blocker/gagal_pipe/
+expect_verdict/aliran/dapat_diputuskan), expect.dokumen/
+expect.escape, patch.locus vs patch_file digabung+divalidasi,
+gabung batch bertipe ketat (0/1 bukan bool), dapat_diputuskan
+non-bool ditolak semua kelas/mode. Angka batch 102 kasus nyata
+(temuan kosong) berubah jujur: 92 baris + 10 skip (ronde <=3)
+menjadi 94 baris (escape 43/43 kejadian, false-blocker 0/51)
++ 8 skip; angka shadow replay di bawah dihitung sebelum
+perubahan klasifikasi konflik ini dan tidak dihitung ulang
+pada ronde 4. EGM blind ronde 5 (2 major + 4 minor) ditutup
+dengan sapuan penuh registry label, bukan tambal per temuan:
+registry eksplisit LABEL_DIKENAL (27 label: verdict, temuan,
+konflik, blockers, expect, expect_verdict, dokumen, patch_file,
+patch_locus, patch, drift_aliran, drift_kejadian, drift_id,
+aliran, escape, false_blocker, gagal_pipe, dapat_diputuskan,
+kelas, class, kind, epoch, epoch_promosi, sumber, case_id, n,
+ts) — label dikenal di posisi mana pun yang terbaca (top-level
+manifest, per kasus manifest/ringkasan/YAML, bersarang expect,
+generik) digabung kanonis bertipe ketat dan divalidasi konsisten
+atau ditolak exit 2, tidak pernah diabaikan diam-diam; label
+dikenal tanpa semantik gabung (di dalam patch selain file/locus,
+di entri temuan/blockers/dokumen/konflik, di drift-reset, di
+identitas lewat) ditolak adjudikasi. NUL di string mana pun yang
+terbaca ditolak; token putusan konflik sebagai substring di
+kunci/nilai lain (termasuk verdict bersarang di konflik)
+ditolak; drift_id pada batch gagal_pipe ditolak sebagai
+kontradiksi status; label patch di reset lama dan identitas
+lewat append ditolak; alias aliran saja berlabel lengkap
+konsisten menjadi duplikat, bukan false-reject. Self-test
+menyapu matriks posisi x label secara mekanis dari registry
+(14 posisi x 27 label). Angka batch 102 tidak berubah pada
+ronde 5: tetap 94 baris (escape 43/43, false-blocker 0/51)
++ 8 skip. EGM blind ronde 6 (2 major + 1 minor) ditutup
+fail-closed: label expect.* baris lama drift/alias divalidasi
+walau tanpa label derivasi — seluruh label kanonis hasil
+ekstraksi baris lama wajib konsisten dengan isi
+(aliran+kejadian), status terhitung, dan identitasnya
+(expect.escape/false_blocker/gagal_pipe:true pada drift-obs
+bersih dan expect.drift_kejadian/drift_aliran/escape/
+gagal_pipe/drift_id sampah pada baris alias ditolak, bukan
+duplikat bersih; expect.n/ts salah tipe baris lama ditolak;
+drift_id alias wajib turunan identitas); subkontainer tak
+dikenal di dalam expect/patch dan di permukaan sumber mana
+pun yang terbaca disapu rekursif — label registry di dalamnya
+(expect.meta.escape, patch.meta.verdict,
+expect.patch.meta.verdict, expect.meta.meta.drift_kejadian,
+meta.verdict, termasuk batch/YAML dan baris lama) tidak punya
+semantik gabung dan ditolak adjudikasi, sedangkan kontainer
+tak dikenal tanpa label registry (notes/summary/meta catatan)
+tetap diabaikan. Self-test menyapu matriks
+expect-bersarang/subkontainer x label (8 posisi x 27 label).
+Angka batch 102 tidak berubah pada ronde 6: tetap 94 baris
+(escape 43/43, false-blocker 0/51) + 8 skip.
+Epoch wajib eksplisit; baris `kind: "drift-obs"` tidak
+masuk laju/tren; append idempoten via identitas + `drift_id`
+= sha256(JSON [sumber, epoch, aliran, case_id]), sumber default
+path absolut berkas masukan (batch sama tidak menggerakkan statistik
+dua kali; rumus id ini menggantikan versi pertama, tetapi dedup
+identitas membuat baris shadow lama rumus-v1 tetap ter-dedup bila
+identitas+isi sama dan ditolak bila isi berbeda). Terdaftar di
+SCRIPTS_SELF_TEST ci_calibration. Self-test producer 887 pemeriksaan
+(88 ronde 1 + 52 ronde 2 + 44 ronde 3 + 59 ronde 4 + 404 ronde 5
++ 240 ronde 6;
+termasuk pin eksklusi drift-obs dari
+laju/tren, determinisme --acak-seed, aliran false-blocker
+alarm/TERIMA H0, append konkuren 6 proses batch sama + 4 proses
+disjoint, rollback kegagalan tulis RLIMIT_FSIZE).
+Shadow replay batch nyata 168 observasi (regresi-102 epoch 1: escape
+2/42 LLR -0,187 berjalan, false-blocker 0/50 TERIMA H0 t=35;
+segar holdout-baru+blocker-59 epoch 2: escape 1/61 TERIMA H0 t=55,
+false-blocker 0/15 berjalan; CUSUM maks 2,027 tanpa alarm) dan
+historis buruk tuning-r1 (escape 7/32, SPRT ALARM t=4, CUSUM h=4
+alarm t=9) mereproduksi angka eksperimen conformal/SPRT persis.
+Injeksi sintetis terpisah: aliran buruk 25% (pola E... x10) SPRT
+ALARM t=5 + CUSUM alarm t=9 di kedua aliran; aliran baik escape
+1/61 TERIMA H0 t=55 dan false-blocker 0/35 TERIMA H0 t=35, tanpa
+alarm. Shadow ini replay batch historis berlabel, BUKAN shadow live
+paket baru — syarat shadow >=30 paket untuk promosi template
+berikutnya tetap berlaku di data live; producer hanya menerima
+kasus berlabel (verdict produksi tanpa label tidak bisa memberi
+makan aliran escape, dinyatakan apa adanya).
+
 ## 2026-12-12 — klausul janji publik di slim tier
 
 Kepala slim tier ditambah "Janji/komitmen publik awal bukan
