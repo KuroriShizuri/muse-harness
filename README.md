@@ -238,10 +238,15 @@ shadow estimates remain pre-human. Strongest first:
   slices/cells with
   TP+FN < 20 are labelled small_positive_count and cannot
   PASS, because the F1 CI undercovers in the low-prevalence
-  small-expected-TP regime; a slice/cell below the minimum n
-  whose bound already proves it bad is FAIL and listed in
-  proven_bad, not merely insufficient); self-tests
-  **58 + 49 + 66 checks**. Simulation percentages for these two
+  small-expected-TP regime — and symmetrically an F1 upper
+  bound below 0.80 in that regime is not proof of badness
+  (false proven-bad verdicts measured 8.2-14.4% at nominal
+  2.5% on a 960-cell grid; now INSUFFICIENT_DATA, still
+  blocking PASS, while the exact Clopper-Pearson
+  false-blocker component proves badness at any n); a
+  slice/cell below the minimum n whose bound already
+  proves it bad is FAIL and listed in proven_bad, not
+  merely insufficient); self-tests **58 + 52 + 66 checks**. Simulation percentages for these two
   gates are regime-bound, not universal rates: asymmetry-flag
   detection 95.6% (p_A=0.7/p_B=0.45) and 78.2% (p_A=0.7/p_B=0.5),
   false-flag <= 1.34% only in the simulated homogeneous/copula

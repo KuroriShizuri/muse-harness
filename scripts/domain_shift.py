@@ -114,12 +114,18 @@ modul ini tidak memanggil judge dan tidak menyimpan state:
       bukti lolos; 20 bahasa seperti itu pun dulu tetap PASS)
       dan slice kecil teramati baik. Pengecualian vonis:
       slice/sel n < 30 yang batasnya TERBUKTI buruk (F1
-      delta/pseudo-upper < 0,80 atau false-blocker CP-lower
-      > 0,05, mis. sel n=29 semua FN upper ~0,12) adalah FAIL
-      dan terdaftar di failing/proven_bad, bukan sekadar
-      INSUFFICIENT_DATA tak terdaftar di daftar gagal --
-      n kecil menahan vonis lolos, bukan menahan vonis buruk
-      yang sudah dibuktikan batasnya. Slice kecil teramati
+      delta/pseudo-upper < 0,80 DENGAN denominator positif
+      TP+FN >= 20, atau false-blocker CP-lower > 0,05 eksak
+      pada n berapa pun; mis. sel n=29 semua FN upper ~0,12)
+      adalah FAIL dan terdaftar di failing/proven_bad, bukan
+      sekadar INSUFFICIENT_DATA tak terdaftar di daftar
+      gagal -- n kecil menahan vonis lolos, bukan menahan
+      vonis buruk yang sudah dibuktikan batasnya. Syarat
+      denominator positif pada komponen F1 wajib: di rezim
+      small_positive_count upper CI F1 undercover sisi atas
+      (vonis terbukti-buruk palsu terukur 8,2-14,4% pada
+      grid prevalensi rendah, nominal 2,5%), jadi upper
+      < 0,80 di sana adalah belum-cukup-data, bukan bukti. Slice kecil teramati
       buruk tetap juga terdaftar di small_bad_slices. Slice
       yang tidak hadir sama sekali tidak bisa dinilai modul ini
       dan dinyatakan di coverage_scope, bukan dianggap aman.
@@ -230,7 +236,7 @@ def wilson_lower(successes, trials, z=Z95):
     successes, trials = _count_pair(successes, trials,
                                     "wilson_lower")
     z = _z_value(z, "wilson_lower")
-    if trials <= 0:
+    if trials <= 0 or successes <= 0:
         return 0.0
     p = successes / trials
     denom = 1.0 + z * z / trials
@@ -244,7 +250,10 @@ def wilson_upper(successes, trials, z=Z95):
     successes, trials = _count_pair(successes, trials,
                                     "wilson_upper")
     z = _z_value(z, "wilson_upper")
-    if trials <= 0:
+    if trials <= 0 or successes >= trials:
+        # Batas eksak: rumus float memberi 0,9999999999999999
+        # untuk successes==trials pada banyak trials, yang
+        # terbaca CI tidak memuat F1 sejati 1,0.
         return 1.0
     p = successes / trials
     denom = 1.0 + z * z / trials
@@ -668,11 +677,28 @@ def ood_gate(reference, candidates):
                        "tanggung jawab pemanggil.")}
 
 def _proven_bad(s):
-    """Batas sisi sebaliknya pun melewati ambang: terbukti
-    buruk pada n berapa pun (termasuk n < min)."""
+    """Batas sisi sebaliknya pun melewati ambang: terbukti buruk.
+
+    Komponen F1 hanya bila denominator positif TP+FN >= 20
+    (rezim decision-grade yang sama dengan syarat PASS):
+    di rezim small_positive_count CI F1 undercover terukur
+    sisi atas juga, sehingga F1-upper < 0,80 di sana BUKAN
+    bukti buruk -- grid lebar 960 sel (prevalensi 0,01-0,05,
+    sens 0,8-1,0, spec 0,99-0,999, n 30-100, F1 sejati
+    0,80-0,89) memberi vonis terbukti-buruk palsu
+    8,2-14,4% (nominal satu sisi 2,5%); dengan syarat
+    denominator ini 0,0% pada sel yang sama (20.000
+    ulangan/sel konfirmasi). Slice seperti itu
+    INSUFFICIENT_DATA (tetap memblokir PASS), bukan FAIL.
+    Komponen false-blocker CP eksak berlaku pada n berapa
+    pun (error satu sisi <= 0,025 menurut konstruksi),
+    termasuk slice/sel n < min.
+    """
     return (
         (s["f1_wilson_upper95"] is not None
-         and s["f1_wilson_upper95"] < F1_LOWER_MIN)
+         and s["f1_wilson_upper95"] < F1_LOWER_MIN
+         and s.get("positive_count", 0)
+         >= F1_MIN_POSITIVE_COUNT)
         or (s["false_blocker_cp_lower95"] is not None
             and s["false_blocker_cp_lower95"]
             > FALSE_BLOCKER_MAX))
@@ -1021,9 +1047,12 @@ def evaluate(payload):
                      "plus cakupan lengkap (tidak ada slice/sel "
                      "terdaftar n<min). FAIL bila ada "
                      "slice/sel terbukti buruk (F1 delta-upper "
-                     "< 0.80 atau false-blocker CP-lower > "
-                     "0.05), termasuk slice/sel n<min yang "
-                     "batasnya membuktikan buruk; gagal lain = "
+                     "< 0.80 dengan TP+FN >= 20, atau "
+                     "false-blocker CP-lower > 0.05 eksak), "
+                     "termasuk slice/sel n<min yang batasnya "
+                     "membuktikan buruk; F1-upper < 0.80 pada "
+                     "TP+FN < 20 bukan bukti (CI undercover "
+                     "rezim itu) dan gagal lain = "
                      "INSUFFICIENT_DATA belum "
                      "cukup data; metrik mikro dan marginal yang "
                      "lolos tidak menutupi sel yang gagal/buruk/"
@@ -1156,14 +1185,17 @@ def self_test():
           and 0.3 < sparse["f1_shrunk_eb"] < 0.9, sparse)
     check("slice besar nyaris tak berubah oleh shrinkage",
           abs(big["f1_shrunk_eb"] - big["f1"]) < 0.02, big)
-    # Sparse n=2 F1=0 upper pseudo ~0,66 < 0,80: terbukti
-    # buruk walau n<30 (gate penuh tidak dinilai, vonis buruk
-    # tetap FAIL terdaftar).
-    check("sparse n<30 terbukti buruk, bukan gate lolos",
+    # Sparse n=2 F1=0 upper pseudo ~0,66 < 0,80 TETAPI
+    # denominator positif TP+FN=1 < 20: CI rezim itu
+    # undercover sisi atas (vonis terbukti-buruk palsu
+    # 8,2-14,4% grid prevalensi rendah), jadi bukan bukti
+    # buruk -- belum cukup data, tetap bukan gate lolos.
+    check("sparse n<30 pos<20 belum cukup data, bukan terbukti",
           sparse["gate_evaluated"] is False
-          and sparse["proven_bad"] is True
-          and sparse["gate_pass"] is False
-          and sparse["gate_failure_kind"] == "terbukti_buruk")
+          and sparse["proven_bad"] is False
+          and sparse["gate_pass"] is None
+          and sparse["incomplete"] is True
+          and sparse["gate_failure_kind"] is None)
 
     # Worst-slice gagal walau mikro bagus: slice besar nyaris
     # sempurna + slice medium n=40 buruk.
@@ -1470,6 +1502,28 @@ def self_test():
     # false-blocker lolos, dulu PASS; kini label rezim
     # small_positive_count + INSUFFICIENT_DATA (CI F1
     # undercover terukur di rezim expected-TP kecil).
+    # Regresi grid lebar: slice prevalensi rendah TP+FN<20
+    # dengan F1-upper < 0,80 bukan FAIL terbukti buruk
+    # (upper undercover rezim small_positive_count);
+    # INSUFFICIENT_DATA yang memblokir PASS. Kontrol:
+    # denominator positif >= 20 semua FN tetap FAIL.
+    out = evaluate({"records": _bulk("a", 1000, "r", tp=0, fp=1,
+                                     fn=9, tn=90)})
+    check("pos<20 F1-upper<0,80 insufficient bukan FAIL",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
+          and out["worst_slice_gate"]["proven_bad_slices"] == [],
+          out["worst_slice_gate"])
+    out = evaluate({"records": _bulk("a", 1000, "r", tp=0, fp=0,
+                                     fn=25, tn=75)})
+    check("pos>=20 semua FN tetap FAIL terbukti buruk",
+          out["worst_slice_gate"]["status"] == "FAIL"
+          and bool(out["worst_slice_gate"]["proven_bad_slices"]),
+          out["worst_slice_gate"])
+    # Wilson batas eksak (bukan 0,9999999999999999).
+    check("wilson batas 0/1 eksak",
+          wilson_upper(44, 44) == 1.0
+          and wilson_lower(0, 44) == 0.0
+          and f1_ci95(44, 0, 0, 56)[1] == 1.0)
     out = evaluate({"records": _bulk("a", 1000, "r", tp=12, fp=0,
                                      fn=0, tn=988)})
     _micro = out["micro"]

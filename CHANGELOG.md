@@ -2,6 +2,23 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — coverage grid lebar kanvas C: vonis terbukti-buruk domain fail-closed
+
+Grid parameter lebar capture/domain/shadow (probe seed tetap
+di kanvas, bukan di repo). Domain: F1-upper < 0,80 pada
+denominator positif TP+FN < 20 tidak lagi vonis FAIL
+terbukti buruk -- CI rezim small_positive_count undercover
+sisi atas juga (vonis palsu 8,2-14,4% sel prevalensi
+0,01-0,05 F1 sejati 0,80-0,89, nominal 2,5%; 0,0% sesudah
+syarat denominator, slice menjadi INSUFFICIENT_DATA yang
+tetap memblokir PASS; komponen false-blocker CP eksak
+tetap membuktikan buruk pada n berapa pun). Batas Wilson
+0/1 kini eksak (bukan 0,9999999999999999). Self-test
+domain 49 -> 52. Capture/shadow: tidak ada perubahan kode
+-- coverage/no-review-miss dan coverage bersyarat status
+OK terukur jujur di docstring/referensi yang ada (detail
+manifest kanvas).
+
 ## 2026-12-13 — denominator decision-grade + coverage z-grid + lantai pi/DS shadow
 
 Audit coverage lintas modul (probe seed tetap, angka di

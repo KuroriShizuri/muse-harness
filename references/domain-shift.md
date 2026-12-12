@@ -90,8 +90,9 @@ tidak-lolos dibedakan tanpa mengubah ambang kebijakan
 0,80/0,05 (himpunan PASS menyempit persis pada lubang
 interaksi/kelengkapan di bawah): **FAIL** hanya bila
 ada slice/sel **terbukti buruk** (batas sisi sebaliknya pun
-melewati ambang: F1 delta-upper < 0,80 atau false-blocker
-CP-lower > 0,05; field `failure_kind=terbukti_buruk`,
+melewati ambang: F1 delta-upper < 0,80 **dengan denominator
+positif TP+FN >= 20** atau false-blocker CP-lower > 0,05
+eksak; field `failure_kind=terbukti_buruk`,
 daftar `proven_bad_slices`); gagal lain — titik lolos tetapi
 batas belum membuktikan, atau metrik tak terukur — adalah
 **INSUFFICIENT_DATA** `belum_cukup_data` (daftar
@@ -107,12 +108,25 @@ dengan `n < 30` memblokir PASS menjadi
 false) — termasuk bahasa n=29 semua-TN yang F1-nya tak terukur
 (20 bahasa seperti itu dulu tetap PASS) dan slice kecil
 teramati baik. Pengecualian vonis: slice/sel `n < 30` yang
-batasnya **terbukti buruk** (F1 upper < 0,80 atau
-false-blocker CP-lower > 0,05, mis. sel n=29 semua FN upper
-~0,12) adalah **FAIL** terdaftar di `failing_*`/`proven_bad_*`
+batasnya **terbukti buruk** (F1 upper < 0,80 dengan
+TP+FN >= 20, atau false-blocker CP-lower > 0,05 eksak pada
+n berapa pun; mis. sel n=29 semua FN upper ~0,12) adalah
+**FAIL** terdaftar di `failing_*`/`proven_bad_*`
 (field `proven_bad=true`, `gate_pass=false`), bukan sekadar
 `INSUFFICIENT_DATA` — n kecil menahan vonis lolos, bukan
-vonis buruk yang sudah dibuktikan batasnya. Slice kecil yang
+vonis buruk yang sudah dibuktikan batasnya. Syarat TP+FN
+>= 20 pada komponen F1 wajib: grid lebar 960 sel
+(prevalensi 0,01-0,95, sens 0,5-1,0, spec 0,5-1,0,
+n 30-1000, 4.000 ulangan/sel) menunjukkan F1-upper
+< 0,80 pada rezim small_positive_count memvonis
+terbukti-buruk palsu 8,2-14,4% pada sel prevalensi
+rendah F1 sejati 0,80-0,89 (nominal satu sisi 2,5%;
+konfirmasi 20.000 ulangan/sel), karena CI F1 undercover
+sisi atas di rezim itu juga; dengan syarat denominator
+vonis palsu sel yang sama 0,0% dan slice-nya
+INSUFFICIENT_DATA (tetap memblokir PASS). PASS palsu
+grid yang sama maks 1,4% (F1 sejati 0,798, tepat di
+bawah ambang) dan <= 0,3% di sel lain. Slice kecil yang
 **teramati buruk** (F1 titik
 < 0,80 atau false-blocker titik > 0,05 — mis. n=29 semua salah)
 juga tetap terdaftar di `small_bad_slices`. Slice/sel yang tidak
