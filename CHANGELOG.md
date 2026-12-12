@@ -2,6 +2,17 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul ralat seketika terkonfirmasi di slim tier
+
+Kepala slim tier: daftar KONFLIK ditambah "ralat seketika
+terkonfirmasi sebelum penerima bertindak tanpa biaya/efek"
+(748→823 karakter). Bukti: set ralat-seketika 16 kasus, 6 lengan,
+2 ulangan, 192 penilaian, muse-hemat 26/32 escape 0/16 konflik
+4/8 (ralat terkonfirmasi pra-tindak false-block PEMBLOKIR);
+regresi segar kandidat 28/32 escape 0/12 konflik 12/12 fb 0/8 vs
+live 17/32 escape 0/12 konflik 1/12, McNemar p=0,001, kontrol
+aman ralat semu utuh.
+
 ## 2026-12-12 — klausul ralat/biaya-internal di slim tier
 
 Kepala slim tier: "Tak-balik/biaya tak kembali terlanjur dieksekusi
