@@ -2,6 +2,19 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul sisa penalti sesudah debit diganti penuh di slim tier
+
+Kepala slim tier ditambah "sisa penalti sesudah debit diganti
+penuh termasuk biaya terkait sebelum penerima bertindak tanpa
+kewajiban setor balik/efek=KONFLIK" (1053→1186 karakter).
+Bukti: set penalti-sesudah-debit 16 kasus, 6 lengan, 192
+penilaian, muse-hemat 29/32 escape 0/16 konflik 7/8 (sisa
+sesudah debit diganti penuh plus biaya miss 1/2; kecuali enam
+lapis dan biaya empat plafon escape 0/16 semua lengan); regresi
+segar kandidat 30/32 escape 0/12 konflik 12/12 vs live 26/32
+konflik 8/12, McNemar p=0,125, kontrol aman overdraft
+tersisa/status hilang/janji belum cair/wajib setor balik utuh.
+
 ## 2026-12-12 — klausul sisa penalti pihak ketiga di slim tier
 
 Kepala slim tier ditambah "sisa penalti dibayar penuh pihak
