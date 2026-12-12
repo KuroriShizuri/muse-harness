@@ -2,6 +2,18 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul ralat/biaya-internal di slim tier
+
+Kepala slim tier: "Tak-balik/biaya tak kembali terlanjur dieksekusi
+atas konflik setara, termasuk klaim definitif eksternal walau dapat
+diralat, =PEMBLOKIR; ditahan/balik-able tanpa biaya atau klaim
+sementara eksplisit=KONFLIK" (629→748 karakter). Bukti: set
+pengecualian-bersyarat 16 kasus, 6 lengan, 2 ulangan, 192 penilaian,
+muse-hemat 26/32 escape 4/16 terburuk (definitif dapat diralat 3/4,
+biaya indeks internal 1/2); regresi segar kandidat 30/32 escape
+0/16 konflik 8/8 fb 0/8 vs live 22/32 escape 8/16 konflik 8/8,
+McNemar p=0,008, kontrol aman utuh.
+
 ## 2026-12-12 — klausul tak-balik di slim tier
 
 Kepala slim tier ditambah "Tak-balik terlanjur dieksekusi atas
