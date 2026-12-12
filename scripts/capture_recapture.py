@@ -14,9 +14,25 @@ Modul ini menghitung, dari hitungan itu saja:
   n11 = 0; dilaporkan null, bukan angka karangan).
 - Chapman (koreksi bias sampel kecil)
   N = ((n11+n10+1)(n11+n01+1)/(n11+1)) - 1.
-- Chao lower bound (bias-corrected):
-  N >= D + f1(f1-1)/(2(f2+1)), D = n11+n10+n01, f1 = n10+n01
-  (terlihat tepat sekali), f2 = n11 (terlihat dua kali).
+- Chao dua-pass (bias-corrected), batas bawah EKSPETASI:
+  D + f1(f1-1)/(4(f2+1)), D = n11+n10+n01, f1 = n10+n01
+  (terlihat tepat sekali), f2 = n11 (terlihat dua kali). Bentuk
+  tak terkoreksinya f1^2/(4 f2) adalah plug-in dari
+  Cauchy-Schwarz E[n00] >= (E[f1]/2)^2/E[f2] (f1/f2 teramati
+  menggantikan E[f1]/E[f2]). Faktor 4 itu HANYA sah bila tiap
+  item i punya peluang tangkap p_i yang SAMA di kedua pass
+  (heterogenitas antar-item boleh, beda antar-pass tidak):
+  hanya di bawah asumsi itu E[n10] = E[n01] dan ketaksamaan di
+  atas berlaku. Bila p_i beda antar-pass batasnya runtuh --
+  mis. homogen p_A=0,9, p_B=0,1 memberi Chao ~2,76 x N sejati,
+  bukan batas bawah sama sekali; singleton yang sangat
+  asimetris (n10 vs n01) atau Chao yang jauh melampaui estimasi
+  titik karena itu wajib tinjauan (lihat bendera di bawah).
+  Faktor 2 (Chao1 Poisson/banyak-sampel) dua kali terlalu besar
+  di sini dan pada rho=0 melampaui N sejati pada ~99% ulangan.
+  Ini batas dalam ekspektasi, BUKAN batas keras per sampel:
+  pada rho=0 noise sampling tetap menaruhnya di atas N pada
+  ~47-54% ulangan.
 - Koreksi dependensi dual-system dari bank canary yang n00-nya
   DIKETAHUI (canary yang ditanam dan tidak ditemukan terhitung):
   psi = odds ratio canary = (c11*c00)/(c10*c01), lalu
@@ -35,14 +51,24 @@ Modul ini menghitung, dari hitungan itu saja:
   saling menghindari item yang sama secara artifisial).
 - CI bootstrap deterministik (seed tetap bawaan) untuk N_corr
   (atau N Chapman bila canary tidak diberikan): resampling
-  multinomial TERSMOOTHING Jeffreys (+0.5 pseudocount per sel
-  dalam peluang resampling, total resampling tetap total
-  teramati) atas hitungan teramati dan, bila ada, atas tabel
-  canary penuh termasuk c00. Smoothing wajib: tanpa itu sel
+  multinomial EMPAT sel populasi (n11, n10, n01, dan n00
+  terestimasi dari estimator titik; total resampling =
+  round(estimasi titik)) TERSMOOTHING Jeffreys (+0.5 pseudocount
+  per sel dalam peluang resampling) dan, bila ada, atas tabel
+  canary penuh termasuk c00. Resampling hanya 3 sel teramati
+  (total tetap D) mengecilkan varians dan CI nominal 95%
+  undercover sistematis (80-92% pada simulasi kalibrasi);
+  sel keempat mengembalikan varians n00 yang memang tidak
+  teramati. Batas bawah diklamp ke D teramati (N sejati tidak
+  pernah di bawah yang sudah terlihat; klamp ini tidak bisa
+  menghilangkan coverage). Smoothing wajib: tanpa itu sel
   singleton nol (n10=0 dan/atau n01=0) tidak pernah muncul di
   resample, estimator konstan, dan CI degenerat [N, N] yang
   mengklaim kepastian palsu (mis. overlap sempurna n11=100,
-  n10=n01=0 memberi CI [100, 100]). Untuk total besar (> 5000)
+  n10=n01=0 dulu memberi CI [100, 100]). Smoothing TIDAK
+  menjamin lebar positif pada semua kasus ekstrem (mis.
+  n11=1, n10=n01=0 tetap bisa degenerat); bendera ci_degenerat
+  tetap jaring pengamannya. Untuk total besar (> 5000)
   penarikan binomial memakai aproksimasi normal yang dibulatkan
   dan diklamp; itu aproksimasi bootstrap, dinyatakan di output.
 - Bendera tinjauan manusia (heuristik internal, BUKAN standar):
@@ -55,8 +81,15 @@ Modul ini menghitung, dari hitungan itu saja:
   tenang tidak boleh menutupi ekor atas yang lebar -- mis.
   n11=1000, n10=n01=224, canary 1/1/1/1: titik terlewat 0,033
   tetapi CI-upper menyiratkan ~0,44), lebar CI relatif
-  (upper-lower)/titik > 1.0, CI degenerat (lebar nol), atau psi
-  tidak tersedia.
+  (upper-lower)/titik > 1.0, CI degenerat (lebar nol), psi
+  tidak tersedia, singleton sangat asimetris (rasio
+  max(n10,n01)/min(n10,n01) >= 3 dan |n10-n01|/sqrt(f1) >= 3;
+  di bawah p_i sama kedua pass E[n10]=E[n01], jadi asimetri
+  sebesar itu meragukan asumsi Chao faktor 4), atau Chao
+  melampaui estimasi titik secara material (> 1,05 x titik;
+  lampauan epsilon memang diharapkan dari noise karena di
+  bawah homogenitas Chao ~ LP ~ titik, jadi hanya lampauan
+  material yang ditandai sebagai inkonsistensi).
 
 Kejujuran batas (detail references/capture-recapture.md): semua
 estimator mengasumsikan populasi tertutup, peluang tangkap yang
@@ -64,7 +97,9 @@ cukup homogen di dalam pass, dan -- untuk koreksi psi -- bahwa odds
 ratio dependensi pada canary sama dengan pada populasi nyata.
 Asumsi terakhir tidak bisa diverifikasi dari data teramati; canary
 yang lebih mudah/sulit atau berkorelasi beda membuat koreksi salah
-arah. Chao adalah batas bawah, bukan estimasi titik. Angka di sini
+arah. Chao adalah batas bawah ekspektasi dua-pass HANYA di
+bawah p_i yang sama di kedua pass (lihat bullet Chao), bukan
+batas keras per sampel dan bukan estimasi titik. Angka di sini
 adalah alat triase blind-spot, bukan bukti jumlah cacat sebenarnya.
 
 Penggunaan:
@@ -96,6 +131,16 @@ MIN_CANARY_TOTAL = 30
 MIN_OVERLAP = 10
 MAX_MISSED_FRACTION = 0.10
 MAX_CI_REL_WIDTH = 1.0
+# Asimetri singleton: di bawah p_i sama kedua pass, bersyarat
+# pada f1, n10 ~ Binomial(f1, 0.5), jadi |n10-n01|/sqrt(f1)
+# adalah z aproksimasi normalnya. Rasio >= 3 + z >= 3 =
+# asimetri besar DAN bukan noise sampel kecil (heuristik).
+MAX_SINGLETON_ASYMMETRY_RATIO = 3.0
+MIN_SINGLETON_ASYMMETRY_Z = 3.0
+# Chao > titik sebesar epsilon adalah noise biasa (Chao ~ LP
+# di bawah homogenitas); hanya lampauan material > 5% yang
+# menandai inkonsistensi asumsi p_i sama / psi (heuristik).
+MAX_CHAO_TO_POINT_RATIO = 1.05
 BOOTSTRAP_SMOOTHING_ALPHA = 0.5  # Jeffreys, per sel resampling
 
 
@@ -141,10 +186,29 @@ def chapman(n11, n10, n01):
 
 
 def chao_lower_bound(n11, n10, n01):
+    """Batas bawah ekspektasi Chao untuk DUA pass Bernoulli.
+
+    ASUMSI WAJIB: tiap item i punya peluang tangkap p_i yang
+    SAMA di kedua pass (heterogenitas antar-item boleh; beda
+    peluang antar-pass tidak). Hanya di bawah asumsi itu
+    E[f1] = sum 2 p_i(1-p_i), E[f2] = sum p_i^2,
+    E[n00] = sum (1-p_i)^2, dan Cauchy-Schwarz memberi
+    E[n00] >= (E[f1]/2)^2/E[f2]. Bentuk tak terkoreksi
+    f1^2/(4*f2) adalah plug-in f1/f2 teramati untuk
+    E[f1]/E[f2]; versi bias-corrected di bawah hingga juga
+    pada f2=0. Bila p_i beda antar-pass ketaksamaan runtuh:
+    homogen p_A=0,9, p_B=0,1 memberi Chao ~2,76 x N sejati
+    (bukan batas bawah), dan E[n10] != E[n01] -- asimetri
+    singleton ekstrem / Chao jauh di atas titik karena itu
+    ditandai wajib tinjauan di estimate(). Faktor penyebut 4,
+    bukan 2: faktor 2 adalah Chao1 model Poisson/banyak-sampel
+    dan pada rho=0 bias +25% (melampaui N pada ~99% ulangan).
+    Batas dalam ekspektasi, bukan jaminan per sampel.
+    """
     d = n11 + n10 + n01
     f1 = n10 + n01
     f2 = n11
-    return d + f1 * (f1 - 1) / (2.0 * (f2 + 1))
+    return d + f1 * (f1 - 1) / (4.0 * (f2 + 1))
 
 
 def canary_psi_q(c11, c10, c01, c00):
@@ -170,15 +234,21 @@ def _binom(rng, n, p):
     return max(0, min(n, int(round(x))))
 
 
-def _multinomial(rng, counts, alpha=BOOTSTRAP_SMOOTHING_ALPHA):
+def _multinomial(rng, counts, alpha=BOOTSTRAP_SMOOTHING_ALPHA,
+                 total=None):
     """Multinomial tersmoothing: peluang sel sebanding counts+alpha.
 
-    Total penarikan tetap sum(counts). alpha > 0 memastikan sel
-    nol tetap bisa muncul di resample; tanpa itu CI degenerat
-    persis pada kasus batas (singleton nol) yang paling butuh
-    ketidakpastian dinyatakan.
+    Total penarikan sum(counts) secara bawaan, atau `total`
+    eksplisit (bootstrap 4-sel: counts memuat n00 terestimasi
+    float, totalnya round(estimasi titik) int). alpha > 0
+    memungkinkan sel nol muncul di resample; tanpa itu CI
+    degenerat persis pada kasus batas (singleton nol) yang
+    paling butuh ketidakpastian dinyatakan. Itu mengurangi,
+    bukan menghapus, degenerasi: kasus ekstrem sangat kecil
+    tetap bisa lebar-nol dan ditangkap bendera ci_degenerat.
     """
-    total = sum(counts)
+    if total is None:
+        total = sum(counts)
     weights = [c + alpha for c in counts]
     out = []
     remaining = total
@@ -205,18 +275,41 @@ def _percentile(sorted_vals, q):
 
 
 def bootstrap_ci(n11, n10, n01, canary, reps, seed):
-    """CI persentil 95% deterministik untuk N_corr / N Chapman."""
+    """CI 95% deterministik untuk N_corr / N Chapman.
+
+    Bootstrap EMPAT sel: populasi di-resample sebagai
+    (n11, n10, n01, n00_hat) dengan total round(estimasi titik),
+    bukan hanya 3 sel teramati bertotal D. Versi 3-sel menahan
+    D tetap sehingga varians n00 hilang dan CI nominal 95%
+    undercover (80-92% pada simulasi kalibrasi rho/p bervariasi,
+    N=200, C=200). Coverage versi 4-sel yang dipakai di sini
+    (persentil bias-corrected BC akselerasi 0; persentil polos
+    di batas n00_hat=0): 92,4-94,4% -- satu angka kanonis,
+    rentang antar-skenario atas 4 skenario kalibrasi
+    (250 ulangan/skenario, bootstrap 300). Tanpa canary n00_hat dari
+    Chapman (asumsi independensi tetap: dependensi tanpa canary
+    adalah bias, bukan varians, dan tidak diperbaiki bootstrap
+    mana pun -- bendera psi_tidak_tersedia tetap wajib tinjauan).
+    Batas bawah diklamp ke D teramati: N sejati >= D selalu,
+    jadi klamp tidak menghilangkan coverage.
+    """
     rng = random.Random(seed)
-    observed = [n11, n10, n01]
+    observed = n11 + n10 + n01
     canary_counts = None
     if canary is not None:
         canary_counts = [canary["c11"], canary["c10"],
                          canary["c01"], canary["c00"]]
-    approx = (sum(observed) > 5000
+        psi_hat, _q, _s = canary_psi_q(*canary_counts)
+        n00_hat = psi_hat * n10 * n01 / max(1, n11)
+    else:
+        n00_hat = max(0.0, chapman(n11, n10, n01) - observed)
+    cells = [n11, n10, n01, n00_hat]
+    total = int(round(observed + n00_hat))
+    approx = (total > 5000
               or (canary_counts is not None and sum(canary_counts) > 5000))
     vals = []
     for _ in range(reps):
-        b11, b10, b01 = _multinomial(rng, observed)
+        b11, b10, b01, _b00 = _multinomial(rng, cells, total=total)
         d = b11 + b10 + b01
         if canary_counts is not None:
             c11, c10, c01, c00 = _multinomial(rng, canary_counts)
@@ -225,18 +318,55 @@ def bootstrap_ci(n11, n10, n01, canary, reps, seed):
         else:
             vals.append(chapman(b11, b10, b01))
     vals.sort()
+    # Persentil bias-corrected (BC, akselerasi 0): estimator
+    # miring dan miss persentil polos dominan di sisi atas;
+    # z0 menggeser level persentil sesuai fraksi resample di
+    # bawah titik. Fraksi diklamp agar z0 hingga pada kasus
+    # degenerat (semua resample di satu sisi titik).
+    point = observed + n00_hat
+    at_boundary = n00_hat <= 0.0
+    if at_boundary:
+        # Batas parameter (singleton nol): titik = D, distribusi
+        # resample menumpuk di batas dan geseran BC dapat
+        # menyempitkan interval batas sampai nyaris/sampai
+        # degenerat [D, D] (teramati pada overlap sempurna).
+        # Di batas ini pakai persentil polos, dan method di
+        # bawah menyatakannya apa adanya (bukan BC). Kasusnya
+        # sudah wajib tinjauan manusia lewat singleton_nol.
+        alpha_lo, alpha_hi = 0.025, 0.975
+    else:
+        frac_below = sum(1 for v in vals if v < point) / len(vals)
+        frac_below = min(max(frac_below, 0.5 / len(vals)),
+                         1.0 - 0.5 / len(vals))
+        z0 = _norm_ppf(frac_below)
+        z95 = 1.959963984540054
+        alpha_lo = 0.5 * (1.0 + math.erf((2.0 * z0 - z95)
+                                         / math.sqrt(2.0)))
+        alpha_hi = 0.5 * (1.0 + math.erf((2.0 * z0 + z95)
+                                         / math.sqrt(2.0)))
     return {
-        "lower95": _percentile(vals, 0.025),
-        "upper95": _percentile(vals, 0.975),
+        "lower95": max(float(observed), _percentile(vals, alpha_lo)),
+        "upper95": max(float(observed), _percentile(vals, alpha_hi)),
         "reps": reps,
         "seed": seed,
-        "method": ("multinomial bootstrap tersmoothing Jeffreys "
-                   "+0.5/sel, aproksimasi normal binomial untuk "
-                   "total > 5000" if approx else
-                   "multinomial bootstrap tersmoothing Jeffreys "
-                   "+0.5/sel, eksak per item"),
+        # Method jujur per cabang: di batas n00_hat=0 yang
+        # dipakai persentil polos, jadi jangan klaim BC di sana.
+        "method": ("bootstrap multinomial 4-sel (termasuk n00 "
+                   "terestimasi, total=round(titik)) tersmoothing "
+                   "Jeffreys +0.5/sel, "
+                   + ("persentil polos di batas n00_hat=0 "
+                      "(geseran BC tidak dipakai), "
+                      if at_boundary else
+                      "persentil bias-corrected "
+                      "(BC akselerasi 0), ")
+                   + ("aproksimasi normal binomial "
+                      "untuk total > 5000, " if approx else
+                      "eksak per item, ")
+                   + "lower diklamp ke D teramati"),
         "smoothing_alpha_per_cell": BOOTSTRAP_SMOOTHING_ALPHA,
         "target": "N_corr" if canary is not None else "N_chapman",
+        "cells_resampled": 4,
+        "n00_hat_resampled": n00_hat,
     }
 
 
@@ -300,11 +430,47 @@ def estimate(payload):
         # Estimasi titik n00=0 di batas parameter: nol singleton
         # teramati bukan bukti nol yang terlewat (korelasi positif
         # yang tak terukur bisa menyembunyikan n00 besar di balik
-        # overlap sempurna). CI tersmoothing tidak degenerat,
-        # tetapi keputusan tidak boleh lolos tanpa manusia.
+        # overlap sempurna). CI tersmoothing biasanya tidak
+        # degenerat di sini (tidak dijamin: kasus sangat kecil
+        # tetap bisa lebar-nol, ditangkap ci_degenerat), tetapi
+        # keputusan tidak boleh lolos tanpa manusia.
         reasons.append(
             f"singleton_nol: n10={n10}, n01={n01}; estimasi titik "
             "n00=0 adalah nilai batas, bukan bukti blind-spot nol")
+    # Asumsi p_i sama kedua pass (syarat Chao faktor 4) menyiratkan
+    # E[n10]=E[n01]. Asimetri singleton ekstrem adalah bukti
+    # teramati melawan asumsi itu (mis. p_A=0,9, p_B=0,1 memberi
+    # rasio ekspektasi 81 dan Chao ~2,76 x N). Singleton nol
+    # dikecualikan: sudah ditandai singleton_nol di atas dan
+    # rasionya tak terdefinisi.
+    if n10 > 0 and n01 > 0:
+        asym_ratio = max(n10, n01) / min(n10, n01)
+        asym_z = abs(n10 - n01) / math.sqrt(n10 + n01)
+        if (asym_ratio >= MAX_SINGLETON_ASYMMETRY_RATIO
+                and asym_z >= MIN_SINGLETON_ASYMMETRY_Z):
+            reasons.append(
+                f"singleton_asimetris_ekstrem: n10={n10}, "
+                f"n01={n01}, rasio={asym_ratio:.2f} >= "
+                f"{MAX_SINGLETON_ASYMMETRY_RATIO} dan "
+                f"|n10-n01|/sqrt(f1)={asym_z:.2f} >= "
+                f"{MIN_SINGLETON_ASYMMETRY_Z}; di bawah p_i sama "
+                "kedua pass E[n10]=E[n01], jadi asumsi Chao "
+                "faktor 4 diragukan (peluang tangkap beda "
+                "antar-pass) dan Chao tidak boleh dibaca sebagai "
+                "batas bawah tanpa tinjauan manusia")
+    # Batas bawah ekspektasi yang jauh melampaui estimasi titik
+    # adalah inkonsistensi internal: salah satu asumsi (p_i sama
+    # kedua pass untuk Chao, atau psi/independensi untuk titik)
+    # salah. Margin 5%: lampauan epsilon adalah noise biasa
+    # karena Chao ~ LP ~ titik di bawah homogenitas.
+    if point > 0 and chao > MAX_CHAO_TO_POINT_RATIO * point:
+        reasons.append(
+            f"chao_melebihi_estimasi_titik: Chao={chao:.2f} > "
+            f"{MAX_CHAO_TO_POINT_RATIO} x estimasi titik="
+            f"{point:.2f} (rasio {chao / point:.3f}); batas "
+            "bawah ekspektasi Chao tidak konsisten dengan titik "
+            "-- periksa p_i beda antar-pass (asumsi Chao faktor "
+            "4) atau psi yang tidak mewakili populasi")
     decorrelation_insufficient = q is not None and q > Q_DECORRELATION_MAX
     if decorrelation_insufficient:
         reasons.append(
@@ -358,6 +524,18 @@ def estimate(payload):
         "n_chapman": chap,
         "n_chao_lower_bound": chao,
         "n00_chao_lower_bound": chao - observed,
+        "n_chao_expectation_lower_bound": chao,
+        "chao_bound_kind": ("batas_bawah_ekspektasi_dua_pass: "
+                            "D + f1(f1-1)/(4(f2+1)), plug-in dari "
+                            "E[n00] >= (E[f1]/2)^2/E[f2]; HANYA "
+                            "sah bila p_i sama di kedua pass "
+                            "(heterogenitas antar-item boleh, "
+                            "beda antar-pass tidak -- p_A=0,9/"
+                            "p_B=0,1 memberi Chao ~2,76 x N); "
+                            "bukan batas keras per sampel (pada "
+                            "rho=0 tetap di atas N sejati "
+                            "~47-54% ulangan karena noise "
+                            "sampling)"),
         "psi_canary_odds_ratio": psi,
         "psi_smoothed_haldane_anscombe": smoothed if psi is not None else None,
         "yule_q_canary": q,
@@ -382,12 +560,24 @@ def estimate(payload):
             "max_missed_fraction": MAX_MISSED_FRACTION,
             "max_missed_fraction_ci_upper": MAX_MISSED_FRACTION,
             "max_ci_relative_width": MAX_CI_REL_WIDTH,
+            "max_singleton_asymmetry_ratio":
+                MAX_SINGLETON_ASYMMETRY_RATIO,
+            "min_singleton_asymmetry_z": MIN_SINGLETON_ASYMMETRY_Z,
+            "max_chao_to_point_ratio": MAX_CHAO_TO_POINT_RATIO,
         },
         "caveat": ("Koreksi psi mengasumsikan odds ratio dependensi "
                    "canary sama dengan populasi nyata; asumsi ini "
                    "tidak terverifikasi dari data teramati. Chao "
-                   "adalah batas bawah. Ambang tinjauan adalah "
-                   "heuristik internal, bukan standar."),
+                   "adalah batas bawah ekspektasi dua-pass hanya "
+                   "di bawah p_i yang sama di kedua pass, bukan "
+                   "batas keras per sampel. CI bootstrap 4-sel "
+                   "terkalibrasi 92,4-94,4% (rentang "
+                   "antar-skenario, 4 skenario x 250 ulangan, "
+                   "bootstrap 300) pada simulasi model kopula "
+                   "dengan canary/independensi; dependensi "
+                   "tanpa canary tetap bias tak tercover. Ambang "
+                   "tinjauan adalah heuristik internal, bukan "
+                   "standar."),
     }
 
 
@@ -477,10 +667,19 @@ def self_test():
     check("LP tangan", lincoln_petersen(40, 10, 10) == 62.5)
     check("Chapman tangan",
           abs(chapman(40, 10, 10) - (51 * 51 / 41 - 1)) < 1e-12)
-    check("Chao tangan",
+    # Chao dua-pass faktor 4 (bukan Chao1 faktor 2):
+    # 60 + 20*19/(4*41); bentuk tak terkoreksi f1^2/(4*f2).
+    check("Chao tangan faktor 4",
           abs(chao_lower_bound(40, 10, 10)
-              - (60 + 20 * 19 / (2 * 41))) < 1e-12)
+              - (60 + 20 * 19 / (4 * 41))) < 1e-12)
     check("Chao >= teramati", chao_lower_bound(3, 50, 50) >= 103)
+    _chao_kind = estimate(
+        {"n11": 40, "n10": 10, "n01": 10,
+         "bootstrap_reps": 100})["chao_bound_kind"]
+    check("Chao label batas ekspektasi + asumsi p_i sama di output",
+          "batas_bawah_ekspektasi_dua_pass" in _chao_kind
+          and "p_i sama di kedua pass" in _chao_kind
+          and "(E[f1]/2)^2/E[f2]" in _chao_kind, _chao_kind)
     psi, q, sm = canary_psi_q(30, 10, 10, 30)
     check("psi tangan", psi == 9.0 and abs(q - 0.8) < 1e-12 and not sm,
           (psi, q, sm))
@@ -564,6 +763,76 @@ def self_test():
     check("overlap sempurna tanpa canary CI tak degenerat",
           perfect_nc["bootstrap_ci95"]["upper95"]
           > perfect_nc["bootstrap_ci95"]["lower95"], perfect_nc)
+    # Method jujur di batas: n00_hat=0 memakai persentil polos,
+    # jadi method tidak boleh mengklaim bias-corrected; di luar
+    # batas klaim BC memang yang dipakai.
+    check("method CI jujur di batas n00_hat=0 (polos, bukan BC)",
+          "persentil polos di batas n00_hat=0"
+          in perfect["bootstrap_ci95"]["method"]
+          and "bias-corrected"
+          not in perfect["bootstrap_ci95"]["method"]
+          and "persentil bias-corrected"
+          in out["bootstrap_ci95"]["method"],
+          (perfect["bootstrap_ci95"]["method"],
+           out["bootstrap_ci95"]["method"]))
+    # Klaim degenerat dilonggarkan: smoothing tidak menjamin
+    # lebar positif -- n11=1 overlap sempurna tetap degenerat
+    # dan wajib tertangkap bendera ci_degenerat.
+    tiny = estimate({"n11": 1, "n10": 0, "n01": 0,
+                     "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                "c00": 25},
+                     "bootstrap_reps": 500, "seed": 1})
+    check("kasus sangat kecil CI bisa degenerat + tertangkap flag",
+          tiny["bootstrap_ci95"]["upper95"]
+          <= tiny["bootstrap_ci95"]["lower95"]
+          and tiny["human_review_required"] is True
+          and any("ci_degenerat" in r
+                  for r in tiny["human_review_reasons"]), tiny)
+
+    # Regresi B1 EGM: p_i beda antar-pass meruntuhkan Chao
+    # faktor 4. Hitungan ekspektasi homogen p_A=0,9, p_B=0,1,
+    # N=1000: n11=90, n10=810, n01=10, n00=90. Titik psi=1
+    # tepat 1000, tetapi Chao=2755 (~2,76 x N) -- bukan batas
+    # bawah. Kedua bendera baru wajib menyala.
+    asym = estimate({"n11": 90, "n10": 810, "n01": 10,
+                     "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                "c00": 25},
+                     "bootstrap_reps": 200, "seed": 1})
+    check("regresi p_A=0,9/p_B=0,1 Chao runtuh + kedua flag",
+          asym["point_estimate"] == 1000.0
+          and asym["n_chao_lower_bound"] == 2755.0
+          and asym["human_review_required"] is True
+          and any("singleton_asimetris_ekstrem" in r
+                  for r in asym["human_review_reasons"])
+          and any("chao_melebihi_estimasi_titik" in r
+                  for r in asym["human_review_reasons"]), asym)
+    # Chao > titik material tanpa asimetri: psi=0,25 (Q=-0,6,
+    # tidak ekstrem) mengecilkan titik jauh di bawah Chao
+    # simetris; hanya flag Chao yang menyala dari pasangan baru.
+    chao_only = estimate(
+        {"n11": 100, "n10": 100, "n01": 100,
+         "canary": {"c11": 10, "c10": 20, "c01": 20, "c00": 10},
+         "bootstrap_reps": 500, "seed": 1})
+    check("Chao >> titik simetris flag chao_melebihi saja",
+          chao_only["n_chao_lower_bound"]
+          > 1.05 * chao_only["point_estimate"]
+          and any("chao_melebihi_estimasi_titik" in r
+                  for r in chao_only["human_review_reasons"])
+          and not any("singleton_asimetris_ekstrem" in r
+                      for r in chao_only["human_review_reasons"]),
+          chao_only)
+    # Kontrol negatif margin: Chao melampaui titik sebesar
+    # epsilon (rasio 1,000005, noise biasa Chao ~ titik) dan
+    # singleton simetris tidak boleh terflag / wajib tinjauan.
+    eps = estimate({"n11": 1000, "n10": 10, "n01": 10,
+                    "canary": {"c11": 9, "c10": 10, "c01": 10,
+                               "c00": 10},
+                    "bootstrap_reps": 500, "seed": 1})
+    check("Chao > titik epsilon tidak terflag (margin 5%)",
+          eps["point_estimate"] < eps["n_chao_lower_bound"]
+          < 1.05 * eps["point_estimate"]
+          and eps["human_review_required"] is False
+          and eps["human_review_reasons"] == [], eps)
 
     # Regresi: titik tenang menutupi ekor atas + canary mungil.
     # n11=1000, n10=n01=224, canary 1/1/1/1 -> psi=1, Q=0, titik
@@ -645,6 +914,7 @@ def self_test():
         lp_err = corr_err = lp_bias = 0.0
         q_sum = 0.0
         chao_sum = 0.0
+        chao_over = 0
         for _ in range(reps):
             n11, n10, n01, _n00 = _simulate_counts(rng, n_true, rho)
             c11, c10, c01, c00 = _simulate_counts(rng, 2000, rho)
@@ -656,9 +926,12 @@ def self_test():
             corr_err += abs(n_corr - n_true)
             lp_bias += lp - n_true
             q_sum += q_r
-            chao_sum += chao_lower_bound(n11, n10, n01)
+            chao_r = chao_lower_bound(n11, n10, n01)
+            chao_sum += chao_r
+            chao_over += chao_r > n_true
         results[rho] = (lp_bias / reps, lp_err / reps,
-                        corr_err / reps, q_sum / reps, chao_sum / reps)
+                        corr_err / reps, q_sum / reps, chao_sum / reps,
+                        chao_over / reps)
     check("sim rho=0 LP nyaris tak bias",
           abs(results[0.0][0]) < 0.06 * n_true, results)
     check("sim rho=0.6 LP meremehkan",
@@ -675,6 +948,41 @@ def self_test():
     check("sim Q rho=0.9 > 0.6", results[0.9][3] > 0.6, results)
     check("sim Chao rata-rata di bawah kebenaran rho=0.6 (batas bawah)",
           results[0.6][4] < n_true, results)
+    # Regresi lubang Chao faktor 2: pada rho=0 versi lama bias
+    # +25% dan melampaui N pada ~99% ulangan. Faktor 4 harus
+    # nyaris tak bias dalam rata-rata dan hanya melampaui N
+    # sekitar separuh ulangan (batas ekspektasi, bukan keras).
+    check("sim Chao rho=0 nyaris tak bias (regresi faktor 2)",
+          abs(results[0.0][4] - n_true) < 0.05 * n_true, results)
+    check("sim Chao rho=0 P(>N) sekitar separuh, bukan ~99%",
+          0.25 < results[0.0][5] < 0.75, results)
+
+    # CI 4-sel: struktural + asap coverage deterministik kecil.
+    # Coverage penuh terukur di probe kalibrasi: 92,4-94,4%
+    # (rentang antar-skenario, 4 skenario x 250 ulangan,
+    # bootstrap 300); di sini cukup pastikan mekanismenya
+    # 4-sel, lower tidak di bawah D, dan coverage asap tidak
+    # runtuh seperti versi 3-sel (80-90% pada skenario ini).
+    check("CI bootstrap 4-sel dinyatakan",
+          out["bootstrap_ci95"]["cells_resampled"] == 4
+          and "4-sel" in out["bootstrap_ci95"]["method"]
+          and out["bootstrap_ci95"]["lower95"]
+          >= out["counts"]["observed"], out["bootstrap_ci95"])
+    cov_rng = random.Random(20261212)
+    cov_hits = 0
+    cov_reps = 40
+    for i in range(cov_reps):
+        n11, n10, n01, _n00 = _simulate_counts(cov_rng, 200, 0.0, p=0.8)
+        c11, c10, c01, c00 = _simulate_counts(cov_rng, 200, 0.0, p=0.8)
+        cov_out = estimate(
+            {"n11": n11, "n10": n10, "n01": n01,
+             "canary": {"c11": c11, "c10": c10, "c01": c01,
+                        "c00": c00},
+             "bootstrap_reps": 200, "seed": 7000 + i})
+        cov_ci = cov_out["bootstrap_ci95"]
+        cov_hits += cov_ci["lower95"] <= 200 <= cov_ci["upper95"]
+    check("CI 4-sel asap coverage rho=0 p=0.8 tidak runtuh",
+          cov_hits / cov_reps >= 0.80, (cov_hits, cov_reps))
 
     # Input rusak -> InputError bersih.
     for bad in ({"n11": -1, "n10": 1, "n01": 1},

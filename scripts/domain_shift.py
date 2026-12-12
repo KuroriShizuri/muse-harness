@@ -34,7 +34,18 @@ modul ini tidak memanggil judge dan tidak menyimpan state:
       slice yang dinilai punya F1 Wilson-lower >= 0.80 DAN batas
       ATAS Wilson false-blocker <= 0.05 (bukan laju titik: laju
       titik 0.023 dari 5/215 masih konsisten dengan laju sejati
-      > 0.05, batas atasnya 0.053). Slice n < 30 tidak dinilai
+      > 0.05, batas atasnya 0.053). Status tidak-lolos dibedakan:
+      FAIL hanya bila ada slice TERBUKTI buruk (batas Wilson sisi
+      sebaliknya pun melewati ambang: F1 Wilson-upper < 0.80 atau
+      false-blocker Wilson-lower > 0.05); slice yang titiknya
+      lolos tetapi batasnya belum membuktikan (atau metrik tak
+      terukur: tanpa kasus positif/bersih) adalah
+      INSUFFICIENT_DATA "belum cukup data", bukan vonis judge
+      buruk. Ambang kebijakan 0.80/0.05 tidak berubah dan himpunan
+      PASS identik persis -- yang berubah hanya label non-PASS,
+      karena gate lama memvonis FAIL judge homogen bagus pada
+      hampir semua n realistis (batas atas Wilson false-blocker
+      <= 0.05 mustahil dibuktikan pada n kecil). Slice n < 30 tidak dinilai
       penuh, TETAPI slice kecil yang TERAMATI buruk (F1 titik
       < 0.80 atau false-blocker titik > 0.05, mis. n=29 semua
       salah) memblokir PASS menjadi INSUFFICIENT_DATA fail-closed:
@@ -156,9 +167,13 @@ def _slice_stats(records):
         "precision": precision, "recall": recall, "f1": f1,
         "f1_wilson_lower95": (wilson_lower(pseudo_s, pseudo_m)
                               if pseudo_m else None),
+        "f1_wilson_upper95": (wilson_upper(pseudo_s, pseudo_m)
+                              if pseudo_m else None),
         "false_blocker_rate": (fp / fb_denom if fb_denom else None),
         "false_blocker_wilson_upper95": (
             wilson_upper(fp, fb_denom) if fb_denom else None),
+        "false_blocker_wilson_lower95": (
+            wilson_lower(fp, fb_denom) if fb_denom else None),
         "_pseudo_s": pseudo_s, "_pseudo_m": pseudo_m,
     }
 
@@ -446,6 +461,7 @@ def evaluate(payload):
             entry["f1_shrunk_eb"] = shrunk
             entry["gate_evaluated"] = s["n"] >= WORST_SLICE_MIN_N
             entry["gate_pass"] = None
+            entry["gate_failure_kind"] = None
             # Slice kecil teramati buruk (titik, bukan batas Wilson:
             # yang menghukum adalah pengamatan buruknya, bukan
             # sekadar ketidakpastian n kecil).
@@ -482,14 +498,34 @@ def evaluate(payload):
                          and s["false_blocker_wilson_upper95"]
                          <= FALSE_BLOCKER_MAX)
                 entry["gate_pass"] = bool(f1_ok and fb_ok)
+                # Terbukti buruk = batas Wilson sisi sebaliknya
+                # pun melewati ambang (bahkan batas optimistisnya
+                # buruk). Gagal tanpa itu = belum cukup data untuk
+                # membuktikan lolos, bukan vonis buruk. Metrik tak
+                # terukur (None) tidak pernah terbukti buruk.
+                proven_bad = (
+                    (s["f1_wilson_upper95"] is not None
+                     and s["f1_wilson_upper95"] < F1_LOWER_MIN)
+                    or (s["false_blocker_wilson_lower95"] is not None
+                        and s["false_blocker_wilson_lower95"]
+                        > FALSE_BLOCKER_MAX))
+                entry["gate_failure_kind"] = (
+                    None if entry["gate_pass"] else
+                    "terbukti_buruk" if proven_bad
+                    else "belum_cukup_data")
                 if not entry["gate_pass"]:
                     failing.append({
                         "dimension": dim_name, "slice": k, "n": s["n"],
+                        "f1": s["f1"],
                         "f1_wilson_lower95": s["f1_wilson_lower95"],
+                        "f1_wilson_upper95": s["f1_wilson_upper95"],
                         "false_blocker_rate": s["false_blocker_rate"],
                         "false_blocker_wilson_upper95":
                             s["false_blocker_wilson_upper95"],
+                        "false_blocker_wilson_lower95":
+                            s["false_blocker_wilson_lower95"],
                         "f1_ok": f1_ok, "false_blocker_ok": fb_ok,
+                        "failure_kind": entry["gate_failure_kind"],
                     })
             dim_out[k] = entry
         slices_out[dim_name] = {
@@ -502,11 +538,18 @@ def evaluate(payload):
     micro = _slice_stats(records)
     micro_out = {k: v for k, v in micro.items()
                  if not k.startswith("_")}
-    if failing:
+    proven_bad_slices = [f for f in failing
+                         if f["failure_kind"] == "terbukti_buruk"]
+    insufficient_slices = [f for f in failing
+                           if f["failure_kind"] == "belum_cukup_data"]
+    if proven_bad_slices:
         gate_status = "FAIL"
-    elif evaluated == 0 or small_bad:
-        # Slice kecil teramati buruk memblokir PASS fail-closed:
-        # belum FAIL formal (n < min), tetapi tidak boleh lolos.
+    elif failing or evaluated == 0 or small_bad:
+        # Belum terbukti lolos (batas Wilson belum cukup, metrik
+        # tak terukur, slice kecil teramati buruk, atau tidak ada
+        # slice ternilai): fail-closed INSUFFICIENT_DATA, bukan
+        # PASS dan bukan vonis FAIL judge buruk. Himpunan PASS
+        # identik dengan gate lama; ambang 0.80/0.05 utuh.
         gate_status = "INSUFFICIENT_DATA"
     else:
         gate_status = "PASS"
@@ -523,11 +566,18 @@ def evaluate(payload):
             "false_blocker_max": FALSE_BLOCKER_MAX,
             "slices_evaluated": evaluated,
             "failing_slices": failing,
+            "proven_bad_slices": proven_bad_slices,
+            "insufficient_evidence_slices": insufficient_slices,
             "small_bad_slices": small_bad,
             "note": ("Gate memakai F1 Wilson-lower dan false-blocker "
                      "Wilson-upper mentah, bukan nilai menyusut EB "
-                     "atau laju titik; slice n<min teramati buruk "
-                     "memblokir PASS menjadi INSUFFICIENT_DATA; "
+                     "atau laju titik; PASS mensyaratkan keduanya "
+                     "terbukti (ambang 0.80/0.05 utuh). FAIL hanya "
+                     "bila ada slice terbukti buruk (F1 Wilson-upper "
+                     "< 0.80 atau false-blocker Wilson-lower > "
+                     "0.05); gagal lain = INSUFFICIENT_DATA belum "
+                     "cukup data, termasuk slice n<min teramati "
+                     "buruk yang memblokir PASS fail-closed; "
                      "metrik mikro tidak menutupi slice yang "
                      "gagal/buruk."),
         },
@@ -653,14 +703,19 @@ def self_test():
 
     # Regresi EGM: false-blocker dinilai batas atas Wilson, bukan
     # laju titik. 5/215 = 0.023 titik lolos 0.05, tetapi batas
-    # atas 0.053 > 0.05 -> FAIL walau F1 lolos.
+    # atas 0.053 > 0.05 -> tidak PASS walau F1 lolos. Regresi
+    # kalibrasi: itu belum cukup data (batas bawah Wilson jauh
+    # di bawah 0.05), BUKAN FAIL terbukti buruk.
     records = _bulk("a", 1000, "r1", tp=180, fp=5, fn=5, tn=210)
     out = evaluate({"records": records})
-    check("false-blocker Wilson upper menggagalkan walau titik lolos",
-          out["worst_slice_gate"]["status"] == "FAIL"
+    check("false-blocker Wilson upper: belum cukup data, bukan FAIL",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
+          and out["worst_slice_gate"]["proven_bad_slices"] == []
           and any(f["f1_ok"] and not f["false_blocker_ok"]
+                  and f["failure_kind"] == "belum_cukup_data"
                   and f["false_blocker_rate"] <= 0.05
                   < f["false_blocker_wilson_upper95"]
+                  and f["false_blocker_wilson_lower95"] <= 0.05
                   for f in out["worst_slice_gate"]["failing_slices"]),
           out["worst_slice_gate"])
 
@@ -735,12 +790,43 @@ def self_test():
           and const["candidates"][1]["decision"]
           == "ABSTAIN_HUMAN_TRIAGE", const)
 
-    # False-blocker tak terukur (semua TP) tidak meloloskan gate.
+    # False-blocker tak terukur (semua TP) tidak meloloskan gate,
+    # tetapi juga bukan terbukti buruk: belum cukup data.
     out = evaluate({"records": _bulk("a", 1000, "r", 100, 0, 0, 0)})
-    check("fb tak terukur gate FAIL",
-          out["worst_slice_gate"]["status"] == "FAIL"
+    check("fb tak terukur: INSUFFICIENT_DATA, bukan PASS/FAIL",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
           and any(not f["false_blocker_ok"]
+                  and f["failure_kind"] == "belum_cukup_data"
                   for f in out["worst_slice_gate"]["failing_slices"]))
+
+    # Tripartisi kalibrasi: judge titik-bagus n kecil (F1 0.938,
+    # fb titik 0.02, batas Wilson belum membuktikan fb <= 0.05)
+    # -> INSUFFICIENT_DATA; slice terbukti buruk (F1 Wilson-upper
+    # < 0.80) -> FAIL; campuran keduanya -> FAIL didahulukan.
+    out = evaluate({"records": _bulk("a", 1000, "r", tp=45, fp=1,
+                                     fn=5, tn=49)})
+    check("titik bagus n kecil: belum cukup data, bukan FAIL",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
+          and out["worst_slice_gate"]["proven_bad_slices"] == []
+          and bool(out["worst_slice_gate"]
+                   ["insufficient_evidence_slices"]),
+          out["worst_slice_gate"])
+    out = evaluate({"records": _bulk("a", 1000, "r", tp=10, fp=10,
+                                     fn=10, tn=70)})
+    check("terbukti buruk: FAIL dengan failure_kind",
+          out["worst_slice_gate"]["status"] == "FAIL"
+          and any(f["failure_kind"] == "terbukti_buruk"
+                  and f["f1_wilson_upper95"] < F1_LOWER_MIN
+                  for f in out["worst_slice_gate"]
+                  ["proven_bad_slices"]),
+          out["worst_slice_gate"])
+    records = (_bulk("good", 1000, "r1", tp=45, fp=1, fn=5, tn=49)
+               + _bulk("bad", 1000, "r1", tp=10, fp=10, fn=10, tn=70))
+    out = evaluate({"records": records})
+    check("campuran terbukti buruk + belum cukup: FAIL menang",
+          out["worst_slice_gate"]["status"] == "FAIL"
+          and bool(out["worst_slice_gate"]["proven_bad_slices"]),
+          out["worst_slice_gate"])
     # Kandidat OOD kosong bukan IN_DISTRIBUTION.
     check("OOD kandidat kosong triase",
           ood_gate([[float(i)] for i in range(30)], [])["status"]

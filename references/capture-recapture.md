@@ -18,10 +18,28 @@ keduanya (tidak teramati — inilah blind-spot yang diestimasi).
   antar-pass dan peluang tangkap homogen.
 - **Chapman:** `N = ((n11+n10+1)(n11+n01+1)/(n11+1)) - 1`, koreksi
   bias sampel kecil; tetap mengasumsikan independensi.
-- **Chao lower bound (bias-corrected):**
-  `N >= D + f1(f1-1)/(2(f2+1))`, `f1 = n10+n01`, `f2 = n11`.
-  Ini batas bawah di bawah heterogenitas peluang tangkap, bukan
-  estimasi titik; nilai sebenarnya bisa jauh di atasnya.
+- **Chao dua-pass (bias-corrected), batas bawah ekspektasi:**
+  `D + f1(f1-1)/(4(f2+1))`, `f1 = n10+n01`, `f2 = n11` (bentuk
+  tak terkoreksi `f1^2/(4 f2)` adalah plug-in dari
+  Cauchy-Schwarz `E[n00] >= (E[f1]/2)^2/E[f2]`; `f1/f2`
+  teramati menggantikan `E[f1]/E[f2]`). **Faktor 4 hanya sah
+  bila tiap item `i` punya peluang tangkap `p_i` yang sama di
+  kedua pass** — heterogenitas antar-item boleh, beda
+  antar-pass tidak. Hanya di bawah asumsi itu
+  `E[f1] = sum 2 p_i(1-p_i)`, `E[f2] = sum p_i^2`,
+  `E[n00] = sum (1-p_i)^2`, dan `E[n10] = E[n01]`. Bila `p_i`
+  beda antar-pass batasnya runtuh: homogen `p_A=0,9`,
+  `p_B=0,1` (N=1000: `n11=90, n10=810, n01=10`) memberi
+  Chao=2755, ~2,76 x N sejati — bukan batas bawah sama sekali;
+  singleton sangat asimetris atau Chao jauh di atas estimasi
+  titik karena itu wajib tinjauan (lihat bendera). Faktor 2
+  adalah Chao1 Poisson/banyak-sampel dan salah di sini: pada
+  rho=0 ia bias +25% dan melampaui N sejati pada ~99% ulangan
+  simulasi. Ini batas dalam ekspektasi, bukan batas keras per
+  sampel (pada rho=0 versi faktor 4 tetap di atas N pada
+  ~47-54% ulangan karena noise) dan bukan estimasi titik;
+  field `chao_bound_kind` menyatakan asumsi `p_i` sama ini di
+  output.
 - **Koreksi dependensi dari canary:** bank canary yang ditanam
   memberi tabel penuh termasuk `c00` yang diketahui, sehingga odds
   ratio dependensi terukur: `psi = (c11*c00)/(c10*c01)`, lalu
@@ -40,14 +58,30 @@ keduanya (tidak teramati — inilah blind-spot yang diestimasi).
   mewakili populasi, atau kedua pass saling menghindari item
   yang sama secara artifisial).
 - **CI bootstrap deterministik** (seed bawaan tetap, bisa diganti):
-  resampling multinomial **tersmoothing Jeffreys +0,5 pseudocount
-  per sel** (peluang resampling sebanding hitungan+0,5, total
-  resampling tetap total teramati) atas hitungan teramati dan
-  tabel canary penuh; persentil 2,5/97,5 untuk `N_corr` (atau
-  Chapman tanpa canary). Smoothing ini wajib, bukan kosmetik:
+  resampling multinomial **empat sel** populasi (`n11, n10, n01`,
+  dan `n00` terestimasi; total resampling `round(estimasi titik)`)
+  **tersmoothing Jeffreys +0,5 pseudocount per sel** dan tabel
+  canary penuh; persentil **bias-corrected (BC, akselerasi 0)**
+  untuk `N_corr` (atau Chapman tanpa canary; di batas
+  `n00_hat=0` persentil polos, karena geseran BC dapat
+  menyempitkan interval batas sampai nyaris/sampai degenerat —
+  dan field `method` menyatakan cabang yang benar-benar
+  dipakai, tidak mengklaim BC di batas itu). Resampling 3 sel
+  teramati saja menahan D tetap, menghilangkan varians `n00`,
+  dan CI nominal 95% undercover 80-92% pada simulasi kalibrasi
+  (N=200, C=200). Coverage 4-sel: **92,4-94,4%** — satu angka
+  kanonis, rentang antar-skenario atas 4 skenario kalibrasi
+  (250 ulangan/skenario, bootstrap 300), batas bawah diklamp
+  ke D teramati. Dependensi tanpa canary tetap bias yang tidak
+  dicover bootstrap mana pun (coverage 0% pada rho=0,6 tanpa
+  canary; bendera `psi_tidak_tersedia` wajib tinjauan).
+  Smoothing ini wajib, bukan kosmetik:
   tanpa itu sel singleton nol tidak pernah muncul di resample dan
   CI degenerat `[N, N]` — overlap sempurna `n11=100, n10=n01=0`
-  dulu memberi CI `[100, 100]` dan lolos tanpa tinjauan. Total
+  dulu memberi CI `[100, 100]` dan lolos tanpa tinjauan.
+  Smoothing mengurangi, tidak menghapus, degenerasi: kasus
+  ekstrem sangat kecil (mis. `n11=1, n10=n01=0`) tetap bisa
+  lebar-nol dan ditangkap bendera `ci_degenerat`. Total
   > 5000 memakai aproksimasi normal binomial — dinyatakan di
   field `method` output.
 
@@ -56,8 +90,20 @@ keduanya (tidak teramati — inilah blind-spot yang diestimasi).
 `human_review_required` bila salah satu: `n11 = 0` atau `n11 < 10`,
 **singleton nol** (`n10 = 0` atau `n01 = 0`: estimasi titik
 `n00 = 0` adalah nilai batas, bukan bukti blind-spot nol — CI
-tersmoothing tidak degenerat tetapi keputusan tetap wajib
-manusia), `Q > 0,6`, `Q < -0,6` (dependensi negatif ekstrem),
+tersmoothing biasanya tidak degenerat di sini, tidak dijamin,
+tetapi keputusan tetap wajib manusia),
+**singleton asimetris ekstrem**
+(`singleton_asimetris_ekstrem`: rasio `max(n10,n01)/min(n10,n01)
+>= 3` dan `|n10-n01|/sqrt(f1) >= 3` — di bawah `p_i` sama kedua
+pass `E[n10]=E[n01]` dan bersyarat pada `f1`,
+`n10 ~ Binomial(f1, 0,5)`, jadi asimetri sebesar itu meragukan
+asumsi Chao faktor 4; regresi `p_A=0,9/p_B=0,1` di self-test),
+**Chao melampaui estimasi titik secara material**
+(`chao_melebihi_estimasi_titik`: Chao `> 1,05` x titik — batas
+bawah ekspektasi yang jauh di atas titik adalah inkonsistensi
+internal asumsi `p_i` sama / psi; lampauan epsilon tidak
+ditandai karena di bawah homogenitas Chao ~ LP ~ titik adalah
+noise biasa), `Q > 0,6`, `Q < -0,6` (dependensi negatif ekstrem),
 **total canary < 30** (`canary_kecil`; psi/Q dari bank sekecil
 itu terlalu berisik untuk dipercaya, betapa pun tenangnya titik;
 field `canary_total`), fraksi terlewat terestimasi
@@ -88,7 +134,12 @@ empiris, bukan standar literatur.
   menggelembungkan `n10/n01` dan mengecilkan `n11`.
 - Heterogenitas peluang tangkap di dalam pass (item sulit untuk
   semua orang) adalah persis korelasi positif yang membuat LP
-  meremehkan; Chao hanya memberi batas bawah untuk itu.
+  meremehkan; Chao hanya memberi batas bawah ekspektasi untuk
+  itu, dan hanya bila `p_i` item yang sama berlaku di kedua
+  pass. Pass yang sistematis lebih kuat/lemah (mis. model atau
+  prompt berbeda) melanggar asumsi itu: Chao bisa jauh di atas
+  N sejati, dan bendera asimetri singleton / Chao-di-atas-titik
+  adalah detektornya, bukan perbaikannya.
 - Self-test simulasi (kopula Gaussian, rho 0/0,3/0,6/0,9, seed
   tetap) membuktikan arah bias LP dan bahwa koreksi psi lebih dekat
   ke kebenaran **di bawah model simulasi itu**, termasuk canary

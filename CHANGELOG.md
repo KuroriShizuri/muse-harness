@@ -2,6 +2,40 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — perbaikan kalibrasi capture-recapture + domain-shift
+
+Tiga lubang terbukti simulasi kalibrasi empiris ditutup win-win
+tanpa melemahkan kontrol aman. (1) Chao dua-pass: faktor penyebut
+2 (Chao1 Poisson, bias +25% dan melampaui N pada ~99% ulangan
+rho=0) diganti 4 (`D + f1(f1-1)/(4(f2+1))`, plug-in dari
+`E[n00] >= (E[f1]/2)^2/E[f2]`) dan dilabeli batas bawah
+**ekspektasi** di output (`chao_bound_kind`), bukan batas keras
+per sampel; regresi rho=0 masuk self-test. Review EGM atas
+perbaikan ini (TIDAK LOLOS, B1) menutup celah asumsinya: faktor
+4 hanya sah bila `p_i` sama di kedua pass — kini dinyatakan di
+docstring modul/fungsi, referensi, dan `chao_bound_kind` — dan
+pelanggaran teramatinya wajib tinjauan
+(`singleton_asimetris_ekstrem`: rasio singleton >= 3 dan
+`|n10-n01|/sqrt(f1) >= 3`; `chao_melebihi_estimasi_titik`:
+Chao > 1,05 x titik, margin agar lampauan epsilon noise tidak
+terflag); regresi `p_A=0,9/p_B=0,1` (Chao 2755 vs N=1000)
+masuk self-test. (2) CI bootstrap capture: resampling 3 sel
+teramati (undercover 80-92%) diganti 4 sel termasuk `n00`
+terestimasi dengan persentil bias-corrected (persentil polos di
+batas `n00_hat=0`, dan field `method` kini menyatakan cabang
+itu apa adanya, tidak mengklaim BC di batas); coverage satu
+angka kanonis 92,4-94,4% (rentang antar-skenario, 4 skenario x
+250 ulangan, bootstrap 300) di semua tempat, dependensi
+tanpa canary tetap bias tak tercover dan wajib tinjauan.
+Klaim degenerat dilonggarkan: smoothing mengurangi, tidak
+menghapus, CI lebar-nol (kasus sangat kecil tetap bisa
+degenerat, ditangkap `ci_degenerat`).
+(3) Gate domain-shift: FAIL kini hanya untuk slice terbukti buruk
+(F1 Wilson-upper < 0,80 atau false-blocker Wilson-lower > 0,05);
+gagal lain INSUFFICIENT_DATA `belum_cukup_data`. Ambang kebijakan
+0,80/0,05 dan himpunan PASS tidak berubah. Self-test:
+capture_recapture 36 -> 46, domain_shift 33 -> 36 pemeriksaan.
+
 ## 2026-12-12 — promosi 8 modul baru + lantai pi shadow PPI (blocker EGM merge)
 
 Delapan modul stdlib baru terdaftar di `SCRIPTS_SELF_TEST`

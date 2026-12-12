@@ -43,20 +43,35 @@ Slice `n >= 30` dinilai penuh. Lolos bila **semua** slice yang
 dinilai punya F1 Wilson-lower >= 0,80 **dan** batas **atas**
 Wilson false-blocker <= 0,05 — bukan laju titiknya: 5/215 = 0,023
 lolos sebagai titik tetapi batas atasnya 0,053, masih konsisten
-dengan laju sejati di atas ambang, jadi FAIL. Slice `n < 30`
+dengan laju sejati di atas ambang, jadi tidak PASS. Status
+tidak-lolos dibedakan tanpa mengubah ambang kebijakan
+0,80/0,05 dan tanpa mengubah himpunan PASS: **FAIL** hanya bila
+ada slice **terbukti buruk** (batas Wilson sisi sebaliknya pun
+melewati ambang: F1 Wilson-upper < 0,80 atau false-blocker
+Wilson-lower > 0,05; field `failure_kind=terbukti_buruk`,
+daftar `proven_bad_slices`); gagal lain — titik lolos tetapi
+batas belum membuktikan, atau metrik tak terukur — adalah
+**INSUFFICIENT_DATA** `belum_cukup_data` (daftar
+`insufficient_evidence_slices`), bukan vonis judge buruk. Ini
+menutup lubang kalibrasi gate lama yang memvonis FAIL judge
+homogen bagus pada hampir semua n realistis karena batas atas
+Wilson false-blocker <= 0,05 mustahil dibuktikan pada n kecil.
+Slice `n < 30`
 tidak dinilai penuh, tetapi slice kecil yang **teramati buruk**
 (F1 titik < 0,80 atau false-blocker titik > 0,05 — mis. n=29
 semua salah) memblokir PASS menjadi `INSUFFICIENT_DATA`
 fail-closed dan terdaftar di `small_bad_slices`; slice kecil
 teramati baik tidak memblokir. Tanpa slice yang bisa dinilai
-hasilnya juga `INSUFFICIENT_DATA`, bukan lolos. FAIL slice
-ternilai didahulukan atas INSUFFICIENT_DATA slice kecil. Metrik mikro keseluruhan
+hasilnya juga `INSUFFICIENT_DATA`, bukan lolos. FAIL terbukti
+buruk didahulukan atas INSUFFICIENT_DATA. Metrik mikro keseluruhan
 dilaporkan tetapi tidak menutupi slice gagal — self-test membuktikan
 kasus mikro F1 > 0,95 dengan gate FAIL karena satu slice buruk.
-Slice semua-TN (F1 tak terdefinisi, false-blocker 0) gagal syarat
-F1 bila n >= 30: tidak ada bukti deteksi di slice itu. Sebaliknya
-slice tanpa kasus bersih (false-blocker tak terukur) juga tidak
-lolos: tak terukur bukan bukti <= 0,05.
+Slice semua-TN (F1 tak terdefinisi, false-blocker 0) tidak lolos
+syarat F1 bila n >= 30: tidak ada bukti deteksi di slice itu —
+statusnya INSUFFICIENT_DATA, bukan FAIL, karena tidak ada bukti
+buruk juga. Sebaliknya slice tanpa kasus bersih (false-blocker
+tak terukur) juga tidak lolos: tak terukur bukan bukti <= 0,05,
+dan sama-sama INSUFFICIENT_DATA.
 
 ## Gate OOD
 
@@ -103,8 +118,10 @@ kandidat aman bila di dalam ambang.
   metrik slice tanpa terdeteksi modul ini.
 - Banyak slice berarti banyak peluang satu slice gagal karena
   kebetulan; gate ini sengaja konservatif (worst-slice), jadi
-  FAIL adalah sinyal investigasi, bukan vonis bahwa judge buruk
-  secara keseluruhan.
+  FAIL terbukti buruk adalah sinyal investigasi slice itu, dan
+  INSUFFICIENT_DATA berarti kumpulkan data slice lebih banyak
+  (orde ~1200/slice untuk judge bagus pada prevalensi 0,5
+  menurut simulasi kalibrasi), bukan vonis judge buruk.
 
 ## Penggunaan
 
