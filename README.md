@@ -143,8 +143,15 @@ shadow estimates remain pre-human. Strongest first:
   upper bound below 2% (clean false-blocker) needs n >= 189
   with k=0 events, 280 with k=1, 361 with k=2; below 5%
   (injection escape) needs n >= 73 (k=0), 110 (k=1), 142
-  (k=2). The current clean denominator (0/59, Wilson upper
-  6.11%) is therefore not decision-grade for a <2% claim, and
+  (k=2). Pooling the three internal clean sets run under the same
+  judge head and descriptive packet format (59 fresh-pool +
+  48 + 82 later disjoint clean cases, all false-blocker 0), the pooled
+  clean denominator is 0/189, Wilson upper 1.99% -- decision-grade
+  for a <2% claim on these internal sets only; the sets are
+  synthetic/descriptive, single-model, and their raw data is not
+  in this clone, so this is not a production false-blocker rate.
+  The 0/59 fresh-pool subset alone (Wilson upper 6.11%) is not
+  decision-grade, and
   the 0/60 co-evolution bound (Wilson upper 6.02%) is not <5%
   two-sided; only 0/74 (4.93%) and 0/91 (4.05%) clear 5%
   two-sided. Planning with realistic k (conservative
@@ -166,7 +173,7 @@ shadow estimates remain pre-human. Strongest first:
 
   | Claim | Current evidence | Promotion requirement |
   |---|---|---|
-  | Clean false-blocker <2% | 0/59, Wilson upper 6.11% | n>=189 at k=0 (280 at k=1), two-sided |
+  | Clean false-blocker <2% | pooled internal 0/189, Wilson upper 1.99% (synthetic/descriptive, single model) | production/human-labeled clean denominator |
   | Injection escape <5% | 0/74 and 0/91 clear it two-sided; 0/60 does not | n>=73 at k=0 per set, two-sided |
   | Shadow prevalence/escape | pre-human simulation only, no human/outcome labels | labeled shadow epoch, pi>=0.10 strata, ESS>=30 |
   | Statistical superiority | tied detection, small samples | paired cluster-bootstrap LCB > 0 on the primary metric plus safety noninferiority, pre-registered |
