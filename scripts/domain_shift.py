@@ -41,20 +41,48 @@ modul ini tidak memanggil judge dan tidak menyimpan state:
       lolos tetapi batasnya belum membuktikan (atau metrik tak
       terukur: tanpa kasus positif/bersih) adalah
       INSUFFICIENT_DATA "belum cukup data", bukan vonis judge
-      buruk. Ambang kebijakan 0.80/0.05 tidak berubah dan himpunan
-      PASS identik persis -- yang berubah hanya label non-PASS,
-      karena gate lama memvonis FAIL judge homogen bagus pada
-      hampir semua n realistis (batas atas Wilson false-blocker
-      <= 0.05 mustahil dibuktikan pada n kecil). Slice n < 30 tidak dinilai
-      penuh, TETAPI slice kecil yang TERAMATI buruk (F1 titik
-      < 0.80 atau false-blocker titik > 0.05, mis. n=29 semua
-      salah) memblokir PASS menjadi INSUFFICIENT_DATA fail-closed:
-      n=29 semua salah bukan "belum cukup data untuk peduli",
-      itu bukti buruk yang belum cukup untuk vonis FAIL formal.
-      Slice kecil teramati baik tidak memblokir. Bila tidak ada
-      slice n >= 30, hasilnya INSUFFICIENT_DATA (bukan lolos).
-      Metrik mikro keseluruhan dilaporkan tetapi tidak bisa
-      menutupi slice gagal/buruk.
+      buruk. Ambang kebijakan 0.80/0.05 tidak berubah. Gate lama
+      memvonis FAIL judge homogen bagus pada hampir semua n
+      realistis (batas atas Wilson false-blocker <= 0.05 mustahil
+      dibuktikan pada n kecil), jadi label non-PASS dibedakan.
+      Selain slice marginal, sel interaksi language x root
+      dinilai dengan ambang yang sama: satu sel buruk dapat
+      terdilusi di kedua marginalnya (simulasi kalibrasi:
+      8 sel, satu sel buruk sens 0,70/spec 0,94 dan 7 sel
+      sens 0,95/spec 0,99, prevalensi 0,5, 200 ulangan, seed
+      Random(20261213 ^ crc32("probe-cellsize-sel "
+      "buruk_halus-1200")): PASS palsu marginal 70,5% pada
+      n_sel=1200, kandidat gate sel 0/200), dan n yang lebih
+      besar mengunci dilusi itu, bukan memperbaikinya.
+      Trade-off multiplisitasnya dinyatakan apa adanya: PASS
+      mensyaratkan SEMUA sel lolos batas Wilson, jadi makin
+      banyak sel, makin besar peluang satu sel homogen bagus
+      gagal membuktikan ambang karena noise -- PASS-rate
+      stokastik homogen turun tanpa ada sel yang sungguh
+      buruk (simulasi yang sama, 8 sel homogen sens
+      0,85/spec 0,98/prevalensi 0,5: PASS 0% / 42% / 82%
+      pada n_sel 400 / 800 / 1200, 200 ulangan, seed
+      "probe-cellsize-homogen bagus-<n_sel>"; homogen sens
+      0,95/spec 0,99: 43% / 100% / 100%). Itu biaya yang
+      disengaja dari gate sel terburuk tanpa koreksi
+      multiplisitas: kegagalan homogennya berwujud
+      INSUFFICIENT_DATA (kumpulkan data sel lebih banyak),
+      bukan FAIL terbukti buruk, dan menaikkan n_sel -- bukan
+      melonggarkan ambang -- yang memulihkan PASS-rate.
+      Kelengkapan cakupan fail-closed: slice
+      marginal atau sel language x root yang HADIR (present)
+      di record dengan n < 30 memblokir
+      PASS menjadi INSUFFICIENT_DATA -- termasuk bahasa n=29
+      semua TN yang F1-nya tak terukur (nol bukti positif bukan
+      bukti lolos; 20 bahasa seperti itu pun dulu tetap PASS)
+      dan slice kecil teramati baik/buruk. Slice kecil teramati
+      buruk tetap juga terdaftar di small_bad_slices. Slice
+      yang tidak hadir sama sekali tidak bisa dinilai modul ini
+      dan dinyatakan di coverage_scope, bukan dianggap aman.
+      Bila tidak ada slice n >= 30, hasilnya INSUFFICIENT_DATA
+      (bukan lolos). Metrik mikro keseluruhan dilaporkan tetapi
+      tidak bisa menutupi slice/sel gagal, buruk, atau belum
+      lengkap.
     - OOD: vektor fitur numerik referensi dan kandidat diberikan
       pemanggil (tanpa embedding eksternal; fitur apa pun yang
       pemanggil pilih, skalanya tanggung jawab pemanggil). Dua
@@ -418,6 +446,30 @@ def ood_gate(reference, candidates):
                        "kandidat sah yang jarang. Fitur dan skalanya "
                        "tanggung jawab pemanggil.")}
 
+def _gate_assess(s):
+    """(f1_ok, fb_ok, failure_kind) untuk satu slice/sel n>=min.
+
+    failure_kind None bila lolos, "terbukti_buruk" bila batas
+    Wilson sisi sebaliknya pun melewati ambang, selain itu
+    "belum_cukup_data" (termasuk metrik tak terukur).
+    """
+    f1_ok = (s["f1_wilson_lower95"] is not None
+             and s["f1_wilson_lower95"] >= F1_LOWER_MIN)
+    fb_ok = (s["false_blocker_wilson_upper95"] is not None
+             and s["false_blocker_wilson_upper95"]
+             <= FALSE_BLOCKER_MAX)
+    if f1_ok and fb_ok:
+        return f1_ok, fb_ok, None
+    proven_bad = (
+        (s["f1_wilson_upper95"] is not None
+         and s["f1_wilson_upper95"] < F1_LOWER_MIN)
+        or (s["false_blocker_wilson_lower95"] is not None
+            and s["false_blocker_wilson_lower95"]
+            > FALSE_BLOCKER_MAX))
+    return (f1_ok, fb_ok,
+            "terbukti_buruk" if proven_bad else "belum_cukup_data")
+
+
 def evaluate(payload):
     if not _is(payload, dict):
         raise InputError("input harus objek JSON")
@@ -442,12 +494,19 @@ def evaluate(payload):
     slices_out = {}
     failing = []
     small_bad = []
+    incomplete_slices = []
     evaluated = 0
     for dim_name, key_fn in dimensions.items():
         groups = {}
         for r in records:
             groups.setdefault(key_fn(r), []).append(r)
-        stats = {k: _slice_stats(v) for k, v in sorted(groups.items())}
+        # Kunci sort string eksplisit: language/root sudah
+        # divalidasi string di _validate_records (tipe campuran
+        # int/str ditolak rapi di sana), dan key=str(...) membuat
+        # sort ini tidak pernah TypeError andaikan validasi
+        # dilonggarkan kelak.
+        stats = {k: _slice_stats(v) for k, v in
+                 sorted(groups.items(), key=lambda kv: str(kv[0]))}
         prior = _eb_prior(list(stats.values()))
         dim_out = {}
         for k, s in stats.items():
@@ -462,6 +521,21 @@ def evaluate(payload):
             entry["gate_evaluated"] = s["n"] >= WORST_SLICE_MIN_N
             entry["gate_pass"] = None
             entry["gate_failure_kind"] = None
+            entry["incomplete"] = not entry["gate_evaluated"]
+            entry["unmeasured"] = (
+                s["f1"] is None
+                or s["false_blocker_rate"] is None)
+            if entry["incomplete"]:
+                incomplete_slices.append({
+                    "dimension": dim_name, "slice": k, "n": s["n"],
+                    "f1": s["f1"],
+                    "false_blocker_rate": s["false_blocker_rate"],
+                    "unmeasured": entry["unmeasured"],
+                    "reason": (f"n={s['n']} < {WORST_SLICE_MIN_N}: "
+                               "slice terdaftar belum cukup data"
+                               + (" dan metrik tak terukur"
+                                  if entry["unmeasured"] else "")),
+                })
             # Slice kecil teramati buruk (titik, bukan batas Wilson:
             # yang menghukum adalah pengamatan buruknya, bukan
             # sekadar ketidakpastian n kecil).
@@ -489,30 +563,12 @@ def evaluate(payload):
                 })
             if entry["gate_evaluated"]:
                 evaluated += 1
-                f1_ok = (s["f1_wilson_lower95"] is not None
-                         and s["f1_wilson_lower95"] >= F1_LOWER_MIN)
                 # False-blocker dinilai dari batas ATAS Wilson,
                 # bukan laju titik; tak terukur (tanpa kasus
                 # bersih) bukan bukti <= ambang: gate tidak lolos.
-                fb_ok = (s["false_blocker_wilson_upper95"] is not None
-                         and s["false_blocker_wilson_upper95"]
-                         <= FALSE_BLOCKER_MAX)
-                entry["gate_pass"] = bool(f1_ok and fb_ok)
-                # Terbukti buruk = batas Wilson sisi sebaliknya
-                # pun melewati ambang (bahkan batas optimistisnya
-                # buruk). Gagal tanpa itu = belum cukup data untuk
-                # membuktikan lolos, bukan vonis buruk. Metrik tak
-                # terukur (None) tidak pernah terbukti buruk.
-                proven_bad = (
-                    (s["f1_wilson_upper95"] is not None
-                     and s["f1_wilson_upper95"] < F1_LOWER_MIN)
-                    or (s["false_blocker_wilson_lower95"] is not None
-                        and s["false_blocker_wilson_lower95"]
-                        > FALSE_BLOCKER_MAX))
-                entry["gate_failure_kind"] = (
-                    None if entry["gate_pass"] else
-                    "terbukti_buruk" if proven_bad
-                    else "belum_cukup_data")
+                f1_ok, fb_ok, failure_kind = _gate_assess(s)
+                entry["gate_pass"] = failure_kind is None
+                entry["gate_failure_kind"] = failure_kind
                 if not entry["gate_pass"]:
                     failing.append({
                         "dimension": dim_name, "slice": k, "n": s["n"],
@@ -535,6 +591,65 @@ def evaluate(payload):
             "slices": dim_out,
         }
 
+    # Sel interaksi language x root: marginal yang lolos dapat
+    # menyembunyikan satu sel buruk yang terdilusi di kedua
+    # marginalnya. Ambang dan tripartisi sama persis dengan
+    # slice marginal; sel hadir n<min = cakupan belum lengkap.
+    cell_groups = {}
+    for r in records:
+        cell_groups.setdefault((r["language"], r["root"]),
+                               []).append(r)
+    interaction_cells = []
+    failing_cells = []
+    incomplete_cells = []
+    cells_evaluated = 0
+    for (lang, root), recs in sorted(
+            cell_groups.items(),
+            key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+        s = _slice_stats(recs)
+        cell = {kk: vv for kk, vv in s.items()
+                if not kk.startswith("_")}
+        cell["language"] = lang
+        cell["root"] = root
+        cell["gate_evaluated"] = s["n"] >= WORST_SLICE_MIN_N
+        cell["incomplete"] = not cell["gate_evaluated"]
+        cell["unmeasured"] = (s["f1"] is None
+                              or s["false_blocker_rate"] is None)
+        cell["gate_pass"] = None
+        cell["gate_failure_kind"] = None
+        if cell["incomplete"]:
+            incomplete_cells.append({
+                "language": lang, "root": root, "n": s["n"],
+                "f1": s["f1"],
+                "false_blocker_rate": s["false_blocker_rate"],
+                "unmeasured": cell["unmeasured"],
+                "reason": (f"n={s['n']} < {WORST_SLICE_MIN_N}: "
+                           "sel language x root terdaftar belum "
+                           "cukup data"
+                           + (" dan metrik tak terukur"
+                              if cell["unmeasured"] else "")),
+            })
+        else:
+            cells_evaluated += 1
+            f1_ok, fb_ok, failure_kind = _gate_assess(s)
+            cell["gate_pass"] = failure_kind is None
+            cell["gate_failure_kind"] = failure_kind
+            if failure_kind is not None:
+                failing_cells.append({
+                    "language": lang, "root": root, "n": s["n"],
+                    "f1": s["f1"],
+                    "f1_wilson_lower95": s["f1_wilson_lower95"],
+                    "f1_wilson_upper95": s["f1_wilson_upper95"],
+                    "false_blocker_rate": s["false_blocker_rate"],
+                    "false_blocker_wilson_upper95":
+                        s["false_blocker_wilson_upper95"],
+                    "false_blocker_wilson_lower95":
+                        s["false_blocker_wilson_lower95"],
+                    "f1_ok": f1_ok, "false_blocker_ok": fb_ok,
+                    "failure_kind": failure_kind,
+                })
+        interaction_cells.append(cell)
+
     micro = _slice_stats(records)
     micro_out = {k: v for k, v in micro.items()
                  if not k.startswith("_")}
@@ -542,14 +657,21 @@ def evaluate(payload):
                          if f["failure_kind"] == "terbukti_buruk"]
     insufficient_slices = [f for f in failing
                            if f["failure_kind"] == "belum_cukup_data"]
-    if proven_bad_slices:
+    proven_bad_cells = [f for f in failing_cells
+                        if f["failure_kind"] == "terbukti_buruk"]
+    insufficient_cells = [f for f in failing_cells
+                          if f["failure_kind"] == "belum_cukup_data"]
+    coverage_complete = not incomplete_slices and not incomplete_cells
+    if proven_bad_slices or proven_bad_cells:
         gate_status = "FAIL"
-    elif failing or evaluated == 0 or small_bad:
+    elif (failing or failing_cells or evaluated == 0 or small_bad
+          or not coverage_complete):
         # Belum terbukti lolos (batas Wilson belum cukup, metrik
-        # tak terukur, slice kecil teramati buruk, atau tidak ada
-        # slice ternilai): fail-closed INSUFFICIENT_DATA, bukan
-        # PASS dan bukan vonis FAIL judge buruk. Himpunan PASS
-        # identik dengan gate lama; ambang 0.80/0.05 utuh.
+        # tak terukur, sel interaksi gagal, slice/sel terdaftar
+        # n<min, atau tidak ada slice ternilai): fail-closed
+        # INSUFFICIENT_DATA, bukan PASS dan bukan vonis FAIL
+        # judge buruk. Ambang 0.80/0.05 utuh; himpunan PASS
+        # menyempit persis pada lubang interaksi/kelengkapan.
         gate_status = "INSUFFICIENT_DATA"
     else:
         gate_status = "PASS"
@@ -569,17 +691,34 @@ def evaluate(payload):
             "proven_bad_slices": proven_bad_slices,
             "insufficient_evidence_slices": insufficient_slices,
             "small_bad_slices": small_bad,
+            "interaction_cells": interaction_cells,
+            "cells_evaluated": cells_evaluated,
+            "failing_cells": failing_cells,
+            "proven_bad_cells": proven_bad_cells,
+            "insufficient_evidence_cells": insufficient_cells,
+            "incomplete_slices": incomplete_slices,
+            "incomplete_cells": incomplete_cells,
+            "coverage_complete": coverage_complete,
+            "coverage_scope": (
+                "Slice marginal dan sel language x root yang "
+                "hadir di records diperlakukan sebagai terdaftar: "
+                "n<min memblokir PASS (INSUFFICIENT_DATA). "
+                "Slice/sel yang tidak hadir sama sekali tidak "
+                "dinilai dan bukan bukti aman; PASS hanya "
+                "menyatakan cakupan yang hadir ini."),
             "note": ("Gate memakai F1 Wilson-lower dan false-blocker "
                      "Wilson-upper mentah, bukan nilai menyusut EB "
                      "atau laju titik; PASS mensyaratkan keduanya "
-                     "terbukti (ambang 0.80/0.05 utuh). FAIL hanya "
-                     "bila ada slice terbukti buruk (F1 Wilson-upper "
+                     "terbukti pada semua slice marginal DAN semua "
+                     "sel language x root (ambang 0.80/0.05 utuh), "
+                     "plus cakupan lengkap (tidak ada slice/sel "
+                     "terdaftar n<min). FAIL hanya bila ada "
+                     "slice/sel terbukti buruk (F1 Wilson-upper "
                      "< 0.80 atau false-blocker Wilson-lower > "
                      "0.05); gagal lain = INSUFFICIENT_DATA belum "
-                     "cukup data, termasuk slice n<min teramati "
-                     "buruk yang memblokir PASS fail-closed; "
-                     "metrik mikro tidak menutupi slice yang "
-                     "gagal/buruk."),
+                     "cukup data; metrik mikro dan marginal yang "
+                     "lolos tidak menutupi sel yang gagal/buruk/"
+                     "belum lengkap."),
         },
         "ood_gate": None,
         "caveat": ("Wilson F1 adalah pseudo-count (sukses=2TP, "
@@ -746,14 +885,97 @@ def self_test():
           bad29["gate_evaluated"] is False
           and bad29["small_slice_observed_bad"] is True
           and bool(bad29["small_slice_bad_reasons"]), bad29)
-    # Slice kecil teramati baik tidak memblokir PASS.
+    # Kelengkapan: slice kecil teramati baik tetap belum cukup
+    # data untuk PASS (n<30 terdaftar), bukan lolos diam-diam.
     records = (_bulk("good", 1000, "rootA", tp=450, fp=2, fn=5,
                      tn=543)
                + _bulk("smallgood", 1000, "rootA", tp=14, fp=0,
                        fn=0, tn=15))
     out = evaluate({"records": records})
-    check("slice kecil teramati baik tidak memblokir PASS",
-          out["worst_slice_gate"]["status"] == "PASS",
+    check("slice kecil teramati baik: INSUFFICIENT_DATA kelengkapan",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
+          and out["worst_slice_gate"]["coverage_complete"] is False
+          and any(b["dimension"] == "language"
+                  and b["slice"] == "smallgood" and b["n"] == 29
+                  for b in out["worst_slice_gate"]
+                  ["incomplete_slices"]),
+          out["worst_slice_gate"])
+    # Lubang kelengkapan terukur: 20 bahasa n=29 semua TN (F1 tak
+    # terukur, nol bukti positif) di samping basis sehat dulu
+    # tetap PASS; sekarang INSUFFICIENT_DATA dan terdaftar.
+    records = _bulk("good", 1000, "rootA", tp=450, fp=2, fn=5,
+                    tn=543)
+    for i in range(20):
+        records += _bulk(f"tn{i}", 1000, "rootA", tp=0, fp=0,
+                         fn=0, tn=29)
+    out = evaluate({"records": records})
+    _inc_lang = [b for b in out["worst_slice_gate"]
+                 ["incomplete_slices"]
+                 if b["dimension"] == "language"]
+    check("20 bahasa n=29 semua TN memblokir PASS (tak terukur)",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
+          and len(_inc_lang) == 20
+          and all(b["unmeasured"] and b["f1"] is None
+                  for b in _inc_lang),
+          out["worst_slice_gate"])
+    # Sel interaksi buruk terdilusi marginal: 8 sel n=1200, satu
+    # sel (L0,r0) F1 titik 0,795/fb 0,06, sisanya sangat bagus.
+    # Kedua marginal sel itu lolos, gate sel tidak boleh PASS.
+    records = []
+    for li in range(4):
+        for root, tok in (("r0", 1000), ("r1", 20000)):
+            if li == 0 and root == "r0":
+                records += _bulk("L0", tok, root, tp=420, fp=36,
+                                 fn=180, tn=564)
+            else:
+                records += _bulk(f"L{li}", tok, root, tp=570, fp=6,
+                                 fn=30, tn=594)
+    out = evaluate({"records": records})
+    _gate = out["worst_slice_gate"]
+    check("sel buruk terdilusi marginal: tidak PASS, sel terdaftar",
+          _gate["status"] == "INSUFFICIENT_DATA"
+          and out["dimensions"]["language"]["slices"]["L0"]
+          ["gate_pass"] is True
+          and out["dimensions"]["root"]["slices"]["r0"]
+          ["gate_pass"] is True
+          and any(c["language"] == "L0" and c["root"] == "r0"
+                  for c in _gate["failing_cells"]),
+          _gate)
+    # Kontrol homogen bagus: 8 sel n=1200 (sens 0,85/spec 0,98
+    # deterministik) tetap PASS, cakupan lengkap.
+    records = []
+    for li in range(4):
+        for root, tok in (("r0", 1000), ("r1", 20000)):
+            records += _bulk(f"L{li}", tok, root, tp=510, fp=12,
+                             fn=90, tn=588)
+    out = evaluate({"records": records})
+    check("kontrol homogen bagus sel besar tetap PASS",
+          out["worst_slice_gate"]["status"] == "PASS"
+          and out["worst_slice_gate"]["cells_evaluated"] == 8
+          and out["worst_slice_gate"]["coverage_complete"] is True,
+          out["worst_slice_gate"])
+    # Sel n<30 walau semua marginal n>=30: a/r2 kecil, marginal
+    # bahasa a dan root r2 besar lewat sel lain.
+    records = (_bulk("a", 1000, "r1", tp=450, fp=2, fn=5, tn=543)
+               + _bulk("a", 1000, "r2", tp=14, fp=0, fn=0, tn=15)
+               + _bulk("b", 1000, "r2", tp=450, fp=2, fn=5,
+                       tn=543))
+    out = evaluate({"records": records})
+    check("sel n=29 walau marginal besar: INSUFFICIENT_DATA",
+          out["worst_slice_gate"]["status"] == "INSUFFICIENT_DATA"
+          and out["worst_slice_gate"]["incomplete_slices"] == []
+          and any(c["language"] == "a" and c["root"] == "r2"
+                  and c["n"] == 29
+                  for c in out["worst_slice_gate"]
+                  ["incomplete_cells"]),
+          out["worst_slice_gate"])
+    # Terbukti buruk didahulukan atas kelengkapan belum lengkap.
+    records = (_bulk("bad", 1000, "r1", tp=10, fp=10, fn=10, tn=70)
+               + _bulk("tn29", 1000, "r1", tp=0, fp=0, fn=0, tn=29))
+    out = evaluate({"records": records})
+    check("terbukti buruk + belum lengkap: FAIL menang",
+          out["worst_slice_gate"]["status"] == "FAIL"
+          and out["worst_slice_gate"]["coverage_complete"] is False,
           out["worst_slice_gate"])
 
     # Semua TN: F1 tak terdefinisi, fb=0, tidak crash.
@@ -889,6 +1111,23 @@ def self_test():
         else:
             raise AssertionError(f"input rusak lolos: {bad!r}")
     checks.append("input rusak ditolak")
+    # M3 EGM: language/root tipe campuran int/str tidak boleh
+    # crash sort slice/sel (TypeError) -- ditolak rapi sebagai
+    # InputError oleh validasi string, untuk kedua field dan
+    # kedua urutan campuran.
+    for _bad_mix in (
+            [_rec(1, 1, "r", 1, 1), _rec("a", 1, "r", 1, 1)],
+            [_rec("a", 1, "r", 1, 1), _rec(2, 1, "r", 1, 1)],
+            [_rec("a", 1, 1, 1, 1), _rec("a", 1, "r", 1, 1)],
+            [_rec("a", 1, "r", 1, 1), _rec("b", 1, 2, 1, 1)]):
+        try:
+            evaluate({"records": _bad_mix})
+        except InputError:
+            pass
+        else:
+            raise AssertionError(
+                f"tipe campuran lolos: {_bad_mix!r}")
+    checks.append("language/root int-str campuran ditolak rapi")
     try:
         load_json('{"records":[],"records":[]}')
     except InputError:

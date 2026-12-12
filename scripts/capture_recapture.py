@@ -40,6 +40,15 @@ Modul ini menghitung, dari hitungan itu saja:
   psi = 1 berarti independensi (setara Lincoln-Petersen);
   psi > 1 berarti kedua pass cenderung menemukan/melewatkan item
   yang sama (korelasi positif), sehingga LP meremehkan N.
+- SE(log psi) delta-method sqrt(1/c11+1/c10+1/c01+1/c00)
+  (sel tersmoothing Haldane-Anscombe bila ada sel nol, sama
+  seperti psi-nya) dan CI95 psi = exp(log psi +- 1,96 SE)
+  DILAPORKAN di output, bukan gerbang tinjauan: simulasi
+  kalibrasi menunjukkan flag SE>0,30 membuat review ~100% di
+  hampir semua rezim tanpa mengurangi bahaya mismatch canary
+  (SE median mismatch justru kecil, 0,283). Ketidakpastian psi
+  yang besar tetap terlihat pembaca lewat SE/CI ini dan lewat
+  lebar CI bootstrap N.
 - Yule Q dari tabel canary, Q = (psi-1)/(psi+1) di [-1, 1].
   Q > 0.6 ditandai `decorrelation_insufficient`: kedua pass terlalu
   berkorelasi untuk dipercaya sebagai dua sumber independen;
@@ -82,10 +91,25 @@ Modul ini menghitung, dari hitungan itu saja:
   n11=1000, n10=n01=224, canary 1/1/1/1: titik terlewat 0,033
   tetapi CI-upper menyiratkan ~0,44), lebar CI relatif
   (upper-lower)/titik > 1.0, CI degenerat (lebar nol), psi
-  tidak tersedia, singleton sangat asimetris (rasio
-  max(n10,n01)/min(n10,n01) >= 3 dan |n10-n01|/sqrt(f1) >= 3;
-  di bawah p_i sama kedua pass E[n10]=E[n01], jadi asimetri
-  sebesar itu meragukan asumsi Chao faktor 4), atau Chao
+  tidak tersedia, singleton asimetris (rasio
+  max(n10,n01)/min(n10,n01) >= 2 -- singleton nol satu sisi
+  rasionya tak hingga, dilaporkan ratio=null -- dan
+  |n10-n01|/sqrt(f1) >= 2; di bawah p_i sama kedua pass
+  E[n10]=E[n01], jadi asimetri sebesar itu meragukan asumsi
+  Chao faktor 4. Ambang lama >=3/>=3 terlalu tumpul di
+  asimetri sedang -- simulasi kalibrasi (populasi N=200,
+  20000 ulangan/rezim, seed per rezim
+  Random(20261213 ^ crc32("probe-asym-<rezim>"))): deteksi
+  p_A=0,7/p_B=0,45 naik 43,1% -> 95,6% dan p_A=0,7/p_B=0,5
+  naik 14,6% -> 78,2%. Flag palsu <= 1,34% HANYA pada rezim
+  yang disimulasikan itu (homogen p=0,5: 0,11%; homogen
+  p=0,8: 0,97%; kopula rho=0,6, p=0,5: 1,34%; semuanya
+  N=200) -- bukan batas universal: bersyarat pada f1 kecil,
+  laju flag palsu eksak Binomial(f1, 0,5) jauh lebih tinggi
+  dan tak monoton karena diskret (f1=36: 6,52%; f1=4: 12,5%
+  dari singleton nol 4/0). Flag ini gerbang tinjauan, bukan
+  vonis, jadi biaya flag palsu f1 kecil adalah tinjauan
+  ekstra), atau Chao
   melampaui estimasi titik secara material (> 1,05 x titik;
   lampauan epsilon memang diharapkan dari noise karena di
   bawah homogenitas Chao ~ LP ~ titik, jadi hanya lampauan
@@ -133,10 +157,14 @@ MAX_MISSED_FRACTION = 0.10
 MAX_CI_REL_WIDTH = 1.0
 # Asimetri singleton: di bawah p_i sama kedua pass, bersyarat
 # pada f1, n10 ~ Binomial(f1, 0.5), jadi |n10-n01|/sqrt(f1)
-# adalah z aproksimasi normalnya. Rasio >= 3 + z >= 3 =
-# asimetri besar DAN bukan noise sampel kecil (heuristik).
-MAX_SINGLETON_ASYMMETRY_RATIO = 3.0
-MIN_SINGLETON_ASYMMETRY_Z = 3.0
+# adalah z aproksimasi normalnya. Rasio >= 2 + z >= 2 =
+# asimetri material DAN bukan noise sampel kecil (heuristik
+# terkalibrasi simulasi: deteksi asimetri sedang 78-96% vs
+# 15-43% pada ambang lama >=3/>=3; flag palsu <= 1,34% hanya
+# rezim simulasi N=200 di docstring -- f1 kecil bisa 6,52%+).
+MAX_SINGLETON_ASYMMETRY_RATIO = 2.0
+MIN_SINGLETON_ASYMMETRY_Z = 2.0
+Z95 = 1.959963984540054
 # Chao > titik sebesar epsilon adalah noise biasa (Chao ~ LP
 # di bawah homogenitas); hanya lampauan material > 5% yang
 # menandai inkonsistensi asumsi p_i sama / psi (heuristik).
@@ -211,15 +239,84 @@ def chao_lower_bound(n11, n10, n01):
     return d + f1 * (f1 - 1) / (4.0 * (f2 + 1))
 
 
+def _log_cell(count, smoothed):
+    """log(sel tersmoothing) tanpa float(count) yang bisa overflow.
+
+    math.log menerima int raksasa; koreksi +0,5 ditulis
+    log(c) + log1p(0,5/c) (c > 0) supaya sel 10^200 pun aman.
+    """
+    if not smoothed:
+        return math.log(count)
+    if count == 0:
+        return math.log(0.5)
+    return math.log(count) + math.log1p(0.5 / count) \
+        if count < 10 ** 15 else math.log(count)
+
+
+def _recip_cell(count, smoothed):
+    """1/(sel tersmoothing), aman untuk int raksasa (hasil -> 0)."""
+    if count == 0:
+        return 2.0  # hanya dipanggil tersmoothing bila ada sel nol
+    if count > 10 ** 15:
+        return 0.0  # di bawah 1e-15, tak mengubah SE pada presisi float
+    return 1.0 / (count + (0.5 if smoothed else 0.0))
+
+
 def canary_psi_q(c11, c10, c01, c00):
-    """(psi, yule_q, smoothed). Sel nol -> Haldane-Anscombe +0.5."""
+    """(psi, yule_q, smoothed). Sel nol -> Haldane-Anscombe +0.5.
+
+    Dihitung di skala log: perkalian langsung (a*d)/(b*c)
+    overflow/underflow ke inf/0 dan Q jadi nan pada tabel canary
+    ekstrem (mis. c11=c00=10^154, c10=c01=1 memberi psi ~10^308
+    yang CI-nya overflow di exp; c11=c00=1, c10=c01=10^200
+    memberi psi underflow 0,0 dan log(psi) crash). Q =
+    tanh(log psi / 2) selalu hingga di [-1, 1]; psi sendiri
+    inf/0,0 hanya bila nilai sejatinya di luar rentang float --
+    pemanggil wajib meng-guard psi finite > 0 sebelum memakai
+    log/exp-nya (lihat _psi_se_ci dan estimate()).
+    """
     smoothed = 0 in (c11, c10, c01, c00)
-    a, b, c, d = (float(c11), float(c10), float(c01), float(c00))
-    if smoothed:
-        a, b, c, d = a + 0.5, b + 0.5, c + 0.5, d + 0.5
-    psi = (a * d) / (b * c)
-    q = (a * d - b * c) / (a * d + b * c)
+    if max(c11, c10, c01, c00) <= MAX_COUNT:
+        # Jalur biasa: rumus langsung persis seperti sebelumnya
+        # (produk <= 1e14, tak ada overflow/underflow).
+        a, b, c, d = (float(c11), float(c10), float(c01),
+                      float(c00))
+        if smoothed:
+            a, b, c, d = a + 0.5, b + 0.5, c + 0.5, d + 0.5
+        return (a * d) / (b * c), (a * d - b * c) / (a * d + b * c), \
+            smoothed
+    log_psi = (_log_cell(c11, smoothed) + _log_cell(c00, smoothed)
+               - _log_cell(c10, smoothed) - _log_cell(c01, smoothed))
+    if log_psi > 709.78:  # log(float maks) ~ 709,7827
+        psi = float("inf")
+    elif log_psi < -745.0:
+        psi = 0.0
+    else:
+        psi = math.exp(log_psi)
+    q = math.tanh(log_psi / 2.0)
     return psi, q, smoothed
+
+
+def _psi_se_ci(psi, cells, smoothed):
+    """(se_log_psi, ci95|None) delta-method, tanpa crash ekstrem.
+
+    CI None (bukan angka terklamp karangan) bila psi tidak
+    finite > 0 atau salah satu batas exp(log psi +- 1,96 SE)
+    di luar rentang float: batas yang tak terwakili tidak boleh
+    ditampilkan sebagai angka hingga palsu. SE tetap dilaporkan
+    bila hingga. `cells` = (c11, c10, c01, c00) mentah.
+    """
+    se = math.sqrt(sum(_recip_cell(c, smoothed) for c in cells))
+    if not math.isfinite(se):
+        return None, None
+    if psi is None or not math.isfinite(psi) or psi <= 0.0:
+        return se, None
+    log_psi = math.log(psi)
+    lo = log_psi - Z95 * se
+    hi = log_psi + Z95 * se
+    if lo < -745.0 or hi > 709.78:
+        return se, None
+    return se, [math.exp(lo), math.exp(hi)]
 
 
 def _binom(rng, n, p):
@@ -398,6 +495,28 @@ def estimate(payload):
             raise InputError("canary semua nol")
         psi, q, smoothed = canary_psi_q(
             canary["c11"], canary["c10"], canary["c01"], canary["c00"])
+        if not math.isfinite(psi) or psi <= 0.0:
+            # Tak terjangkau lewat cap _count saat ini (psi
+            # terkurung 1e-14..4e14), tetapi guard ini yang
+            # membuat log/exp di bawah dan n00_corr tidak pernah
+            # crash / mengeluarkan inf-nan bila cap berubah:
+            # tolak rapi, jangan keluarkan angka tak hingga.
+            raise InputError(
+                "psi canary di luar rentang float hingga "
+                f"(psi={psi!r}); tabel canary terlalu ekstrem")
+    # SE(log psi) delta-method atas sel yang sama dengan yang
+    # dipakai psi (tersmoothing +0,5 bila ada sel nol).
+    # Dilaporkan, TIDAK dijadikan gerbang tinjauan (lihat
+    # docstring: flag SE membuat review ~100% tanpa menolong
+    # mismatch canary). _psi_se_ci meng-guard psi finite > 0
+    # dan batas exp: CI None bila tak terwakili float, bukan
+    # OverflowError / log(0).
+    psi_se_log = psi_ci95 = None
+    if canary is not None:
+        psi_se_log, psi_ci95 = _psi_se_ci(
+            psi,
+            tuple(canary[k] for k in ("c11", "c10", "c01", "c00")),
+            smoothed)
 
     observed = n11 + n10 + n01
     lp = lincoln_petersen(n11, n10, n01)
@@ -420,6 +539,34 @@ def estimate(payload):
         max(0.0, (ci_upper - observed) / ci_upper)
         if ci_upper is not None and ci_upper > 0 else 0.0)
 
+    # Asimetri singleton terstruktur (dilaporkan apa pun
+    # flag-nya). Singleton nol satu sisi: rasio sejatinya tak
+    # hingga (>= ambang) dan z = |n10-n01|/sqrt(f1) tetap
+    # terdefinisi, jadi flagged mengikuti z -- mis. n10=100,
+    # n01=0 memberi z=10 dan WAJIB terflag, bukan flagged=false
+    # seperti dulu. Rasio dilaporkan None di sana (inf bukan
+    # JSON sah; allow_nan=False di main). Kedua singleton nol:
+    # f1=0, tidak ada bukti asimetri, flagged False (tetap
+    # wajib tinjauan lewat singleton_nol).
+    if n10 > 0 and n01 > 0:
+        singleton_asymmetry = {
+            "ratio": max(n10, n01) / min(n10, n01),
+            "z": abs(n10 - n01) / math.sqrt(n10 + n01),
+        }
+        singleton_asymmetry["flagged"] = (
+            singleton_asymmetry["ratio"]
+            >= MAX_SINGLETON_ASYMMETRY_RATIO
+            and singleton_asymmetry["z"]
+            >= MIN_SINGLETON_ASYMMETRY_Z)
+    elif n10 + n01 > 0:
+        _z_nol = abs(n10 - n01) / math.sqrt(n10 + n01)
+        singleton_asymmetry = {
+            "ratio": None, "z": _z_nol,
+            "flagged": _z_nol >= MIN_SINGLETON_ASYMMETRY_Z}
+    else:
+        singleton_asymmetry = {"ratio": None, "z": None,
+                               "flagged": False}
+
     reasons = []
     if n11 == 0:
         reasons.append("overlap_zero: n11=0, Lincoln-Petersen tak "
@@ -441,23 +588,23 @@ def estimate(payload):
     # E[n10]=E[n01]. Asimetri singleton ekstrem adalah bukti
     # teramati melawan asumsi itu (mis. p_A=0,9, p_B=0,1 memberi
     # rasio ekspektasi 81 dan Chao ~2,76 x N). Singleton nol
-    # dikecualikan: sudah ditandai singleton_nol di atas dan
-    # rasionya tak terdefinisi.
-    if n10 > 0 and n01 > 0:
-        asym_ratio = max(n10, n01) / min(n10, n01)
-        asym_z = abs(n10 - n01) / math.sqrt(n10 + n01)
-        if (asym_ratio >= MAX_SINGLETON_ASYMMETRY_RATIO
-                and asym_z >= MIN_SINGLETON_ASYMMETRY_Z):
-            reasons.append(
-                f"singleton_asimetris_ekstrem: n10={n10}, "
-                f"n01={n01}, rasio={asym_ratio:.2f} >= "
-                f"{MAX_SINGLETON_ASYMMETRY_RATIO} dan "
-                f"|n10-n01|/sqrt(f1)={asym_z:.2f} >= "
-                f"{MIN_SINGLETON_ASYMMETRY_Z}; di bawah p_i sama "
-                "kedua pass E[n10]=E[n01], jadi asumsi Chao "
-                "faktor 4 diragukan (peluang tangkap beda "
-                "antar-pass) dan Chao tidak boleh dibaca sebagai "
-                "batas bawah tanpa tinjauan manusia")
+    # satu sisi termasuk: rasionya tak hingga dan z-nya yang
+    # menentukan flag (di samping singleton_nol di atas).
+    if singleton_asymmetry["flagged"]:
+        asym_ratio = singleton_asymmetry["ratio"]
+        asym_z = singleton_asymmetry["z"]
+        _rasio_txt = (f"{asym_ratio:.2f}" if asym_ratio is not None
+                      else "inf (singleton nol)")
+        reasons.append(
+            f"singleton_asimetris_ekstrem: n10={n10}, "
+            f"n01={n01}, rasio={_rasio_txt} >= "
+            f"{MAX_SINGLETON_ASYMMETRY_RATIO} dan "
+            f"|n10-n01|/sqrt(f1)={asym_z:.2f} >= "
+            f"{MIN_SINGLETON_ASYMMETRY_Z}; di bawah p_i sama "
+            "kedua pass E[n10]=E[n01], jadi asumsi Chao "
+            "faktor 4 diragukan (peluang tangkap beda "
+            "antar-pass) dan Chao tidak boleh dibaca sebagai "
+            "batas bawah tanpa tinjauan manusia")
     # Batas bawah ekspektasi yang jauh melampaui estimasi titik
     # adalah inkonsistensi internal: salah satu asumsi (p_i sama
     # kedua pass untuk Chao, atau psi/independensi untuk titik)
@@ -537,6 +684,13 @@ def estimate(payload):
                             "~47-54% ulangan karena noise "
                             "sampling)"),
         "psi_canary_odds_ratio": psi,
+        "psi_se_log": psi_se_log,
+        "psi_ci95": psi_ci95,
+        "psi_se_note": ("SE(log psi) delta-method dan CI95 psi "
+                        "dilaporkan untuk membaca ketidakpastian "
+                        "psi; bukan gerbang tinjauan manusia"
+                        if psi is not None else None),
+        "singleton_asymmetry": singleton_asymmetry,
         "psi_smoothed_haldane_anscombe": smoothed if psi is not None else None,
         "yule_q_canary": q,
         "decorrelation_insufficient": decorrelation_insufficient,
@@ -686,6 +840,38 @@ def self_test():
     psi0, q0, sm0 = canary_psi_q(10, 0, 5, 10)
     check("psi sel nol dismoothing", sm0 and math.isfinite(psi0)
           and -1 < q0 < 1, (psi0, q0))
+    # B1 EGM: tabel canary ekstrem tidak boleh crash psi_ci95.
+    # (a) c11=c00=10^154, c10=c01=1: psi ~1e308 hingga, tetapi
+    # batas atas exp(log psi + 1,96 SE) overflow -> CI None,
+    # Q ~ 1, SE hingga; estimate() menolak rapi lewat cap.
+    _psi_a, _q_a, _ = canary_psi_q(10 ** 154, 1, 1, 10 ** 154)
+    _se_a, _ci_a = _psi_se_ci(_psi_a, (10 ** 154, 1, 1, 10 ** 154),
+                              False)
+    check("canary ekstrem psi~1e308: CI None, bukan OverflowError",
+          math.isfinite(_psi_a) and _psi_a > 1e300
+          and _q_a == 1.0 and math.isfinite(_se_a)
+          and _ci_a is None, (_psi_a, _q_a, _se_a, _ci_a))
+    # (b) c11=c00=1, c10=c01=10^200: psi underflow 0,0 --
+    # log(0) dulu crash; sekarang Q ~ -1 dan CI None.
+    _psi_b, _q_b, _ = canary_psi_q(1, 10 ** 200, 10 ** 200, 1)
+    _se_b, _ci_b = _psi_se_ci(_psi_b, (1, 10 ** 200, 10 ** 200, 1),
+                              False)
+    check("canary ekstrem psi underflow 0: CI None, bukan log(0)",
+          _psi_b == 0.0 and _q_b == -1.0
+          and math.isfinite(_se_b) and _ci_b is None,
+          (_psi_b, _q_b, _se_b, _ci_b))
+    for _can in ({"c11": 10 ** 154, "c10": 1, "c01": 1,
+                  "c00": 10 ** 154},
+                 {"c11": 1, "c10": 10 ** 200, "c01": 10 ** 200,
+                  "c00": 1}):
+        try:
+            estimate({"n11": 50, "n10": 10, "n01": 10,
+                      "canary": _can, "bootstrap_reps": 100})
+        except InputError:
+            pass
+        else:
+            raise AssertionError(
+                f"canary ekstrem lolos estimate: {_can!r}")
 
     out = estimate({"n11": 40, "n10": 10, "n01": 10,
                     "canary": {"c11": 30, "c10": 10, "c01": 10,
@@ -902,6 +1088,74 @@ def self_test():
           and len(q_neg["human_review_reasons"]) == 1
           and "negative_dependence_extreme"
           in q_neg["human_review_reasons"][0], q_neg)
+
+    # Flag asimetri ditajamkan rasio>=2 & z>=2 (lama >=3/>=3):
+    # n10=40,n01=18 (rasio 2,22, z 2,89) dulu lolos flag,
+    # sekarang wajib terflag. Kontrol negatif: rasio>=2 tetapi
+    # z<2 (10 vs 4) dan z>=2 tetapi rasio<2 (90 vs 50) tidak
+    # terflag -- kedua syarat wajib bersama.
+    asym_mod = estimate({"n11": 1000, "n10": 40, "n01": 18,
+                         "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                    "c00": 25},
+                         "bootstrap_reps": 200, "seed": 1})
+    check("asimetri sedang rasio>=2 z>=2 terflag (ambang baru)",
+          asym_mod["singleton_asymmetry"]["flagged"] is True
+          and 2.0 <= asym_mod["singleton_asymmetry"]["ratio"] < 3.0
+          and 2.0 <= asym_mod["singleton_asymmetry"]["z"] < 3.0
+          and any("singleton_asimetris_ekstrem" in r
+                  for r in asym_mod["human_review_reasons"]),
+          asym_mod)
+    for _n10, _n01 in ((10, 4), (90, 50)):
+        _ctl = estimate({"n11": 1000, "n10": _n10, "n01": _n01,
+                         "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                    "c00": 25},
+                         "bootstrap_reps": 200, "seed": 1})
+        assert not _ctl["singleton_asymmetry"]["flagged"], _ctl
+        assert not any("singleton_asimetris_ekstrem" in r
+                       for r in _ctl["human_review_reasons"]), _ctl
+    checks.append("asimetri satu syarat saja tidak terflag")
+    # M2 EGM: singleton nol satu sisi rasio tak hingga, z yang
+    # menentukan: n10=100, n01=0 -> z=10 wajib flagged (dulu
+    # flagged=false, z/ratio null); ratio null agar JSON sah.
+    # Kontrol: 3/0 z<2 tidak terflag; 0/0 tidak terflag.
+    _nol = estimate({"n11": 100, "n10": 100, "n01": 0,
+                     "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                "c00": 25},
+                     "bootstrap_reps": 100, "seed": 1})
+    _nol_kecil = estimate({"n11": 100, "n10": 3, "n01": 0,
+                           "canary": {"c11": 25, "c10": 25,
+                                      "c01": 25, "c00": 25},
+                           "bootstrap_reps": 100, "seed": 1})
+    check("singleton nol z=10 flagged, rasio null (inf)",
+          _nol["singleton_asymmetry"]["flagged"] is True
+          and _nol["singleton_asymmetry"]["z"] == 10.0
+          and _nol["singleton_asymmetry"]["ratio"] is None
+          and any("singleton_asimetris_ekstrem" in r
+                  and "inf (singleton nol)" in r
+                  for r in _nol["human_review_reasons"])
+          and _nol_kecil["singleton_asymmetry"]["flagged"] is False
+          and perfect["singleton_asymmetry"]["flagged"] is False,
+          (_nol["singleton_asymmetry"],
+           _nol_kecil["singleton_asymmetry"]))
+    # SE(log psi) dilaporkan + CI psi, bukan gerbang: canary
+    # 8/7/7/8 SE~0,73 (>0,30) tetapi sinyal lain tenang ->
+    # tetap tanpa tinjauan; tanpa canary SE/CI null.
+    check("SE(log psi) + CI psi dilaporkan, bukan gerbang",
+          canary30["psi_se_log"] is not None
+          and canary30["psi_se_log"] > 0.30
+          and canary30["psi_ci95"][0]
+          < canary30["psi_canary_odds_ratio"]
+          < canary30["psi_ci95"][1]
+          and canary30["human_review_required"] is False,
+          canary30)
+    check("tanpa canary SE(log psi)/CI psi null",
+          noc["psi_se_log"] is None and noc["psi_ci95"] is None
+          and noc["singleton_asymmetry"]["ratio"] == 1.0, noc)
+    # SE tangan: canary 30/10/10/30 -> sqrt(1/30+1/10+1/10+1/30).
+    check("SE(log psi) rumus tangan",
+          abs(out["psi_se_log"]
+              - math.sqrt(1/30 + 1/10 + 1/10 + 1/30)) < 1e-12,
+          out["psi_se_log"])
 
     # Simulasi korelasi bervariasi: LP makin meremehkan saat rho
     # positif; koreksi psi (canary rho sama, n00 diketahui) lebih

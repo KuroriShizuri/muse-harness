@@ -47,7 +47,18 @@ keduanya (tidak teramati — inilah blind-spot yang diestimasi).
   `N_corr = D + n00_corr`. `psi = 1` setara independensi;
   `psi > 1` korelasi positif (kedua pass menemukan/melewatkan item
   yang sama) dan LP meremehkan N. Sel canary nol memakai smoothing
-  Haldane–Anscombe +0,5 dan ditandai di output.
+  Haldane–Anscombe +0,5 dan ditandai di output. Ketidakpastian psi
+  dilaporkan sebagai `psi_se_log` (SE delta-method
+  `sqrt(1/c11+1/c10+1/c01+1/c00)` atas sel yang sama dengan psi)
+  dan `psi_ci95` — **dilaporkan, bukan gerbang tinjauan**: flag
+  SE>0,30 dalam simulasi kalibrasi membuat review ~100% di hampir
+  semua rezim tanpa mengurangi bahaya mismatch canary (SE median
+  mismatch justru kecil). Tabel canary ekstrem tidak crash:
+  psi dihitung di skala log (Q = tanh(log psi / 2)), CI psi
+  `null` bila psi tidak finite > 0 atau batas exp-nya di luar
+  rentang float (mis. `c11=c00=10^154, c10=c01=1` dan
+  `c11=c00=1, c10=c01=10^200` di self-test), dan `estimate()`
+  menolak tabel di atas cap hitungan dengan error bersih.
 - **Yule Q:** `Q = (psi-1)/(psi+1)` di [-1, 1] dari tabel canary.
   `Q > 0,6` → `decorrelation_insufficient`: dua pass terlalu
   berkorelasi untuk dipercaya sebagai sumber independen. Koreksi
@@ -92,12 +103,27 @@ keduanya (tidak teramati — inilah blind-spot yang diestimasi).
 `n00 = 0` adalah nilai batas, bukan bukti blind-spot nol — CI
 tersmoothing biasanya tidak degenerat di sini, tidak dijamin,
 tetapi keputusan tetap wajib manusia),
-**singleton asimetris ekstrem**
+**singleton asimetris**
 (`singleton_asimetris_ekstrem`: rasio `max(n10,n01)/min(n10,n01)
->= 3` dan `|n10-n01|/sqrt(f1) >= 3` — di bawah `p_i` sama kedua
+>= 2` — singleton nol satu sisi rasionya tak hingga,
+dilaporkan `ratio: null`, dan z yang menentukan flag, mis.
+`n10=100, n01=0` memberi z=10 dan terflag — dan
+`|n10-n01|/sqrt(f1) >= 2`, field terstruktur
+`singleton_asymmetry` — di bawah `p_i` sama kedua
 pass `E[n10]=E[n01]` dan bersyarat pada `f1`,
 `n10 ~ Binomial(f1, 0,5)`, jadi asimetri sebesar itu meragukan
-asumsi Chao faktor 4; regresi `p_A=0,9/p_B=0,1` di self-test),
+asumsi Chao faktor 4; ambang lama >=3/>=3 terlalu tumpul di
+asimetri sedang — simulasi kalibrasi (populasi N=200, 20000
+ulangan/rezim, seed per rezim
+`Random(20261213 ^ crc32("probe-asym-<rezim>"))`): deteksi
+`p_A=0,7/p_B=0,45` 43,1% -> 95,6%, `p_A=0,7/p_B=0,5`
+14,6% -> 78,2%. Flag palsu <= 1,34% hanya pada rezim yang
+disimulasikan (homogen p=0,5: 0,11%; homogen p=0,8: 0,97%;
+kopula rho=0,6, p=0,5: 1,34%; semua N=200), bukan batas
+universal: bersyarat pada `f1` kecil laju eksaknya jauh lebih
+tinggi dan tak monoton karena diskret (`f1=36`: 6,52%;
+`f1=4`: 12,5%). Biaya flag palsu itu tinjauan ekstra, bukan
+vonis; regresi `p_A=0,9/p_B=0,1` di self-test),
 **Chao melampaui estimasi titik secara material**
 (`chao_melebihi_estimasi_titik`: Chao `> 1,05` x titik — batas
 bawah ekspektasi yang jauh di atas titik adalah inkonsistensi

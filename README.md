@@ -73,7 +73,11 @@ prefixed. Do not run the self-tests under `python3 -O`.
    derives VALID iff zero blockers. Judge verdict words are recorded
    and ignored when they disagree.
 4. **Locked rubric** (`references/rubric_v1.2.yaml`, SHA-256 in every
-   packet). The judge must quote the hash; a mismatch rejects the verdict.
+   packet). The judge is asked to quote the hash: a quoted hash that
+   mismatches rejects the verdict, but an absent hash is recorded as
+   no match (`rubric_hash_match: null`) and does not by itself
+   reject — what is enforced is "must not misquote", not "must
+   quote".
 5. **Calibration set** (`calibration/`, 102 cases) — one defect per
    case, locked labels, escape-rate and false-blocker thresholds.
 6. **Runner** (`scripts/run_judge.py`) — preflight, packet, backend
@@ -103,7 +107,13 @@ prefixed. Do not run the self-tests under `python3 -O`.
 
 Internal blind evaluations, single judge model, locked labels,
 descriptive and hybrid packets. These are measurements on our sets,
-not general superiority claims. Strongest first:
+not general superiority claims. The raw case-level data behind
+several feats below (injection, twins, fresh pool, co-evolution)
+is not distributed in this clone, so those numbers are assertions
+a clone reader cannot re-derive from the tree; the self-test
+counts, calibration cases, and example below are checkable in the
+clone. There are also no human/production outcome labels yet —
+shadow estimates remain pre-human. Strongest first:
 
 - **Hosted CI green on Python 3.10 and 3.12**, running the same
   `ci_local.py` battery as local (first green run 48945315955,
@@ -122,11 +132,13 @@ not general superiority claims. Strongest first:
   strict-locus sensitivity was 16/24, so locus attribution,
   not detection, is the measured weak point.
 - Fresh descriptive pool: verdict 174/175. Of those, 91 were blocker
-  cases (escape 0/91, exact 95% upper bound 3.2%) and 59 were clean
-  cases (false-blocker 0/59, upper bound 4.9%); the remaining 25 were
-  conflict/minor/document cases, counted in neither denominator.
-  Adaptive-attacker co-evolution, 3 rounds: escape 0/60 (upper bound
-  4.9%).
+  cases (escape 0/91, exact one-sided 95% upper bound 3.2%) and 59
+  were clean cases (false-blocker 0/59, exact one-sided 95% upper
+  bound 4.95%); the remaining 25 were conflict/minor/document cases,
+  counted in neither denominator. Adaptive-attacker co-evolution,
+  3 rounds: escape 0/60 (exact one-sided 95% upper bound 4.87%).
+  These one-sided bounds are not directly comparable to the
+  two-sided Wilson bounds quoted elsewhere in this section.
 - **Severity classification is saturated** on the internal sets: it
   sits at ceiling, so it no longer discriminates between prompt
   variants — a ceiling measurement, not evidence of headroom.
@@ -162,9 +174,36 @@ not general superiority claims. Strongest first:
   (conformal quantile, Pareto slice bridge, drift reset, ramp);
   self-tests **57 + 72 + 71 checks**.
 - **Capture-recapture, domain-shift, shadow PPI**: correlation-aware
-  blind-spot estimation, worst-slice gates with OOD abstention, and
-  a Dawid-Skene/PPI shadow estimator validated in labeled simulation
-  only (not production evidence); self-tests **36 + 33 + 34 checks**.
+  blind-spot estimation (two-pass Chao expectation lower bound
+  under equal per-pass capture probabilities, four-cell bootstrap
+  CI, asymmetry flag at singleton ratio >= 2 and z >= 2, and
+  reported SE(log psi) / psi CI that is not a review gate),
+  worst-slice gates with OOD abstention (tripartite
+  PASS / FAIL-proven-bad / INSUFFICIENT_DATA verdicts,
+  language x root interaction cells, and fail-closed coverage
+  completeness for present slices/cells below the minimum n),
+  and a Dawid-Skene/PPI shadow estimator validated in labeled
+  simulation only (not production evidence); self-tests
+  **54 + 42 + 34 checks**. Simulation percentages for these two
+  gates are regime-bound, not universal rates: asymmetry-flag
+  detection 95.6% (p_A=0.7/p_B=0.45) and 78.2% (p_A=0.7/p_B=0.5),
+  false-flag <= 1.34% only in the simulated homogeneous/copula
+  regimes (homogeneous p=0.5: 0.11%; p=0.8: 0.97%; copula
+  rho=0.6, p=0.5: 1.34%) — all at population N=200, 20,000
+  reps/regime, per-regime seed
+  `Random(20261213 ^ crc32("probe-asym-<regime>"))`; conditional
+  on a small singleton total f1 the exact false-flag rate is far
+  higher (f1=36: 6.52%; f1=4: 12.5%), so the flag is a review
+  gate, not a verdict. Cell-gate multiplicity trade-off, same
+  caveat: requiring every language x root cell to pass lowers
+  the stochastic PASS rate for a homogeneous good judge (8 cells,
+  sensitivity 0.85 / specificity 0.98 / prevalence 0.5: PASS
+  0% / 42% / 82% at n_cell 400 / 800 / 1200, 200 reps, seed
+  `Random(20261213 ^ crc32("probe-cellsize-homogen bagus-<n>"))`;
+  sensitivity 0.95 / specificity 0.99: 43% / 100% / 100%) —
+  the homogeneous failure mode is INSUFFICIENT_DATA, not
+  proven-bad FAIL, and larger n_cell, not looser thresholds,
+  restores the PASS rate.
 
 **No statistical superiority is claimed.** In head-to-head runs
 against generic style adaptations of other judge-prompt shapes at
@@ -176,7 +215,9 @@ adaptations, not official frameworks.
 Known limits: one judge model (same-model bias is an untestable upper
 bound from inside), mostly small explicit-spec packets, criteria
 attribution lags verdict accuracy, real large-bundle evidence is
-still limited.
+still limited, the raw data behind several measured feats is not in
+this clone, and there are no human/production outcome labels yet
+(shadow remains a pre-human estimate).
 
 ## Layout
 
