@@ -2,6 +2,16 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul klaim verifikasi belum terbukti di slim tier
+
+Kepala slim tier ditambah "Klaim verifikasi belum
+terbukti=PEMBLOKIR bukan DOKUMEN; periferal DOKUMEN/MINOR"
+(457→539 karakter). Bukti: set klaim-verifikasi redaksi beragam
+16 kasus, 6 lengan, 192 penilaian, live 30/32 escape 2/16,
+kandidat ringkas 32/32 escape 0/16 fb 0/8 konflik 4/4; regresi
+segar live 30/32 vs ringkas 32/32 escape 0/16 keduanya, kontrol
+aman utuh. EGM blind LOLOS, baterai CI hijau.
+
 ## 2026-12-12 — instalasi bersih + CI lokal (promosi)
 
 Audit reproduksibilitas menemukan blocker promosi nyata:
