@@ -2,6 +2,24 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — klausul identitas ukuran (kepala 1715 -> 1944)
+
+Divergensi ukuran sama satu sisi ambang tidak terbukti
+over-abstain (twin de9fb3c8: dua lengan 36/36). Varian
+implisit kesepakatan terkoreksi peluang vs mentah
+menunjukkan over-abstain live (25/36, escape 0/12,
+PASS benar jadi KONFLIK/PEMBLOKIR 11/14); kandidat v1 gain dua regresi
+segar 60/72 vs 51/72 tetapi EGM blind TIDAK LOLOS
+(rename/komplemen/konversi). Kandidat v2 identitas ukuran
+dari formula/populasi/penyebut/jendela EGM blind LOLOS;
+regresi implisit segar 29/36 vs live 23/36, escape 0/12
+kedua lengan, PASS benar jadi KONFLIK 6/14 vs
+KONFLIK/PEMBLOKIR 12/14, diskordan
+6 lawan 0 McNemar eksak p=0,031; pemecah rename/
+komplemen/konversi/eksekusi tak-balik 36/36 kedua lengan.
+Caveat konstruksi implisit tak bernama; superioritas
+statistik umum tidak diklaim.
+
 ## 2026-12-13 — kompresi kepala (1957 -> 1715)
 
 Set segar c576479d 32 kasus dua lengan buta 64 penilaian:
