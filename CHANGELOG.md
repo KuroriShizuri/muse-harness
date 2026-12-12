@@ -2,6 +2,19 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul penentu spesifik-vs-umum di slim tier
+
+Kepala slim tier: "konflik setara abstain" diganti klausul v3
+"dua klausul umum bertentangan tanpa spesifik/pengecualian=KONFLIK
+wajib jangan putuskan; hanya spesifik bernama/pengecualian
+eksplisit mengalahkan umum" (311→440 karakter). Bukti: set
+penentu-bertentangan muse-hemat lama 31/32 escape 1/16, regresi
+spesifik-vs-umum 27/32 escape 4/16; v1/v2 menutup escape tetapi
+konflik setara turun 4/4→2/4 (ditolak, kontrol aman melemah);
+v3 regresi 32/32, validasi segar 32/32, set utama 32/32, escape
+0 dan konflik 4/4 di ketiganya. Detail di
+`references/judge-slim-tier.md`.
+
 ## 2026-12-12 — manifest turn-outcome eksplisit
 
 Pola termurah dari harness agen populer diadopsi:
