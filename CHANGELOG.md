@@ -2,6 +2,69 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — denominator decision-grade + coverage z-grid + lantai pi/DS shadow
+
+Audit coverage lintas modul (probe seed tetap, angka di
+docstring/referensi tiap modul). Shadow PPI: kritis
+Satterthwaite tidak memperbaiki pi_concordant kecil
+(coverage 0,60-0,66 pada pi_c=0,01/ESS~27, pi_d=0,5) -- kini
+pi desain/teramati < 0,10 atau ESS < 30 berstatus
+INSUFFICIENT_DATA dengan kode terstruktur dan CI PPI di-union
+Wilson ESS (coverage terflag 1,00, lebar 0,15-0,36); rezim
+sehat pi_c>=0,10 terdeklarasi tetap decision-grade (lantai
+SE residual: lebar simulasi sehat ~0,067, coverage ~0,985).
+Perbaikan EGM merge atas entri ini: SE plug-in 0 / theta di
+luar [0,1] di rezim sehat bukan lagi OK ber-CI lebar-nol/
+terklamp (lantai SE per stratum pi + union Wilson ESS +
+INSUFFICIENT_DATA); bobot konstan oversample DS ditolak;
+tanpa design_pi_min status INSUFFICIENT_DATA berkode; DS tak
+teridentifikasi berstatus NOT_IDENTIFIED + titik ditandai,
+toleransi loglik invarian skala bobot, non-konvergensi
+berkode; domain TP+FN<20 dilabeli small_positive_count dan
+tidak bisa PASS (denominator bersyarat dinyatakan, teks JSON
+CP/delta); API internal f1_ci95/cp/bootstrap_ci menolak
+input tak valid / reps di atas cap dengan InputError. Dawid-Skene: 10 inisialisasi melaporkan rentang
+prevalensi setara-loglik (DS tidak teridentifikasi dua
+penilai; label-switching tidak lagi senyap), sens/spec < 0,5
+diperingatkan, dan sampel oversample tanpa bobot IPW
+berstatus INSUFFICIENT_DATA (`weights=1/pi` memulihkan
+prevalensi dekat populasi penuh). Domain-shift: interval F1
+pseudo-count undercover (0,918-0,946) diganti Wilson
+trials-efektif delta-method (0,944-0,964); batas
+false-blocker Wilson undercover eksak di ambang
+(P(lower>0,05|p=0,05)=0,061 pada n=30) diganti
+Clopper-Pearson eksak. Capture-recapture: coverage bootstrap
+BC mentah 0,87-0,997 pada grid lebar (bukan 92,4-94,4%
+generik) -- batas dilebarkan log x1,3 (subset kalibrasi
+0,956-0,992). README: denominator decision-grade eksak
+(clean <2% Wilson dua sisi: n>=189/280/361 untuk k=0/1/2;
+injeksi <5%: n>=73/110/142; denominator clean saat ini 0/59
+belum decision-grade). Perbaikan EGM ronde2 atas entri ini:
+population_n/pi/n tak konsisten (n jauh di bawah
+N*design_pi_min atau sum(1/pi) jauh dari N, batas ekor
+Chernoff/Bernstein < 1e-3) berstatus INSUFFICIENT_DATA
+berkode, bukan OK ber-CI nyaris nol; caveat JSON capture
+diperbarui ke coverage grid lebar/pelebaran log x1,3 aktual;
+sel/slice n<30 yang batasnya terbukti buruk adalah FAIL
+terdaftar proven_bad. Minor: bobot oversample rasio
+1,01-1,10 peringatan berkode saja (bobot sah variasi kecil
+tidak ditolak), df Satterthwaite < 5 berstatus insufficient,
+fraksi terlewat degenerat null bukan 0,0, warning_codes DS
+terdedup. Perbaikan EGM ronde3 atas entri ini: toleransi
+konvergensi EM DS dikap tol <= 1e-6 (tol 0,05/0,9 dulu
+berhenti nyaris di inisialisasi tetapi mengaku converged,
+tol=0,9 status OK 1 iterasi -- kini InputError); sampel
+f_unlabeled kecil identik tidak lagi CI sempit status OK
+(var_f=0 dulu hilang dari SE/df -- kini lantai varians
+mean(f) momen-kedua Wilson, df_f selalu dihitung, n_f<30
+atau var_f tepat 0 berstatus INSUFFICIENT_DATA berkode).
+Minor: kunci duplikat return ppi_estimate dibuang, angka
+planning README dilabeli conservative assurance planning
+(bukan jaminan/decision-grade), caveat konsistensi N
+rasio menengah (lolos bukan bukti pi/N benar).
+Self-test: capture 54->58, domain 42->49, shadow
+34->66 pemeriksaan.
+
 ## 2026-12-12 — perbaikan kalibrasi capture-recapture + domain-shift
 
 Tiga lubang terbukti simulasi kalibrasi empiris ditutup win-win

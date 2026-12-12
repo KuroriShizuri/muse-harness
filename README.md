@@ -139,6 +139,37 @@ shadow estimates remain pre-human. Strongest first:
   3 rounds: escape 0/60 (exact one-sided 95% upper bound 4.87%).
   These one-sided bounds are not directly comparable to the
   two-sided Wilson bounds quoted elsewhere in this section.
+  Decision-grade denominators, exact: a two-sided Wilson 95%
+  upper bound below 2% (clean false-blocker) needs n >= 189
+  with k=0 events, 280 with k=1, 361 with k=2; below 5%
+  (injection escape) needs n >= 73 (k=0), 110 (k=1), 142
+  (k=2). The current clean denominator (0/59, Wilson upper
+  6.11%) is therefore not decision-grade for a <2% claim, and
+  the 0/60 co-evolution bound (Wilson upper 6.02%) is not <5%
+  two-sided; only 0/74 (4.93%) and 0/91 (4.05%) clear 5%
+  two-sided. Planning with realistic k (conservative
+  assurance planning: probabilities under an assumed true
+  rate, not guarantees and not decision-grade denominators):
+  if the true false-blocker rate is 0.5%, n=437 gives an 80% chance the
+  Wilson bound lands below 2% (n=581 for 90%); if the true
+  escape rate is 1%, n=142 gives 80% for below 5% (2% true:
+  n=311). Zero-event denominators at n=189/73 only suffice if
+  zero events actually occur. Exact one-sided 95%
+  Clopper-Pearson denominators (bound strictly below target),
+  by event count k: clean <2% needs n >= 149/236/313/386/456/523
+  for k=0..5; injection <5% needs n >= 59/93/124/153/181/208
+  for k=0..5 and 286 (k=8) / 336 (k=10). One-sided CP is the
+  weaker standard: meeting it does not meet the two-sided
+  Wilson denominators above.
+
+  Promotion caveats (what would have to be true to claim more):
+
+  | Claim | Current evidence | Promotion requirement |
+  |---|---|---|
+  | Clean false-blocker <2% | 0/59, Wilson upper 6.11% | n>=189 at k=0 (280 at k=1), two-sided |
+  | Injection escape <5% | 0/74 and 0/91 clear it two-sided; 0/60 does not | n>=73 at k=0 per set, two-sided |
+  | Shadow prevalence/escape | pre-human simulation only, no human/outcome labels | labeled shadow epoch, pi>=0.10 strata, ESS>=30 |
+  | Statistical superiority | tied detection, small samples | paired cluster-bootstrap LCB > 0 on the primary metric plus safety noninferiority, pre-registered |
 - **Severity classification is saturated** on the internal sets: it
   sits at ceiling, so it no longer discriminates between prompt
   variants — a ceiling measurement, not evidence of headroom.
@@ -183,8 +214,34 @@ shadow estimates remain pre-human. Strongest first:
   language x root interaction cells, and fail-closed coverage
   completeness for present slices/cells below the minimum n),
   and a Dawid-Skene/PPI shadow estimator validated in labeled
-  simulation only (not production evidence); self-tests
-  **54 + 42 + 34 checks**. Simulation percentages for these two
+  simulation only (not production evidence; pi below 0.10 or
+  ESS below 30, undeclared design_pi_min, zero plug-in SE,
+  theta outside [0,1], Satterthwaite df below 5, an
+  unlabeled-f sample with n_f below 30 or exactly zero
+  observed variance (identical scores; mean(f) variance is
+  floored by its second-moment Wilson upper bound and df_f
+  still enters Satterthwaite), or a
+  population_n/pi/n design inconsistency (labeled n far below
+  N*design_pi_min or sum(1/pi) far from N, Chernoff/Bernstein
+  tail bound below 1e-3; passing that consistency check is
+  not proof pi/N are correct, since intermediate
+  sum(1/pi)/N ratios can pass the tail bound, especially at
+  small N) is INSUFFICIENT_DATA because PPI
+  coverage
+  collapses to 0.60-0.66 at pi_concordant=0.01 and degenerate
+  residuals otherwise give zero-width CIs at status OK, and
+  Dawid-Skene reports its equal-loglik prevalence range with
+  status NOT_IDENTIFIED and a flagged point instead of a
+  silent init-selected point (EM convergence tol is capped
+  at 1e-6: larger tol is rejected, since it stops near the
+  initialization while claiming convergence); domain F1
+  slices/cells with
+  TP+FN < 20 are labelled small_positive_count and cannot
+  PASS, because the F1 CI undercovers in the low-prevalence
+  small-expected-TP regime; a slice/cell below the minimum n
+  whose bound already proves it bad is FAIL and listed in
+  proven_bad, not merely insufficient); self-tests
+  **58 + 49 + 66 checks**. Simulation percentages for these two
   gates are regime-bound, not universal rates: asymmetry-flag
   detection 95.6% (p_A=0.7/p_B=0.45) and 78.2% (p_A=0.7/p_B=0.5),
   false-flag <= 1.34% only in the simulated homogeneous/copula
@@ -198,14 +255,19 @@ shadow estimates remain pre-human. Strongest first:
   caveat: requiring every language x root cell to pass lowers
   the stochastic PASS rate for a homogeneous good judge (8 cells,
   sensitivity 0.85 / specificity 0.98 / prevalence 0.5: PASS
-  0% / 42% / 82% at n_cell 400 / 800 / 1200, 200 reps, seed
-  `Random(20261213 ^ crc32("probe-cellsize-homogen bagus-<n>"))`;
-  sensitivity 0.95 / specificity 0.99: 43% / 100% / 100%) —
+  0.5% / 33% / 88.5% at n_cell 400 / 800 / 1200, 200 reps,
+  seed `Random(20261213 ^ crc32("probe-cellsize-homogen bagus-<n>"))`,
+  delta-effective F1 interval + exact Clopper-Pearson
+  false-blocker bound; sensitivity 0.95 / specificity 0.99:
+  42.5% / 99.5% / 100%) —
   the homogeneous failure mode is INSUFFICIENT_DATA, not
   proven-bad FAIL, and larger n_cell, not looser thresholds,
   restores the PASS rate.
 
-**No statistical superiority is claimed.** In head-to-head runs
+**No statistical superiority is claimed** (that would require
+a paired cluster-bootstrap lower confidence bound above zero
+on a pre-registered primary metric, with safety
+noninferiority on escape/false-blocker; neither has been run). In head-to-head runs
 against generic style adaptations of other judge-prompt shapes at
 matched prompt budgets, detection was tied (McNemar p = 1.0); the
 observed differences were in conflict abstention and criteria

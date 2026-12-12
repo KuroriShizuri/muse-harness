@@ -85,7 +85,10 @@ Modul ini menghitung, dari hitungan itu saja:
   itu terlalu berisik untuk dipercaya, betapa pun tenangnya
   estimasi titik), n11 < 10, singleton nol (n10=0 atau n01=0:
   estimasi titik n00=0 adalah batas, bukan bukti tidak ada yang
-  terlewat), fraksi terlewat terestimasi > 0.10, fraksi terlewat
+  terlewat; fraksi terlewat titik dilaporkan null di sana,
+  bukan 0,0 yang menyesatkan, dan fraksi CI-upper null bila
+  CI degenerat), fraksi terlewat terestimasi > 0.10, fraksi
+  terlewat
   tersirat batas atas CI (upper-D)/upper > 0.10 (titik yang
   tenang tidak boleh menutupi ekor atas yang lebar -- mis.
   n11=1000, n10=n01=224, canary 1/1/1/1: titik terlewat 0,033
@@ -170,6 +173,15 @@ Z95 = 1.959963984540054
 # menandai inkonsistensi asumsi p_i sama / psi (heuristik).
 MAX_CHAO_TO_POINT_RATIO = 1.05
 BOOTSTRAP_SMOOTHING_ALPHA = 0.5  # Jeffreys, per sel resampling
+# Pelebaran log CI bootstrap: persentil BC mentah undercover
+# pada grid lebar (coverage 0,87-0,997 atas 24 skenario canary
+# N=50/200/1000, p/rho bervariasi, 300 ulangan, bootstrap 300;
+# miss dominan sisi bawah). Jarak log dari titik ke tiap batas
+# dikali 1,3: subset 8 skenario terburuk/sehat (250 ulangan,
+# bootstrap 500) coverage 0,956-0,992, lebar relatif naik
+# ~35-50% -- konservatif disengaja, dan lebar ekstra memicu
+# bendera tinjauan lebar-relatif lebih sering (arah aman).
+BOOTSTRAP_LOG_WIDEN = 1.3
 
 
 class InputError(ValueError):
@@ -379,17 +391,44 @@ def bootstrap_ci(n11, n10, n01, canary, reps, seed):
     bukan hanya 3 sel teramati bertotal D. Versi 3-sel menahan
     D tetap sehingga varians n00 hilang dan CI nominal 95%
     undercover (80-92% pada simulasi kalibrasi rho/p bervariasi,
-    N=200, C=200). Coverage versi 4-sel yang dipakai di sini
-    (persentil bias-corrected BC akselerasi 0; persentil polos
-    di batas n00_hat=0): 92,4-94,4% -- satu angka kanonis,
-    rentang antar-skenario atas 4 skenario kalibrasi
-    (250 ulangan/skenario, bootstrap 300). Tanpa canary n00_hat dari
+    N=200, C=200). Coverage versi 4-sel persentil
+    bias-corrected BC mentah pada grid lebar: 0,87-0,997
+    (24 skenario canary N=50/200/1000, 300 ulangan/skenario,
+    bootstrap 300) -- klaim lama 92,4-94,4% hanya 4 skenario
+    kalibrasi dan tidak berlaku umum. Karena itu batas
+    persentil dilebarkan di skala log dari titik dengan faktor
+    1,3 (BOOTSTRAP_LOG_WIDEN): subset skenario terburuk/sehat
+    coverage 0,956-0,992 (250 ulangan, bootstrap 500), lebar
+    naik ~35-50%. Persentil polos tetap dipakai di batas
+    n00_hat=0 sebelum pelebaran. Tanpa canary n00_hat dari
     Chapman (asumsi independensi tetap: dependensi tanpa canary
     adalah bias, bukan varians, dan tidak diperbaiki bootstrap
     mana pun -- bendera psi_tidak_tersedia tetap wajib tinjauan).
     Batas bawah diklamp ke D teramati: N sejati >= D selalu,
     jadi klamp tidak menghilangkan coverage.
     """
+    # Cap/validasi di API langsung, bukan hanya estimate():
+    # reps raksasa dari pemanggil internal tidak boleh
+    # menggantung proses, hitungan tak valid tidak boleh
+    # crash aritmetika senyap.
+    n11 = _count(n11, "n11")
+    n10 = _count(n10, "n10")
+    n01 = _count(n01, "n01")
+    if n11 + n10 + n01 == 0:
+        raise InputError("bootstrap_ci: semua hitungan nol")
+    if not _is(reps, int) or not (MIN_REPS <= reps <= MAX_REPS):
+        raise InputError(
+            f"bootstrap_ci: reps harus int {MIN_REPS}..{MAX_REPS}")
+    if not _is(seed, int) or abs(seed) > 10 ** 18:
+        raise InputError(
+            "bootstrap_ci: seed harus int |seed| <= 10^18")
+    if canary is not None:
+        _check_keys(canary, {"c11", "c10", "c01", "c00"},
+                    {"c11", "c10", "c01", "c00"}, "canary")
+        canary = {k: _count(canary[k], f"canary.{k}")
+                  for k in ("c11", "c10", "c01", "c00")}
+        if sum(canary.values()) == 0:
+            raise InputError("bootstrap_ci: canary semua nol")
     rng = random.Random(seed)
     observed = n11 + n10 + n01
     canary_counts = None
@@ -441,9 +480,24 @@ def bootstrap_ci(n11, n10, n01, canary, reps, seed):
                                          / math.sqrt(2.0)))
         alpha_hi = 0.5 * (1.0 + math.erf((2.0 * z0 + z95)
                                          / math.sqrt(2.0)))
+    raw_lo = _percentile(vals, alpha_lo)
+    raw_hi = _percentile(vals, alpha_hi)
+    # Pelebaran log dari titik (lihat BOOTSTRAP_LOG_WIDEN):
+    # hanya melebarkan, tidak pernah menyempitkan; batas bawah
+    # tetap diklamp ke D teramati, titik selalu di dalam CI.
+    if point > 0 and 0 < raw_lo < point:
+        wide_lo = point * math.exp(
+            -BOOTSTRAP_LOG_WIDEN * math.log(point / raw_lo))
+    else:
+        wide_lo = raw_lo
+    if point > 0 and raw_hi > point:
+        wide_hi = point * math.exp(
+            BOOTSTRAP_LOG_WIDEN * math.log(raw_hi / point))
+    else:
+        wide_hi = raw_hi
     return {
-        "lower95": max(float(observed), _percentile(vals, alpha_lo)),
-        "upper95": max(float(observed), _percentile(vals, alpha_hi)),
+        "lower95": min(point, max(float(observed), wide_lo)),
+        "upper95": max(point, float(observed), wide_hi),
         "reps": reps,
         "seed": seed,
         # Method jujur per cabang: di batas n00_hat=0 yang
@@ -459,7 +513,8 @@ def bootstrap_ci(n11, n10, n01, canary, reps, seed):
                    + ("aproksimasi normal binomial "
                       "untuk total > 5000, " if approx else
                       "eksak per item, ")
-                   + "lower diklamp ke D teramati"),
+                   + "dilebarkan log x1,3 dari titik, "
+                   "lower diklamp ke D teramati"),
         "smoothing_alpha_per_cell": BOOTSTRAP_SMOOTHING_ALPHA,
         "target": "N_corr" if canary is not None else "N_chapman",
         "cells_resampled": 4,
@@ -528,16 +583,32 @@ def estimate(payload):
         n_corr = observed + n00_corr
     ci = bootstrap_ci(n11, n10, n01, canary, reps, seed)
     point = n_corr if n_corr is not None else chap
-    missed_fraction = ((point - observed) / point) if point > 0 else 0.0
-    missed_fraction = max(0.0, missed_fraction)
+    # Singleton nol: titik n00=0 adalah nilai batas parameter,
+    # fraksi terlewat titik 0,0 akan terbaca "tidak ada yang
+    # terlewat" -- laporkan null + catatan, bukan 0,0.
+    if n10 == 0 or n01 == 0:
+        missed_fraction = None
+        missed_fraction_note = (
+            "null: singleton nol (n10=0 atau n01=0), estimasi "
+            "titik n00=0 adalah nilai batas parameter, bukan "
+            "bukti fraksi terlewat 0 -- baca "
+            "estimated_missed_fraction_ci_upper dan alasan "
+            "singleton_nol")
+    else:
+        missed_fraction = max(
+            0.0, (point - observed) / point) if point > 0 else None
+        missed_fraction_note = None
     canary_total = sum(canary.values()) if canary is not None else None
     # Fraksi terlewat yang tersirat bila N sebesar batas atas CI:
     # ekor atas, bukan titik, yang menentukan apakah blind-spot
     # besar masih konsisten dengan data.
     ci_upper = ci["upper95"]
+    # CI degenerat (upper <= lower): fraksi tersirat 0,0 sama
+    # menyesatkannya -- null, bendera ci_degenerat yang bicara.
     missed_fraction_ci_upper = (
         max(0.0, (ci_upper - observed) / ci_upper)
-        if ci_upper is not None and ci_upper > 0 else 0.0)
+        if ci_upper is not None and ci_upper > ci["lower95"]
+        else None)
 
     # Asimetri singleton terstruktur (dilaporkan apa pun
     # flag-nya). Singleton nol satu sisi: rasio sejatinya tak
@@ -637,11 +708,13 @@ def estimate(payload):
             f"canary_kecil: total canary={canary_total} < "
             f"{MIN_CANARY_TOTAL}; psi/Q dari bank sekecil itu "
             "terlalu berisik untuk dipercaya")
-    if missed_fraction > MAX_MISSED_FRACTION:
+    if (missed_fraction is not None
+            and missed_fraction > MAX_MISSED_FRACTION):
         reasons.append(
             f"fraksi_terlewat_terestimasi={missed_fraction:.3f} > "
             f"{MAX_MISSED_FRACTION}")
-    if missed_fraction_ci_upper > MAX_MISSED_FRACTION:
+    if (missed_fraction_ci_upper is not None
+            and missed_fraction_ci_upper > MAX_MISSED_FRACTION):
         reasons.append(
             "fraksi_terlewat_tersirat_CI_upper="
             f"{missed_fraction_ci_upper:.3f} > "
@@ -701,6 +774,7 @@ def estimate(payload):
         "point_estimate_kind": ("psi_corrected" if n_corr is not None
                                 else "chapman"),
         "estimated_missed_fraction": missed_fraction,
+        "estimated_missed_fraction_note": missed_fraction_note,
         "estimated_missed_fraction_ci_upper":
             missed_fraction_ci_upper,
         "bootstrap_ci95": ci,
@@ -725,11 +799,18 @@ def estimate(payload):
                    "adalah batas bawah ekspektasi dua-pass hanya "
                    "di bawah p_i yang sama di kedua pass, bukan "
                    "batas keras per sampel. CI bootstrap 4-sel "
-                   "terkalibrasi 92,4-94,4% (rentang "
-                   "antar-skenario, 4 skenario x 250 ulangan, "
-                   "bootstrap 300) pada simulasi model kopula "
-                   "dengan canary/independensi; dependensi "
-                   "tanpa canary tetap bias tak tercover. Ambang "
+                   "persentil BC mentah coverage 0,87-0,997 pada "
+                   "grid lebar (24 skenario canary "
+                   "N=50/200/1000, 300 ulangan/skenario, "
+                   "bootstrap 300; klaim lama 92,4-94,4% hanya "
+                   "4 skenario), karena itu batas dilebarkan "
+                   "log x1,3 dari titik: subset 8 skenario "
+                   "terburuk/sehat coverage 0,956-0,992 (250 "
+                   "ulangan, bootstrap 500), lebar naik "
+                   "~35-50%. Dependensi tanpa canary tetap "
+                   "bias tak tercover. Fraksi terlewat titik "
+                   "null pada singleton nol dan fraksi CI-upper "
+                   "null pada CI degenerat (bukan 0,0). Ambang "
                    "tinjauan adalah heuristik internal, bukan "
                    "standar."),
     }
@@ -892,6 +973,15 @@ def self_test():
           out["bootstrap_ci95"]["lower95"] <= out["point_estimate"] * 1.2
           and out["bootstrap_ci95"]["upper95"]
           >= out["point_estimate"] * 0.8, out["bootstrap_ci95"])
+    # Pelebaran log x1,3: CI memuat titik dan method
+    # menyatakannya (coverage BC mentah 0,87-0,997 di grid
+    # lebar; terlebar 0,956-0,992 di subset kalibrasi).
+    check("CI bootstrap dilebarkan log x1,3 + titik di dalam",
+          out["bootstrap_ci95"]["lower95"]
+          <= out["point_estimate"]
+          <= out["bootstrap_ci95"]["upper95"]
+          and "x1,3" in out["bootstrap_ci95"]["method"],
+          out["bootstrap_ci95"])
     check("CI lebar positif",
           out["bootstrap_ci95"]["upper95"]
           > out["bootstrap_ci95"]["lower95"])
@@ -974,6 +1064,28 @@ def self_test():
           and tiny["human_review_required"] is True
           and any("ci_degenerat" in r
                   for r in tiny["human_review_reasons"]), tiny)
+    # Fraksi terlewat degenerat bukan 0,0: singleton nol ->
+    # titik null + catatan; CI degenerat -> CI-upper null.
+    # Kontrol sehat tetap angka.
+    check("fraksi terlewat degenerat null, bukan 0,0",
+          perfect["estimated_missed_fraction"] is None
+          and perfect["estimated_missed_fraction_note"]
+          and perfect["estimated_missed_fraction_ci_upper"]
+          is not None
+          and tiny["estimated_missed_fraction"] is None
+          and tiny["estimated_missed_fraction_ci_upper"] is None
+          and out["estimated_missed_fraction"] is not None
+          and out["estimated_missed_fraction_note"] is None,
+          (perfect["estimated_missed_fraction"],
+           tiny["estimated_missed_fraction_ci_upper"]))
+    # Caveat JSON tidak basi: grid lebar + pelebaran aktual,
+    # bukan klaim 92,4-94,4% sebagai kalibrasi berlaku.
+    check("caveat JSON coverage grid/pelebaran aktual",
+          "0,87-0,997" in out["caveat"]
+          and "0,956-0,992" in out["caveat"]
+          and "log x1,3" in out["caveat"]
+          and "terkalibrasi 92,4-94,4%" not in out["caveat"],
+          out["caveat"])
 
     # Regresi B1 EGM: p_i beda antar-pass meruntuhkan Chao
     # faktor 4. Hitungan ekspektasi homogen p_A=0,9, p_B=0,1,
@@ -1212,9 +1324,11 @@ def self_test():
           0.25 < results[0.0][5] < 0.75, results)
 
     # CI 4-sel: struktural + asap coverage deterministik kecil.
-    # Coverage penuh terukur di probe kalibrasi: 92,4-94,4%
-    # (rentang antar-skenario, 4 skenario x 250 ulangan,
-    # bootstrap 300); di sini cukup pastikan mekanismenya
+    # Coverage penuh terukur di probe kalibrasi grid lebar:
+    # BC mentah 0,87-0,997 (24 skenario canary N=50/200/1000,
+    # 300 ulangan, bootstrap 300; klaim lama 92,4-94,4% hanya
+    # 4 skenario), pelebaran log x1,3 subset 0,956-0,992;
+    # di sini cukup pastikan mekanismenya
     # 4-sel, lower tidak di bawah D, dan coverage asap tidak
     # runtuh seperti versi 3-sel (80-90% pada skenario ini).
     check("CI bootstrap 4-sel dinyatakan",
@@ -1266,6 +1380,25 @@ def self_test():
         else:
             raise AssertionError(f"JSON rusak lolos: {bad_json!r}")
     checks.append("JSON duplikat/NaN/rusak ditolak")
+    # Cap bootstrap di API langsung: reps raksasa/tak valid dan
+    # hitungan/canary tak valid = InputError, bukan hang/crash.
+    for _bad_boot in (
+            lambda: bootstrap_ci(10, 5, 5, None, 10 ** 9, 1),
+            lambda: bootstrap_ci(10, 5, 5, None, MAX_REPS + 1, 1),
+            lambda: bootstrap_ci(10, 5, 5, None, MIN_REPS - 1, 1),
+            lambda: bootstrap_ci(10, 5, 5, None, 100.5, 1),
+            lambda: bootstrap_ci(10, 5, 5, None, True, 1),
+            lambda: bootstrap_ci(-1, 5, 5, None, 100, 1),
+            lambda: bootstrap_ci(0, 0, 0, None, 100, 1),
+            lambda: bootstrap_ci(10, 5, 5, {"c11": 1}, 100, 1),
+            lambda: bootstrap_ci(10, 5, 5, None, 100, "x")):
+        try:
+            _bad_boot()
+        except InputError:
+            pass
+        else:
+            raise AssertionError("bootstrap_ci tak valid lolos")
+    checks.append("bootstrap_ci cap/validasi API langsung")
 
     print(f"self-test: OK (capture_recapture: {len(checks)} "
           "pemeriksaan — rumus, edge n11=0, simulasi rho, bootstrap "

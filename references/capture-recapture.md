@@ -80,10 +80,18 @@ keduanya (tidak teramati — inilah blind-spot yang diestimasi).
   dipakai, tidak mengklaim BC di batas itu). Resampling 3 sel
   teramati saja menahan D tetap, menghilangkan varians `n00`,
   dan CI nominal 95% undercover 80-92% pada simulasi kalibrasi
-  (N=200, C=200). Coverage 4-sel: **92,4-94,4%** — satu angka
-  kanonis, rentang antar-skenario atas 4 skenario kalibrasi
-  (250 ulangan/skenario, bootstrap 300), batas bawah diklamp
-  ke D teramati. Dependensi tanpa canary tetap bias yang tidak
+  (N=200, C=200). Coverage 4-sel BC mentah pada grid lebar:
+  **0,87-0,997** (24 skenario canary N=50/200/1000, 300
+  ulangan/skenario, bootstrap 300) — klaim lama 92,4-94,4%
+  hanya 4 skenario. Batas persentil karena itu dilebarkan di
+  skala log dari titik x1,3 (subset 8 skenario
+  terburuk/sehat: coverage 0,956-0,992, 250 ulangan,
+  bootstrap 500, lebar naik ~35-50%), batas bawah diklamp
+  ke D teramati. CI psi delta-method pada grid yang sama
+  coverage 0,93-0,99. Alternatif BCa/parametric-Dirichlet
+  tidak diadopsi: belum terkalibrasi di grid ini, dan
+  pelebaran log di atas adalah kalibrasi yang terukur.
+  Dependensi tanpa canary tetap bias yang tidak
   dicover bootstrap mana pun (coverage 0% pada rho=0,6 tanpa
   canary; bendera `psi_tidak_tersedia` wajib tinjauan).
   Smoothing ini wajib, bukan kosmetik:
@@ -136,7 +144,9 @@ field `canary_total`), fraksi terlewat terestimasi
 `(titik-D)/titik > 0,10`, **fraksi terlewat tersirat batas atas
 CI** `(upper-D)/upper > 0,10` (field
 `estimated_missed_fraction_ci_upper`: titik yang tenang tidak
-boleh menutupi ekor atas yang lebar — regresi
+boleh menutupi ekor atas yang lebar; fraksi terlewat titik
+`null` pada singleton nol (titik n00=0 nilai batas, bukan
+0,0) dan fraksi CI-upper `null` pada CI degenerat — regresi
 `n11=1000, n10=n01=224`, canary `1/1/1/1` memberi titik terlewat
 0,033 dan lebar CI relatif < 1 tetapi CI-upper menyiratkan
 ~0,44 terlewat, dan dulu lolos tanpa tinjauan), lebar CI relatif
