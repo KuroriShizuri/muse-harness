@@ -2,6 +2,15 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — kompresi kepala (1957 -> 1715)
+
+Set segar c576479d 32 kasus dua lengan buta 64 penilaian:
+live 32/32, kandidat kompresi 32/32, diskordan 0 lawan 0.
+EGM blind ronde 1-2 TIDAK LOLOS (penalti otomatis bersyarat
+konflik, penuh/efek hilang, setara hilang); diperbaiki,
+ronde 3 LOLOS tanpa pemecah melemahkan. Superioritas
+statistik tidak diklaim.
+
 ## 2026-12-13 — klausul tersandi/leet + ralat pra-keputusan (kepala 1560 -> 1957)
 
 Set regresi terkunci ba669875 dua lengan buta: live 29/36,
