@@ -40,7 +40,8 @@ import run_calibration  # noqa: E402
 
 SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "preflight", "run_calibration", "run_judge", "monitor",
-                     "merge_gate", "claim", "preflight_agent"]
+                     "merge_gate", "claim", "preflight_agent",
+                     "turn_outcome"]
 
 
 def _timeout_subtest():
@@ -239,8 +240,9 @@ def self_test():
                   file=sys.stderr)
     check("CI penuh -> exit 0", code == 0)
     check("CI penuh -> hasil LOLOS", rep["hasil"] == "LOLOS")
-    check("CI penuh -> 10 self-test skrip lolos",
-          all(v["lolos"] for v in rep["langkah"]["self_test_skrip"].values()))
+    check("CI penuh -> 11 self-test skrip lolos",
+          len(rep["langkah"]["self_test_skrip"]) == 11
+          and all(v["lolos"] for v in rep["langkah"]["self_test_skrip"].values()))
     check("CI penuh -> 102 kasus valid",
           rep["langkah"]["validasi_kasus"]["jumlah"] == 102)
     check("CI penuh -> 102 paket dibangun",

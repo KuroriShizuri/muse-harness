@@ -529,10 +529,11 @@ kanonis. `--overrides` eksplisit selalu menang.
 Dijalankan pada **setiap perubahan prompt, rubrik, atau model** (bukan
 hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
 
-1. Self-test semua skrip harness (10 skrip: yaml_lite, build_packet,
+1. Self-test semua skrip harness (11 skrip: yaml_lite, build_packet,
    parse_verdict, preflight, run_calibration, run_judge, monitor,
-   merge_gate, claim, preflight_agent; hitungan fix5: build_packet
-   164, claim 36, preflight_agent 113, diff_test 174/174).
+   merge_gate, claim, preflight_agent, turn_outcome; hitungan fix5:
+   build_packet 164, claim 36, preflight_agent 113, diff_test
+   174/174, turn_outcome 30).
 2. Validasi skema seluruh kasus kalibrasi (102 kasus saat ini).
 3. Bangun satu paket per kasus (ke temp dir).
 4. Preflight atas paket contoh — input preflight dibangun dari paket
@@ -554,6 +555,18 @@ hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
   `run_judge --self-test` dibunuh tepat 300 detik tiga kali saat mesin
   sibuk). Skrip yang timeout dicatat gagal dengan pesan timeout
   eksplisit (beban mesin, bukan regresi), bukan crash traceback.
+
+## Manifest turn-outcome — `turn_outcome.py`
+
+Setiap turn/run eksperimen judge berakhir dengan manifest mesin
+`turn-outcome/1` (`references/turn-outcome-manifest.md`): `success`
+bool eksplisit, `stop_reason` enum tertutup, `files[]` sha256+ukuran,
+`coverage` expected/delivered/missing/extra, dan
+`delivery_verification` method+ok. `success=true` hanya sah bila
+stop_reason selesai, missing kosong, delivery ok, dan hash cocok
+disk. Tulis + verifikasi: `python3 scripts/turn_outcome.py tulis
+--out manifest-turn-outcome.json ...` lalu `verifikasi`. Self-test
+30 pemeriksaan, terjaga baterai CI.
 
 ### Membandingkan dua versi harness — `compare_harness.py`
 

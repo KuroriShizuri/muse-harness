@@ -2,6 +2,19 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — manifest turn-outcome eksplisit
+
+Pola termurah dari harness agen populer diadopsi:
+`scripts/turn_outcome.py` menulis/memverifikasi manifest
+`turn-outcome/1` per turn eksperimen — success bool eksplisit,
+stop_reason enum tertutup, files sha256+ukuran, coverage
+expected/delivered/missing/extra, delivery_verification
+method+ok. Sukses hanya sah bila selesai + missing kosong +
+delivery ok + hash cocok disk; kegagalan jujur tetap sah.
+Self-test 30 pemeriksaan, terdaftar di SCRIPTS_SELF_TEST
+ci_calibration (11 skrip). Dokumentasi
+`references/turn-outcome-manifest.md`.
+
 ## 2026-12-11 — alarm drift SPRT/CUSUM di monitor.py
 
 Parameter dari eksperimen conformal/SPRT (simulasi atas matriks run
