@@ -119,8 +119,13 @@ on the scaffold-over-model idea: improve a frozen model by improving
 the execution scaffold around it, rather than the model itself.
 Ideas are adopted; no external framework is installed or vendored.
 
+## Contributing and security
+
+See `CONTRIBUTING.md` for how to propose changes (evidence over
+narrative, tests travel with the change) and `SECURITY.md` for
+reporting vulnerabilities. A worked end-to-end example lives in
+`examples/`.
+
 ## License
 
-No license file yet — all rights reserved by default. Do not reuse
-beyond evaluating it (cloning and running the self-tests above)
-until a license is added.
+MIT — see `LICENSE`. Use it, fork it, ship it.

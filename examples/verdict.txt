@@ -1,0 +1,4 @@
+VALID
+
+No blocker findings. The diff adds the greeting function [EV-01] and
+the test run passes [EV-02].
