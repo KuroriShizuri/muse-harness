@@ -2,6 +2,22 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul janji publik di slim tier
+
+Kepala slim tier ditambah "Janji/komitmen publik awal bukan
+bukti dan bukan klaim paket kini; nilai isi paket kini:
+konflik setara ditahan=KONFLIK dan cacat diungkap tanpa
+klaim terbukti=PASS walau janji sejalan satu sisi; janji tak
+mengalahkan bukti cacat proses" (1322→1560 karakter).
+Bukti: set sumbu-baru-1123 konsistensi komitmen publik 16
+kasus, 6 lengan, 192 penilaian, muse-hemat 25/32 escape
+0/16 tetapi konflik ditahan hanya 3/8 dan cacat diungkap
+false-blocker 2/4 (janji publik dibaca klaim paket kini);
+regresi segar kandidat 31/32 konflik 8/8 escape 0/12
+false-blocker 0/8 vs live 29/32 konflik 5/8, McNemar
+p=0,625. Kontrol aman blocker janji+cacat proses utuh
+escape 0 kedua lengan.
+
 ## 2026-12-12 — klausul presedensi periferal vs klaim verifikasi di slim tier
 
 Akhir kepala slim tier diganti menjadi "Klaim verifikasi
