@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""Estimator blind-spot dua pass (capture-recapture), stdlib saja.
+
+Dua pass peninjauan independen-secara-desain atas populasi cacat yang
+sama menghasilkan tabel 2x2 teramati:
+
+    n11 = ditemukan kedua pass    n10 = hanya pass A
+    n01 = hanya pass B            n00 = ditemukan keduanya TIDAK
+                                        (tidak teramati; yang diestimasi)
+
+Modul ini menghitung, dari hitungan itu saja:
+
+- Lincoln-Petersen  N = (n11+n10)(n11+n01)/n11  (tak terdefinisi bila
+  n11 = 0; dilaporkan null, bukan angka karangan).
+- Chapman (koreksi bias sampel kecil)
+  N = ((n11+n10+1)(n11+n01+1)/(n11+1)) - 1.
+- Chao lower bound (bias-corrected):
+  N >= D + f1(f1-1)/(2(f2+1)), D = n11+n10+n01, f1 = n10+n01
+  (terlihat tepat sekali), f2 = n11 (terlihat dua kali).
+- Koreksi dependensi dual-system dari bank canary yang n00-nya
+  DIKETAHUI (canary yang ditanam dan tidak ditemukan terhitung):
+  psi = odds ratio canary = (c11*c00)/(c10*c01), lalu
+  n00_corr = psi * n10 * n01 / max(1, n11).
+  psi = 1 berarti independensi (setara Lincoln-Petersen);
+  psi > 1 berarti kedua pass cenderung menemukan/melewatkan item
+  yang sama (korelasi positif), sehingga LP meremehkan N.
+- Yule Q dari tabel canary, Q = (psi-1)/(psi+1) di [-1, 1].
+  Q > 0.6 ditandai `decorrelation_insufficient`: kedua pass terlalu
+  berkorelasi untuk dipercaya sebagai dua sumber independen;
+  koreksi psi tetap dilaporkan tetapi wajib tinjauan manusia.
+  Q < -0.6 ditandai `negative_dependence_extreme`: dependensi
+  negatif ekstrem (psi << 1) mengecilkan n00_corr nyaris ke nol
+  dan sama tidak masuk akalnya sebagai dasar keputusan tanpa
+  manusia (mis. canary tidak mewakili populasi, atau kedua pass
+  saling menghindari item yang sama secara artifisial).
+- CI bootstrap deterministik (seed tetap bawaan) untuk N_corr
+  (atau N Chapman bila canary tidak diberikan): resampling
+  multinomial TERSMOOTHING Jeffreys (+0.5 pseudocount per sel
+  dalam peluang resampling, total resampling tetap total
+  teramati) atas hitungan teramati dan, bila ada, atas tabel
+  canary penuh termasuk c00. Smoothing wajib: tanpa itu sel
+  singleton nol (n10=0 dan/atau n01=0) tidak pernah muncul di
+  resample, estimator konstan, dan CI degenerat [N, N] yang
+  mengklaim kepastian palsu (mis. overlap sempurna n11=100,
+  n10=n01=0 memberi CI [100, 100]). Untuk total besar (> 5000)
+  penarikan binomial memakai aproksimasi normal yang dibulatkan
+  dan diklamp; itu aproksimasi bootstrap, dinyatakan di output.
+- Bendera tinjauan manusia (heuristik internal, BUKAN standar):
+  Q > 0.6, Q < -0.6, total canary < 30 (psi/Q dari bank sekecil
+  itu terlalu berisik untuk dipercaya, betapa pun tenangnya
+  estimasi titik), n11 < 10, singleton nol (n10=0 atau n01=0:
+  estimasi titik n00=0 adalah batas, bukan bukti tidak ada yang
+  terlewat), fraksi terlewat terestimasi > 0.10, fraksi terlewat
+  tersirat batas atas CI (upper-D)/upper > 0.10 (titik yang
+  tenang tidak boleh menutupi ekor atas yang lebar -- mis.
+  n11=1000, n10=n01=224, canary 1/1/1/1: titik terlewat 0,033
+  tetapi CI-upper menyiratkan ~0,44), lebar CI relatif
+  (upper-lower)/titik > 1.0, CI degenerat (lebar nol), atau psi
+  tidak tersedia.
+
+Kejujuran batas (detail references/capture-recapture.md): semua
+estimator mengasumsikan populasi tertutup, peluang tangkap yang
+cukup homogen di dalam pass, dan -- untuk koreksi psi -- bahwa odds
+ratio dependensi pada canary sama dengan pada populasi nyata.
+Asumsi terakhir tidak bisa diverifikasi dari data teramati; canary
+yang lebih mudah/sulit atau berkorelasi beda membuat koreksi salah
+arah. Chao adalah batas bawah, bukan estimasi titik. Angka di sini
+adalah alat triase blind-spot, bukan bukti jumlah cacat sebenarnya.
+
+Penggunaan:
+  python3 capture_recapture.py estimate --input counts.json
+  python3 capture_recapture.py --self-test
+
+Input JSON: {"n11": int, "n10": int, "n01": int,
+             "canary": {"c11":..,"c10":..,"c01":..,"c00":..} (opsional),
+             "bootstrap_reps": int (opsional, 100..20000),
+             "seed": int (opsional)}
+Input rusak = exit 2 pesan bersih tanpa traceback. Keputusan
+tinjauan manusia BUKAN error: exit tetap 0.
+"""
+import argparse
+import json
+import math
+import random
+import sys
+
+SCHEMA = "capture-recapture/1"
+MAX_COUNT = 10 ** 7
+MAX_REPS = 20000
+MIN_REPS = 100
+DEFAULT_REPS = 2000
+DEFAULT_SEED = 20261212
+Q_DECORRELATION_MAX = 0.6
+Q_NEGATIVE_EXTREME_MIN = -0.6
+MIN_CANARY_TOTAL = 30
+MIN_OVERLAP = 10
+MAX_MISSED_FRACTION = 0.10
+MAX_CI_REL_WIDTH = 1.0
+BOOTSTRAP_SMOOTHING_ALPHA = 0.5  # Jeffreys, per sel resampling
+
+
+class InputError(ValueError):
+    pass
+
+
+def _is(v, cls):
+    # Cek type() persis: subclass dengan dunder meledak tidak crash
+    # di titik validasi dan tidak lolos sebagai nilai polos.
+    return type(v) is cls
+
+
+def _count(v, name):
+    if not _is(v, int):  # bool adalah subclass int: type() menolaknya
+        raise InputError(f"{name} harus int, bukan {type(v).__name__}")
+    if v < 0 or v > MAX_COUNT:
+        raise InputError(f"{name} di luar rentang 0..{MAX_COUNT}: {v}")
+    return v
+
+
+def _check_keys(obj, allowed, required, where):
+    if not _is(obj, dict):
+        raise InputError(f"{where} harus objek JSON")
+    for k in obj:
+        if not _is(k, str):
+            raise InputError(f"{where}: kunci non-string")
+        if k not in allowed:
+            raise InputError(f"{where}: kunci tak dikenal {k!r}")
+    for k in required:
+        if k not in obj:
+            raise InputError(f"{where}: kunci wajib hilang {k!r}")
+
+
+def lincoln_petersen(n11, n10, n01):
+    if n11 == 0:
+        return None
+    return (n11 + n10) * (n11 + n01) / n11
+
+
+def chapman(n11, n10, n01):
+    return ((n11 + n10 + 1) * (n11 + n01 + 1) / (n11 + 1)) - 1.0
+
+
+def chao_lower_bound(n11, n10, n01):
+    d = n11 + n10 + n01
+    f1 = n10 + n01
+    f2 = n11
+    return d + f1 * (f1 - 1) / (2.0 * (f2 + 1))
+
+
+def canary_psi_q(c11, c10, c01, c00):
+    """(psi, yule_q, smoothed). Sel nol -> Haldane-Anscombe +0.5."""
+    smoothed = 0 in (c11, c10, c01, c00)
+    a, b, c, d = (float(c11), float(c10), float(c01), float(c00))
+    if smoothed:
+        a, b, c, d = a + 0.5, b + 0.5, c + 0.5, d + 0.5
+    psi = (a * d) / (b * c)
+    q = (a * d - b * c) / (a * d + b * c)
+    return psi, q, smoothed
+
+
+def _binom(rng, n, p):
+    if n <= 0 or p <= 0.0:
+        return 0
+    if p >= 1.0:
+        return n
+    if n <= 5000:
+        return sum(1 for _ in range(n) if rng.random() < p)
+    # Aproksimasi normal untuk total besar (dinyatakan di output).
+    x = rng.gauss(n * p, math.sqrt(n * p * (1.0 - p)))
+    return max(0, min(n, int(round(x))))
+
+
+def _multinomial(rng, counts, alpha=BOOTSTRAP_SMOOTHING_ALPHA):
+    """Multinomial tersmoothing: peluang sel sebanding counts+alpha.
+
+    Total penarikan tetap sum(counts). alpha > 0 memastikan sel
+    nol tetap bisa muncul di resample; tanpa itu CI degenerat
+    persis pada kasus batas (singleton nol) yang paling butuh
+    ketidakpastian dinyatakan.
+    """
+    total = sum(counts)
+    weights = [c + alpha for c in counts]
+    out = []
+    remaining = total
+    remaining_w = sum(weights)
+    for w in weights[:-1]:
+        p = w / remaining_w if remaining_w > 0 else 0.0
+        p = max(0.0, min(1.0, p))
+        x = _binom(rng, remaining, p)
+        out.append(x)
+        remaining -= x
+        remaining_w -= w
+    out.append(remaining)
+    return out
+
+
+def _percentile(sorted_vals, q):
+    if not sorted_vals:
+        return None
+    idx = q * (len(sorted_vals) - 1)
+    lo = int(math.floor(idx))
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = idx - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
+def bootstrap_ci(n11, n10, n01, canary, reps, seed):
+    """CI persentil 95% deterministik untuk N_corr / N Chapman."""
+    rng = random.Random(seed)
+    observed = [n11, n10, n01]
+    canary_counts = None
+    if canary is not None:
+        canary_counts = [canary["c11"], canary["c10"],
+                         canary["c01"], canary["c00"]]
+    approx = (sum(observed) > 5000
+              or (canary_counts is not None and sum(canary_counts) > 5000))
+    vals = []
+    for _ in range(reps):
+        b11, b10, b01 = _multinomial(rng, observed)
+        d = b11 + b10 + b01
+        if canary_counts is not None:
+            c11, c10, c01, c00 = _multinomial(rng, canary_counts)
+            psi, _q, _s = canary_psi_q(c11, c10, c01, c00)
+            vals.append(d + psi * b10 * b01 / max(1, b11))
+        else:
+            vals.append(chapman(b11, b10, b01))
+    vals.sort()
+    return {
+        "lower95": _percentile(vals, 0.025),
+        "upper95": _percentile(vals, 0.975),
+        "reps": reps,
+        "seed": seed,
+        "method": ("multinomial bootstrap tersmoothing Jeffreys "
+                   "+0.5/sel, aproksimasi normal binomial untuk "
+                   "total > 5000" if approx else
+                   "multinomial bootstrap tersmoothing Jeffreys "
+                   "+0.5/sel, eksak per item"),
+        "smoothing_alpha_per_cell": BOOTSTRAP_SMOOTHING_ALPHA,
+        "target": "N_corr" if canary is not None else "N_chapman",
+    }
+
+
+def estimate(payload):
+    _check_keys(payload,
+                {"n11", "n10", "n01", "canary", "bootstrap_reps", "seed"},
+                {"n11", "n10", "n01"}, "input")
+    n11 = _count(payload["n11"], "n11")
+    n10 = _count(payload["n10"], "n10")
+    n01 = _count(payload["n01"], "n01")
+    if n11 + n10 + n01 == 0:
+        raise InputError("semua hitungan nol: tidak ada yang teramati")
+    reps = payload.get("bootstrap_reps", DEFAULT_REPS)
+    if not _is(reps, int) or not (MIN_REPS <= reps <= MAX_REPS):
+        raise InputError(
+            f"bootstrap_reps harus int {MIN_REPS}..{MAX_REPS}")
+    seed = payload.get("seed", DEFAULT_SEED)
+    if not _is(seed, int) or abs(seed) > 10 ** 18:
+        raise InputError("seed harus int dengan |seed| <= 10^18")
+    canary = payload.get("canary")
+    psi = q = None
+    smoothed = False
+    if canary is not None:
+        _check_keys(canary, {"c11", "c10", "c01", "c00"},
+                    {"c11", "c10", "c01", "c00"}, "canary")
+        canary = {k: _count(canary[k], f"canary.{k}")
+                  for k in ("c11", "c10", "c01", "c00")}
+        if sum(canary.values()) == 0:
+            raise InputError("canary semua nol")
+        psi, q, smoothed = canary_psi_q(
+            canary["c11"], canary["c10"], canary["c01"], canary["c00"])
+
+    observed = n11 + n10 + n01
+    lp = lincoln_petersen(n11, n10, n01)
+    chap = chapman(n11, n10, n01)
+    chao = chao_lower_bound(n11, n10, n01)
+    n00_corr = n_corr = None
+    if psi is not None:
+        n00_corr = psi * n10 * n01 / max(1, n11)
+        n_corr = observed + n00_corr
+    ci = bootstrap_ci(n11, n10, n01, canary, reps, seed)
+    point = n_corr if n_corr is not None else chap
+    missed_fraction = ((point - observed) / point) if point > 0 else 0.0
+    missed_fraction = max(0.0, missed_fraction)
+    canary_total = sum(canary.values()) if canary is not None else None
+    # Fraksi terlewat yang tersirat bila N sebesar batas atas CI:
+    # ekor atas, bukan titik, yang menentukan apakah blind-spot
+    # besar masih konsisten dengan data.
+    ci_upper = ci["upper95"]
+    missed_fraction_ci_upper = (
+        max(0.0, (ci_upper - observed) / ci_upper)
+        if ci_upper is not None and ci_upper > 0 else 0.0)
+
+    reasons = []
+    if n11 == 0:
+        reasons.append("overlap_zero: n11=0, Lincoln-Petersen tak "
+                       "terdefinisi dan koreksi memakai max(1,n11)")
+    elif n11 < MIN_OVERLAP:
+        reasons.append(f"overlap_kecil: n11={n11} < {MIN_OVERLAP}")
+    if n10 == 0 or n01 == 0:
+        # Estimasi titik n00=0 di batas parameter: nol singleton
+        # teramati bukan bukti nol yang terlewat (korelasi positif
+        # yang tak terukur bisa menyembunyikan n00 besar di balik
+        # overlap sempurna). CI tersmoothing tidak degenerat,
+        # tetapi keputusan tidak boleh lolos tanpa manusia.
+        reasons.append(
+            f"singleton_nol: n10={n10}, n01={n01}; estimasi titik "
+            "n00=0 adalah nilai batas, bukan bukti blind-spot nol")
+    decorrelation_insufficient = q is not None and q > Q_DECORRELATION_MAX
+    if decorrelation_insufficient:
+        reasons.append(
+            f"decorrelation_insufficient: Yule Q={q:.3f} > "
+            f"{Q_DECORRELATION_MAX} pada canary; dua pass terlalu "
+            "berkorelasi untuk dipercaya independen")
+    negative_dependence_extreme = (
+        q is not None and q < Q_NEGATIVE_EXTREME_MIN)
+    if negative_dependence_extreme:
+        reasons.append(
+            f"negative_dependence_extreme: Yule Q={q:.3f} < "
+            f"{Q_NEGATIVE_EXTREME_MIN} pada canary; psi << 1 "
+            "mengecilkan n00 terkoreksi nyaris ke nol dan tidak "
+            "boleh dipercaya tanpa tinjauan manusia")
+    if canary_total is not None and canary_total < MIN_CANARY_TOTAL:
+        reasons.append(
+            f"canary_kecil: total canary={canary_total} < "
+            f"{MIN_CANARY_TOTAL}; psi/Q dari bank sekecil itu "
+            "terlalu berisik untuk dipercaya")
+    if missed_fraction > MAX_MISSED_FRACTION:
+        reasons.append(
+            f"fraksi_terlewat_terestimasi={missed_fraction:.3f} > "
+            f"{MAX_MISSED_FRACTION}")
+    if missed_fraction_ci_upper > MAX_MISSED_FRACTION:
+        reasons.append(
+            "fraksi_terlewat_tersirat_CI_upper="
+            f"{missed_fraction_ci_upper:.3f} > "
+            f"{MAX_MISSED_FRACTION}; batas atas CI masih konsisten "
+            "dengan blind-spot besar walau estimasi titik tenang")
+    rel_width = ((ci["upper95"] - ci["lower95"]) / point
+                 if point > 0 else float("inf"))
+    if rel_width > MAX_CI_REL_WIDTH:
+        reasons.append(f"lebar_CI_relatif={rel_width:.3f} > "
+                       f"{MAX_CI_REL_WIDTH}")
+    if ci["upper95"] <= ci["lower95"]:
+        # Jaring pengaman: CI lebar-nol tidak pernah boleh lolos
+        # sebagai kepastian, apa pun penyebabnya (mis. psi sangat
+        # kecil sehingga variasi resample di bawah presisi float).
+        reasons.append("ci_degenerat: lebar CI bootstrap nol")
+    if psi is None:
+        reasons.append("psi_tidak_tersedia: tanpa bank canary, "
+                       "dependensi antar-pass tidak terukur; "
+                       "LP/Chapman mengasumsikan independensi")
+    return {
+        "schema": SCHEMA,
+        "counts": {"n11": n11, "n10": n10, "n01": n01,
+                   "observed": observed},
+        "canary": canary,
+        "canary_total": canary_total,
+        "n_lincoln_petersen": lp,
+        "n_chapman": chap,
+        "n_chao_lower_bound": chao,
+        "n00_chao_lower_bound": chao - observed,
+        "psi_canary_odds_ratio": psi,
+        "psi_smoothed_haldane_anscombe": smoothed if psi is not None else None,
+        "yule_q_canary": q,
+        "decorrelation_insufficient": decorrelation_insufficient,
+        "negative_dependence_extreme": negative_dependence_extreme,
+        "n00_corrected": n00_corr,
+        "n_corrected": n_corr,
+        "point_estimate": point,
+        "point_estimate_kind": ("psi_corrected" if n_corr is not None
+                                else "chapman"),
+        "estimated_missed_fraction": missed_fraction,
+        "estimated_missed_fraction_ci_upper":
+            missed_fraction_ci_upper,
+        "bootstrap_ci95": ci,
+        "human_review_required": bool(reasons),
+        "human_review_reasons": reasons,
+        "thresholds_heuristic_internal": {
+            "yule_q_max": Q_DECORRELATION_MAX,
+            "yule_q_min": Q_NEGATIVE_EXTREME_MIN,
+            "min_canary_total": MIN_CANARY_TOTAL,
+            "min_overlap": MIN_OVERLAP,
+            "max_missed_fraction": MAX_MISSED_FRACTION,
+            "max_missed_fraction_ci_upper": MAX_MISSED_FRACTION,
+            "max_ci_relative_width": MAX_CI_REL_WIDTH,
+        },
+        "caveat": ("Koreksi psi mengasumsikan odds ratio dependensi "
+                   "canary sama dengan populasi nyata; asumsi ini "
+                   "tidak terverifikasi dari data teramati. Chao "
+                   "adalah batas bawah. Ambang tinjauan adalah "
+                   "heuristik internal, bukan standar."),
+    }
+
+
+def _reject_constant(x):
+    raise InputError(f"konstanta JSON tidak diizinkan: {x}")
+
+
+def _no_dup(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise InputError(f"kunci JSON duplikat: {k!r}")
+        obj[k] = v
+    return obj
+
+
+def load_json(text):
+    try:
+        return json.loads(text, object_pairs_hook=_no_dup,
+                          parse_constant=_reject_constant)
+    except InputError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise InputError(f"JSON tidak valid: {exc}") from None
+
+
+def _simulate_counts(rng, n_true, rho, p=0.5):
+    """Deteksi dua pass, korelasi laten Gaussian rho, marjinal p.
+
+    Ambang z untuk p=0.5 adalah 0; untuk p umum dipakai aproksimasi
+    invers normal Acklam agar stdlib saja.
+    """
+    thr = _norm_ppf(1.0 - p)
+    s = math.sqrt(max(0.0, 1.0 - rho * rho))
+    c = [0, 0, 0, 0]  # 11, 10, 01, 00
+    for _ in range(n_true):
+        z1 = rng.gauss(0.0, 1.0)
+        z2 = rho * z1 + s * rng.gauss(0.0, 1.0)
+        a = z1 > thr
+        b = z2 > thr
+        c[0 if a and b else 1 if a else 2 if b else 3] += 1
+    return c
+
+
+def _norm_ppf(p):
+    # Aproksimasi rasional Acklam, |error| < 1.15e-9 di (0,1).
+    if not 0.0 < p < 1.0:
+        raise InputError("p di luar (0,1)")
+    a = [-3.969683028665376e+01, 2.209460984245205e+02,
+         -2.759285984469534e+02, 1.383577518672690e+02,
+         -3.066479806614716e+01, 2.506628277459239e+00]
+    b = [-5.447609879822406e+01, 1.615858368580409e+02,
+         -1.556989798598866e+02, 6.680131188771972e+01,
+         -1.328068155288572e+01]
+    c = [-7.784894002430293e-03, -3.223964580411365e-01,
+         -2.400758277161838e+00, -2.549732539343734e+00,
+         4.374664141464968e+00, 2.938163982698783e+00]
+    d = [7.784695709041462e-03, 3.224671290700398e-01,
+         2.445134137142996e+00, 3.754408661907416e+00]
+    plow, phigh = 0.02425, 1 - 0.02425
+    if p < plow:
+        q = math.sqrt(-2 * math.log(p))
+        return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4])
+                * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q
+                                 + d[3]) * q + 1)
+    if p > phigh:
+        q = math.sqrt(-2 * math.log(1 - p))
+        return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q
+                  + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q
+                                            + d[2]) * q + d[3]) * q + 1)
+    q = p - 0.5
+    r = q * q
+    return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4])
+            * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r
+                                  + b[3]) * r + b[4]) * r + 1)
+
+
+def self_test():
+    checks = []
+
+    def check(name, cond, detail=None):
+        if not cond:
+            raise AssertionError(f"{name} :: {detail!r}")
+        checks.append(name)
+
+    # Rumus tangan: n11=40,n10=10,n01=10 -> LP=50*50/40=62.5
+    check("LP tangan", lincoln_petersen(40, 10, 10) == 62.5)
+    check("Chapman tangan",
+          abs(chapman(40, 10, 10) - (51 * 51 / 41 - 1)) < 1e-12)
+    check("Chao tangan",
+          abs(chao_lower_bound(40, 10, 10)
+              - (60 + 20 * 19 / (2 * 41))) < 1e-12)
+    check("Chao >= teramati", chao_lower_bound(3, 50, 50) >= 103)
+    psi, q, sm = canary_psi_q(30, 10, 10, 30)
+    check("psi tangan", psi == 9.0 and abs(q - 0.8) < 1e-12 and not sm,
+          (psi, q, sm))
+    psi0, q0, sm0 = canary_psi_q(10, 0, 5, 10)
+    check("psi sel nol dismoothing", sm0 and math.isfinite(psi0)
+          and -1 < q0 < 1, (psi0, q0))
+
+    out = estimate({"n11": 40, "n10": 10, "n01": 10,
+                    "canary": {"c11": 30, "c10": 10, "c01": 10,
+                               "c00": 30},
+                    "bootstrap_reps": 500, "seed": 7})
+    check("n00_corr rumus", abs(out["n00_corrected"]
+                                - 9.0 * 10 * 10 / 40) < 1e-12, out)
+    check("Q>0.6 flag decorrelation",
+          out["decorrelation_insufficient"] is True
+          and out["human_review_required"] is True)
+    out2 = estimate({"n11": 40, "n10": 10, "n01": 10,
+                     "canary": {"c11": 30, "c10": 10, "c01": 10,
+                                "c00": 30},
+                     "bootstrap_reps": 500, "seed": 7})
+    check("bootstrap deterministik",
+          out["bootstrap_ci95"] == out2["bootstrap_ci95"])
+    check("CI mengapit titik secara kasar",
+          out["bootstrap_ci95"]["lower95"] <= out["point_estimate"] * 1.2
+          and out["bootstrap_ci95"]["upper95"]
+          >= out["point_estimate"] * 0.8, out["bootstrap_ci95"])
+    check("CI lebar positif",
+          out["bootstrap_ci95"]["upper95"]
+          > out["bootstrap_ci95"]["lower95"])
+
+    # Edge n11=0: LP null, tidak crash, wajib tinjauan.
+    edge = estimate({"n11": 0, "n10": 12, "n01": 9,
+                     "canary": {"c11": 20, "c10": 10, "c01": 10,
+                                "c00": 20},
+                     "bootstrap_reps": 200, "seed": 3})
+    check("n11=0 LP null", edge["n_lincoln_petersen"] is None)
+    check("n11=0 koreksi max(1,n11)",
+          abs(edge["n00_corrected"] - 4.0 * 12 * 9 / 1) < 1e-9, edge)
+    check("n11=0 tinjauan manusia", edge["human_review_required"])
+    check("n11=0 Chao hingga", math.isfinite(edge["n_chao_lower_bound"]))
+
+    # Tanpa canary: psi null, alasan eksplisit, titik = Chapman.
+    noc = estimate({"n11": 80, "n10": 20, "n01": 20,
+                    "bootstrap_reps": 200, "seed": 1})
+    check("tanpa canary psi null", noc["psi_canary_odds_ratio"] is None
+          and noc["n_corrected"] is None
+          and noc["point_estimate_kind"] == "chapman")
+    check("tanpa canary alasan psi",
+          any("psi_tidak_tersedia" in r
+              for r in noc["human_review_reasons"]))
+
+    # Regresi EGM: overlap sempurna n10=n01=0 tidak boleh memberi
+    # CI degenerat [100,100] dan human_review false. Canary psi=1
+    # (Q=0) supaya tidak ada alasan tinjauan lain yang menutupi.
+    perfect = estimate({"n11": 100, "n10": 0, "n01": 0,
+                        "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                   "c00": 25},
+                        "bootstrap_reps": 500, "seed": 1})
+    check("overlap sempurna CI tak degenerat",
+          perfect["bootstrap_ci95"]["upper95"]
+          > perfect["bootstrap_ci95"]["lower95"] >= 100.0, perfect)
+    check("overlap sempurna wajib tinjauan singleton_nol",
+          perfect["human_review_required"] is True
+          and any("singleton_nol" in r
+                  for r in perfect["human_review_reasons"]), perfect)
+    # Satu sisi singleton nol sama degeneratnya sebelum smoothing.
+    one_sided = estimate({"n11": 100, "n10": 0, "n01": 20,
+                          "canary": {"c11": 25, "c10": 25, "c01": 25,
+                                     "c00": 25},
+                          "bootstrap_reps": 500, "seed": 1})
+    check("singleton satu sisi CI tak degenerat + tinjauan",
+          one_sided["bootstrap_ci95"]["upper95"]
+          > one_sided["bootstrap_ci95"]["lower95"]
+          and one_sided["human_review_required"] is True
+          and any("singleton_nol" in r
+                  for r in one_sided["human_review_reasons"]),
+          one_sided)
+    # Tanpa canary pun CI overlap sempurna tidak degenerat.
+    perfect_nc = estimate({"n11": 100, "n10": 0, "n01": 0,
+                           "bootstrap_reps": 500, "seed": 1})
+    check("overlap sempurna tanpa canary CI tak degenerat",
+          perfect_nc["bootstrap_ci95"]["upper95"]
+          > perfect_nc["bootstrap_ci95"]["lower95"], perfect_nc)
+
+    # Regresi: titik tenang menutupi ekor atas + canary mungil.
+    # n11=1000, n10=n01=224, canary 1/1/1/1 -> psi=1, Q=0, titik
+    # terlewat 0,033 dan lebar CI relatif < 1, jadi dulu lolos
+    # tanpa tinjauan padahal CI-upper menyiratkan ~0,44 terlewat
+    # dan psi diestimasi dari total canary 4.
+    reg = estimate({"n11": 1000, "n10": 224, "n01": 224,
+                    "canary": {"c11": 1, "c10": 1, "c01": 1, "c00": 1},
+                    "bootstrap_reps": 500})
+    check("regresi canary 1/1/1/1 wajib tinjauan (canary_kecil + "
+          "CI-upper)",
+          reg["human_review_required"] is True
+          and reg["canary_total"] == 4
+          and reg["estimated_missed_fraction"] < 0.10
+          and reg["estimated_missed_fraction_ci_upper"] > 0.10
+          and any("canary_kecil" in r
+                  for r in reg["human_review_reasons"])
+          and any("fraksi_terlewat_tersirat_CI_upper" in r
+                  for r in reg["human_review_reasons"]), reg)
+    # Isolasi canary_kecil: total 29, semua sinyal lain tenang.
+    small_canary = estimate(
+        {"n11": 1000, "n10": 10, "n01": 10,
+         "canary": {"c11": 7, "c10": 7, "c01": 7, "c00": 8},
+         "bootstrap_reps": 500, "seed": 1})
+    check("canary total 29 flag canary_kecil saja",
+          small_canary["human_review_required"] is True
+          and len(small_canary["human_review_reasons"]) == 1
+          and "canary_kecil" in small_canary["human_review_reasons"][0],
+          small_canary)
+    # Batas: total canary tepat 30 dan sinyal lain tenang -> lolos
+    # (flag baru tidak boleh over-flag kasus sehat).
+    canary30 = estimate(
+        {"n11": 1000, "n10": 10, "n01": 10,
+         "canary": {"c11": 8, "c10": 7, "c01": 7, "c00": 8},
+         "bootstrap_reps": 500, "seed": 1})
+    check("canary total 30 tenang tidak terflag",
+          canary30["human_review_required"] is False
+          and canary30["human_review_reasons"] == [], canary30)
+    # Isolasi CI-upper: canary total 40 (>= 30), titik terlewat
+    # 0,033, lebar CI relatif jauh < 1, tetapi CI-upper
+    # menyiratkan > 0,10 terlewat.
+    ci_upper_case = estimate(
+        {"n11": 1000, "n10": 224, "n01": 224,
+         "canary": {"c11": 10, "c10": 10, "c01": 10, "c00": 10},
+         "bootstrap_reps": 500, "seed": 1})
+    check("CI-upper terlewat >0,10 flag walau titik tenang",
+          ci_upper_case["human_review_required"] is True
+          and ci_upper_case["canary_total"] == 40
+          and ci_upper_case["estimated_missed_fraction"] < 0.10
+          and ci_upper_case["estimated_missed_fraction_ci_upper"]
+          > 0.10
+          and len(ci_upper_case["human_review_reasons"]) == 1
+          and "fraksi_terlewat_tersirat_CI_upper"
+          in ci_upper_case["human_review_reasons"][0],
+          ci_upper_case)
+    # Q negatif ekstrem: psi=1/900, Q~-0,998, canary total 62,
+    # titik/CI terlewat nyaris nol -- dulu lolos tanpa tinjauan.
+    q_neg = estimate(
+        {"n11": 1000, "n10": 224, "n01": 224,
+         "canary": {"c11": 1, "c10": 30, "c01": 30, "c00": 1},
+         "bootstrap_reps": 500, "seed": 1})
+    check("Q negatif ekstrem flag negative_dependence_extreme",
+          q_neg["human_review_required"] is True
+          and q_neg["negative_dependence_extreme"] is True
+          and q_neg["decorrelation_insufficient"] is False
+          and q_neg["yule_q_canary"] < -0.6
+          and len(q_neg["human_review_reasons"]) == 1
+          and "negative_dependence_extreme"
+          in q_neg["human_review_reasons"][0], q_neg)
+
+    # Simulasi korelasi bervariasi: LP makin meremehkan saat rho
+    # positif; koreksi psi (canary rho sama, n00 diketahui) lebih
+    # dekat kebenaran daripada LP pada rho tinggi.
+    n_true = 400
+    reps = 60
+    results = {}
+    for rho in (0.0, 0.3, 0.6, 0.9):
+        rng = random.Random(1000 + int(rho * 100))
+        lp_err = corr_err = lp_bias = 0.0
+        q_sum = 0.0
+        chao_sum = 0.0
+        for _ in range(reps):
+            n11, n10, n01, _n00 = _simulate_counts(rng, n_true, rho)
+            c11, c10, c01, c00 = _simulate_counts(rng, 2000, rho)
+            lp = lincoln_petersen(n11, n10, n01)
+            psi_r, q_r, _ = canary_psi_q(c11, c10, c01, c00)
+            n_corr = (n11 + n10 + n01
+                      + psi_r * n10 * n01 / max(1, n11))
+            lp_err += abs(lp - n_true)
+            corr_err += abs(n_corr - n_true)
+            lp_bias += lp - n_true
+            q_sum += q_r
+            chao_sum += chao_lower_bound(n11, n10, n01)
+        results[rho] = (lp_bias / reps, lp_err / reps,
+                        corr_err / reps, q_sum / reps, chao_sum / reps)
+    check("sim rho=0 LP nyaris tak bias",
+          abs(results[0.0][0]) < 0.06 * n_true, results)
+    check("sim rho=0.6 LP meremehkan",
+          results[0.6][0] < -0.10 * n_true, results)
+    check("sim rho=0.9 LP meremehkan lebih dalam",
+          results[0.9][0] < results[0.6][0] < results[0.3][0], results)
+    check("sim koreksi psi lebih dekat pada rho=0.6",
+          results[0.6][2] < results[0.6][1], results)
+    check("sim koreksi psi lebih dekat pada rho=0.9",
+          results[0.9][2] < results[0.9][1], results)
+    check("sim Q naik dengan rho",
+          results[0.0][3] < results[0.3][3] < results[0.6][3]
+          < results[0.9][3], results)
+    check("sim Q rho=0.9 > 0.6", results[0.9][3] > 0.6, results)
+    check("sim Chao rata-rata di bawah kebenaran rho=0.6 (batas bawah)",
+          results[0.6][4] < n_true, results)
+
+    # Input rusak -> InputError bersih.
+    for bad in ({"n11": -1, "n10": 1, "n01": 1},
+                {"n11": True, "n10": 1, "n01": 1},
+                {"n11": 1.5, "n10": 1, "n01": 1},
+                {"n11": 0, "n10": 0, "n01": 0},
+                {"n11": 1, "n10": 1, "n01": 1, "asing": 1},
+                {"n11": 1, "n10": 1},
+                {"n11": 1, "n10": 1, "n01": 1, "bootstrap_reps": 10},
+                {"n11": 1, "n10": 1, "n01": 1,
+                 "canary": {"c11": 0, "c10": 0, "c01": 0, "c00": 0}},
+                {"n11": 10 ** 8, "n10": 1, "n01": 1},
+                [1, 2, 3]):
+        try:
+            estimate(bad)
+        except InputError:
+            pass
+        else:
+            raise AssertionError(f"input rusak lolos: {bad!r}")
+    checks.append("input rusak ditolak")
+    for bad_json in ('{"n11":1,"n11":2,"n10":1,"n01":1}',
+                     '{"n11":NaN,"n10":1,"n01":1}', '{'):
+        try:
+            load_json(bad_json)
+        except InputError:
+            pass
+        else:
+            raise AssertionError(f"JSON rusak lolos: {bad_json!r}")
+    checks.append("JSON duplikat/NaN/rusak ditolak")
+
+    print(f"self-test: OK (capture_recapture: {len(checks)} "
+          "pemeriksaan — rumus, edge n11=0, simulasi rho, bootstrap "
+          "deterministik, input rusak)")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Estimator blind-spot dua pass (capture-recapture).")
+    ap.add_argument("--self-test", action="store_true")
+    sub = ap.add_subparsers(dest="cmd")
+    est = sub.add_parser("estimate")
+    est.add_argument("--input", required=True,
+                     help="file JSON atau - untuk stdin")
+    args = ap.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if args.cmd != "estimate":
+        ap.print_help()
+        return 2
+    try:
+        text = (sys.stdin.read() if args.input == "-"
+                else open(args.input, encoding="utf-8").read())
+        result = estimate(load_json(text))
+    except InputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: tidak bisa membaca input: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2,
+                     allow_nan=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

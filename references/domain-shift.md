@@ -1,0 +1,117 @@
+# Gate pergeseran domain per-slice + OOD (`scripts/domain_shift.py`)
+
+Status: komputasi lokal murni (stdlib, Python 3.10+), self-test
+terdaftar di `SCRIPTS_SELF_TEST`. Modul tidak memanggil judge dan
+tidak menyimpan state. Skema `domain-shift/1`.
+
+## Strata dan metrik per-slice
+
+Record berlabel (`y_true`, `y_pred` 0/1; kelas positif =
+cacat/blocker) diiris menurut tiga dimensi: `language`, ukuran
+bundle (`bundle_tokens`: small < 4000, medium 4000–15999,
+large >= 16000), dan `root`. Per slice: n, TP/FP/FN/TN, presisi,
+recall, F1, laju false-blocker `FP/(FP+TN)`, dan batas bawah
+Wilson 95% untuk F1.
+
+Wilson F1 di sini **pseudo-count**: sukses `2TP`, percobaan
+`2TP+FP+FN`, sehingga p = F1 persis. Itu bukan interval eksak
+untuk F1 (TP terhitung dua kali; FP/FN tidak independen). Ia
+dipakai sebagai batas bawah konservatif yang monoton terhadap n —
+slice kecil dihukum ketidakpastian — dan tidak boleh dikutip
+sebagai "CI 95% F1" tanpa label pseudo-count ini. False-blocker
+juga melaporkan batas atas Wilson (proporsi binomial sungguhan,
+interval itu sah untuk laju tersebut).
+
+## Shrinkage empirical-Bayes (slice sparse)
+
+Di dalam tiap dimensi, prior Beta(alpha, beta) diestimasi
+method-of-moments dari slice-slice dimensi itu: rata-rata gabungan
+mu, varians antar-slice dikurangi varians sampling rata-rata,
+kappa = alpha+beta diklamp 2..200. Nilai menyusut slice =
+`(2TP + alpha)/(2TP+FP+FN + kappa)`. Slice sparse (mis. F1 mentah
+0 dari 2 item) ditarik ke rata-rata dimensi; slice besar nyaris
+tidak berubah. Bila slice-slice dimensi memang heterogen, kappa
+kecil dan shrinkage lemah — sesuai maksudnya.
+
+Shrinkage **tidak** dipakai meloloskan gate. Gate memakai Wilson
+lower mentah supaya slice buruk tidak disembunyikan prior; nilai
+menyusut hanya untuk membaca slice sparse tanpa over-reaksi.
+
+## Gate slice terburuk
+
+Slice `n >= 30` dinilai penuh. Lolos bila **semua** slice yang
+dinilai punya F1 Wilson-lower >= 0,80 **dan** batas **atas**
+Wilson false-blocker <= 0,05 — bukan laju titiknya: 5/215 = 0,023
+lolos sebagai titik tetapi batas atasnya 0,053, masih konsisten
+dengan laju sejati di atas ambang, jadi FAIL. Slice `n < 30`
+tidak dinilai penuh, tetapi slice kecil yang **teramati buruk**
+(F1 titik < 0,80 atau false-blocker titik > 0,05 — mis. n=29
+semua salah) memblokir PASS menjadi `INSUFFICIENT_DATA`
+fail-closed dan terdaftar di `small_bad_slices`; slice kecil
+teramati baik tidak memblokir. Tanpa slice yang bisa dinilai
+hasilnya juga `INSUFFICIENT_DATA`, bukan lolos. FAIL slice
+ternilai didahulukan atas INSUFFICIENT_DATA slice kecil. Metrik mikro keseluruhan
+dilaporkan tetapi tidak menutupi slice gagal — self-test membuktikan
+kasus mikro F1 > 0,95 dengan gate FAIL karena satu slice buruk.
+Slice semua-TN (F1 tak terdefinisi, false-blocker 0) gagal syarat
+F1 bila n >= 30: tidak ada bukti deteksi di slice itu. Sebaliknya
+slice tanpa kasus bersih (false-blocker tak terukur) juga tidak
+lolos: tak terukur bukan bukti <= 0,05.
+
+## Gate OOD
+
+Pemanggil memberikan vektor fitur numerik referensi dan kandidat —
+tanpa embedding eksternal; pilihan fitur dan skalanya tanggung
+jawab pemanggil. Sesudah standardisasi per dimensi oleh simpangan
+baku referensi (std 0 → skala 1), kandidat lolos hanya bila
+**kedua** syarat terpenuhi: (i) jarak Euclidean ke centroid
+referensi <= persentil-95 jarak referensi (nearest-rank);
+(ii) **dukungan tetangga terdekat** — jarak ke vektor referensi
+terdekat <= persentil-95 jarak leave-one-out tetangga-terdekat
+referensi. Syarat (ii) menutup kekosongan antar-klaster: kandidat
+di titik tengah dua klaster jauh berjarak ~0 dari centroid
+tetapi tidak punya referensi di dekatnya, dan sekarang abstain
+dengan alasan `nearest_neighbor_support`. Referensi untuk
+tetangga dibatasi subsample deterministik stride maks 2000
+vektor (`nn_reference_used`/`nn_reference_subsampled` di output;
+pencarian eksak kd-tree atas subsample itu). Referensi duplikat
+persis memberi ambang tetangga 0 — kandidat harus persis sama
+dengan referensi untuk lolos syarat (ii), fail-closed. Gagal
+syarat mana pun → `ABSTAIN_HUMAN_TRIAGE`. Referensi < 20 vektor
+→ `HUMAN_TRIAGE` fail-closed.
+
+Kejujuran: ambang p95 menandai ~5% referensi itu sendiri sebagai
+OOD menurut konstruksi, dan syarat tetangga menambah abstain pada
+kandidat sah yang jarang dari distribusi yang sama. Standardisasi
+per dimensi tetap buta korelasi antar-fitur (bukan Mahalanobis),
+dan subsample tetangga melemahkan deteksi kekosongan sempit pada
+referensi sangat besar. Ini gate triase "terlihat asing, manusia
+lihat dulu", bukan detektor OOD terkalibrasi dan bukan bukti
+kandidat aman bila di dalam ambang.
+
+## Kejujuran batas
+
+- Ambang 0,80 / 0,05 / n>=30 / bucket ukuran / p95 adalah
+  heuristik internal, belum terkalibrasi empiris, bukan standar.
+- Slice adalah irisan satu dimensi; interaksi (bahasa X hanya
+  buruk pada bundle large) tidak terlihat kecuali root/bahasa
+  kebetulan menangkapnya. Slice yang tidak pernah muncul di data
+  berlabel tidak dinilai sama sekali — ketiadaan slice bukan bukti
+  keamanan slice itu; gate OOD adalah satu-satunya jaring untuk
+  wilayah yang belum terlabeli, dengan batas di atas.
+- Label `y_true` diasumsikan benar; error label menggeser semua
+  metrik slice tanpa terdeteksi modul ini.
+- Banyak slice berarti banyak peluang satu slice gagal karena
+  kebetulan; gate ini sengaja konservatif (worst-slice), jadi
+  FAIL adalah sinyal investigasi, bukan vonis bahwa judge buruk
+  secara keseluruhan.
+
+## Penggunaan
+
+```sh
+python3 scripts/domain_shift.py evaluate --input eval.json
+python3 scripts/domain_shift.py --self-test
+```
+
+Input rusak = exit 2 pesan bersih. Gate FAIL/INSUFFICIENT_DATA dan
+ABSTAIN bukan error: exit tetap 0, keputusan ada di JSON.

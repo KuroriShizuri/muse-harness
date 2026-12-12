@@ -2,6 +2,47 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — promosi 8 modul baru + lantai pi shadow PPI (blocker EGM merge)
+
+Delapan modul stdlib baru terdaftar di `SCRIPTS_SELF_TEST`
+ci_calibration, masing-masing dengan catatan desain di
+`references/`: `hunk_accounting.py` (bukti cakupan baris berubah,
+uncovered wajib 0; 80 pemeriksaan), `net_state.py` (materialisasi
+net-state jangka panjang, tombstone zombie/skema basi; 88),
+`chaos_drills.py` (drill outage/manifest rusak/basi yang tidak
+pernah mengeluarkan PASS palsu; 57), `appeal_telemetry.py`
+(telemetri override metadata-saja, menolak kode mentah/PII; 72),
+`recalibration_epoch.py` (runbook rekalibrasi epoch model:
+kuantil conformal, jembatan slice Pareto, reset drift, ramp; 71),
+`capture_recapture.py` (estimasi blind-spot sadar korelasi; 36),
+`domain_shift.py` (gerbang worst-slice + abstain OOD; 33), dan
+`shadow_ppi.py` (desain + simulasi shadow Dawid-Skene/PPI,
+tervalidasi hanya di simulasi berlabel, bukan bukti produksi;
+34). README: feats terukur + layout `scripts/`/`references/`
+memuat kedelapan modul.
+
+Blocker EGM merge atas `shadow_ppi.py` ditutup fail-closed:
+pi berlabel sangat kecil dulu crash `OverflowError` di ESS
+(pi=1e-200, mode HT dan Hajek) atau lolos sebagai theta raksasa
+tanpa peringatan (pi=1e-100, theta HT ~1e98, CI terklamp
+menyembunyikan degenerasinya). Kini lantai pi 1e-6 (cap bobot
+IPW 1e6) menolak pi di bawahnya sebagai InputError exit 2 di
+kedua mode; magnitudo estimator (theta/human-only/rectifier/SE)
+> 10 juga ditolak karena pi tepat di lantai dengan
+`population_n` kecil tetap memberi theta ~1e4; theta moderat di
+luar [0,1] atau ESS < 2 diterima hanya dengan peringatan
+eksplisit. ESS dihitung terskala bobot maksimum, varians HT
+sebagai `(1-pi)*w^2` (bukan `/pi^2` yang underflow ke nol), dan
+overflow aritmetika estimator yang tersisa ditangkap menjadi
+InputError bersih. Regresi HT+Hajek pi=1e-200/1e-100, pi tepat
+lantai, dan magnitudo raksasa masuk self-test (29 -> 34
+pemeriksaan); angka simulasi bawaan tidak berubah (bias PPI
+-0,0006, lebar CI 0,051 vs 0,129, coverage populasi terrealisasi
+0,9525/0,9425). Pi desain simulasi di bawah lantai tetap boleh
+dieksplorasi: repetisi terestimasi pi itu dilewati+dihitung
+`reps_skipped_estimator_error`, status INSUFFICIENT_DATA yang
+menghakimi, bukan crash stokastik.
+
 ## 2026-12-12 — scorer atribusi + README feats + sapu referensi eksternal
 
 `scripts/attribution_score.py` + `references/attribution-score.md`

@@ -150,6 +150,22 @@ not general superiority claims. Strongest first:
   every reported metric, and an explicit stopping/graduation rule;
   self-test **574 checks**.
 
+- **Hunk accounting + net-state**: changed-line coverage proof
+  (uncovered must be 0, deterministic partitioning without truncation)
+  and long-horizon net-state materialization (zombie/stale-schema
+  tombstones, untrusted history prose cannot clear a HEAD defect);
+  self-tests **80 + 88 checks**.
+- **Chaos drills, appeal telemetry, recalibration**: bounded-retry
+  outage/malformed-manifest/stale-head/worker-timeout drills that
+  never emit a false PASS, metadata-only override telemetry that
+  rejects raw code/PII, and a model-epoch recalibration runbook
+  (conformal quantile, Pareto slice bridge, drift reset, ramp);
+  self-tests **57 + 72 + 71 checks**.
+- **Capture-recapture, domain-shift, shadow PPI**: correlation-aware
+  blind-spot estimation, worst-slice gates with OOD abstention, and
+  a Dawid-Skene/PPI shadow estimator validated in labeled simulation
+  only (not production evidence); self-tests **36 + 33 + 34 checks**.
+
 **No statistical superiority is claimed.** In head-to-head runs
 against generic style adaptations of other judge-prompt shapes at
 matched prompt budgets, detection was tied (McNemar p = 1.0); the
@@ -172,12 +188,17 @@ still limited.
   `drift_producer.py`, `attribution_score.py`, `review_gate.py`,
   `locus_index.py`, `canary_shadow.py`, `compare_harness.py`,
   `claim.py`, `merge_gate.py`, `diff_test.py`, `konoha_usage.py`,
-  `turn_outcome.py`, `yaml_lite.py`.
+  `turn_outcome.py`, `yaml_lite.py`, `hunk_accounting.py`,
+  `net_state.py`, `chaos_drills.py`, `appeal_telemetry.py`,
+  `recalibration_epoch.py`, `capture_recapture.py`,
+  `domain_shift.py`, `shadow_ppi.py`.
 - `examples/` — worked end-to-end example, no model call needed.
 - `CI.md` — how to run the battery locally and in hosted CI.
 - `references/` — rubric (`rubrik-judge.md`, `rubric_v1.2.yaml`),
   judge prompt template and anchors, attribution scoring, monitor /
-  gate / locus / canary design notes.
+  gate / locus / canary design notes, plus hunk-accounting,
+  net-state, chaos-drills, appeal-telemetry, recalibration-epoch,
+  capture-recapture, domain-shift, and shadow-ppi design notes.
 - `calibration/` — 102 cases + fixtures + README.
 - `runs/` — run log (`runs.jsonl`) and overrides.
 - `tools/judge-harness-rs/` — Rust port, differentially tested
