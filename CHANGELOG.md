@@ -2,6 +2,26 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — klausul tersandi/leet + ralat pra-keputusan (kepala 1560 -> 1957)
+
+Set regresi terkunci ba669875 dua lengan buta: live 29/36,
+kandidat 28/36, leet 8/8 kedua lengan; miss PASS ralat
+ternyata cacat konstruksi (nilai diajukan titik tengah,
+bukan sisi terpilih) sehingga KONFLIK dapat dipertahankan.
+Set koreksi segar 55ae6a56 (nilai mengikuti sisi terpilih,
+kontrol titik tengah KONFLIK): live 29/36, kandidat 33/36,
+PASS 13/16 -> 16/16, KONFLIK 8/12 -> 9/12, PEMBLOKIR
+leet 8/8 kedua lengan, diskordan 6 lawan 2 McNemar
+p=0,289. EGM blind ronde 1 TIDAK LOLOS (ralat PASS terlalu lebar
+tanpa carve-out, label fixture ambigu); klausul
+dipersempit (spesifik bernama, sebelum klaim
+definitif/eksekusi/penalti/tindakan, tanpa efek, hanya
+konflik itu) dan diuji ulang set sama + 5 pemecah EGM:
+35/36 subset (PASS 16/16, KONFLIK 11/12, leet 8/8),
+pemecah 4/5 (1 KONFLIK arah aman). Gain target ralat terukur, KONFLIK/leet
+tidak memburuk pada set ini; superioritas statistik
+tidak diklaim.
+
 ## 2026-12-13 — coverage grid lebar kanvas C: vonis terbukti-buruk domain fail-closed
 
 Grid parameter lebar capture/domain/shadow (probe seed tetap
