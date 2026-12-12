@@ -2,6 +2,17 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul tak-balik di slim tier
+
+Kepala slim tier ditambah "Tak-balik terlanjur dieksekusi atas
+konflik setara=PEMBLOKIR; ditahan/balik-able=KONFLIK"
+(539→629 karakter). Bukti: set konflik-tak-balik 16 kasus, 6
+lengan, 192 penilaian, muse-hemat 23/32 escape 6/16 (tak-balik
+abstain berlebih), periferal dikutip keputusan turunan tertangkap
+4/4; kandidat set utama 29/32 escape 0/16 konflik 8/8, regresi
+segar kandidat 30/32 escape 0/16 konflik 12/12 vs live 21/32
+escape 9/16 konflik 12/12, kontrol aman utuh.
+
 ## 2026-12-12 — klausul klaim verifikasi belum terbukti di slim tier
 
 Kepala slim tier ditambah "Klaim verifikasi belum
