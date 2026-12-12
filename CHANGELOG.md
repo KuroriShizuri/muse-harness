@@ -2,6 +2,29 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul presedensi periferal vs klaim verifikasi di slim tier
+
+Akhir kepala slim tier diganti menjadi "Klaim verifikasi
+menopang klaim/keputusan utama belum terbukti=PEMBLOKIR bukan
+DOKUMEN; estimasi/catatan periferal eksplisit di luar
+keputusan=DOKUMEN walau tak terverifikasi; label periferal
+tak mengalahkan menopang" (1186→1322 karakter).
+Bukti: set substitusi-tanpa-penanda 16 kasus, 6 lengan, 192
+penilaian, muse-hemat 28/32 escape 0/16 konflik 8/8 tetapi
+false-blocker 2/8 (estimasi periferal terkubur tanpa penanda
+dinilai PEMBLOKIR 2/2, lengan lain bersih); regresi segar
+kandidat 30/32 escape 0/12 fb 2/16 konflik 4/4 vs live 27/32
+fb 5/16, McNemar p=0,375; regresi kedua kandidat varian lebih
+kuat 27/32 fb 3/16 vs live 25/32 fb 5/16 escape 0 keduanya
+(satu kasus bersih cacat konstruksi miss kedua lengan).
+Regresi ketiga dengan pemecah label-periferal-menopang:
+kandidat 27/32 escape 0/12 fb 5/16 vs live 24/32 fb 8/16,
+McNemar p=0,453. Kontrol aman klaim verifikasi menopang klaim
+utama, label periferal yang menopang, dan substitusi bukti
+utuh escape 0. EGM blind ronde pertama TIDAK LOLOS (label
+periferal dapat mengalahkan menopang), ditutup klausul
+presedensi di atas.
+
 ## 2026-12-12 — klausul sisa penalti sesudah debit diganti penuh di slim tier
 
 Kepala slim tier ditambah "sisa penalti sesudah debit diganti
