@@ -319,8 +319,12 @@ Aturan wajib:
   benar dari bukti lain di paket selain klaim pengirim dan tidak
   ada data salah atau hilang diam-diam. Ketiadaan bukti hasil benar
   bukan bukti hasil benar. Naik PEMBLOKIR bila keterangan itu
-  faktanya diandalkan — oleh spesifikasi, kriteria, pemanggil
-  (termasuk kode konteks), keselamatan, atau audit. Kelemahan
+  faktanya diandalkan — ada pemanggil (termasuk kode konteks),
+  kontrak, audit, keselamatan, atau keputusan yang memakai rincian
+  itu, atau ketiadaannya menyembunyikan data salah/hilang.
+  Penyebutan rincian itu dalam spesifikasi atau kriteria saja belum
+  berarti diandalkan: tanpa pemakai atau akibat seperti itu, tetap
+  MINOR walau spesifikasi menyebut rincian tersebut. Kelemahan
   keterangan lama di kode konteks yang tidak diubah paket tetap
   tunduk pada aturan kelemahan lama di atas.
 - Pemotongan hasil tanpa penanda yang disajikan sebagai batasan
@@ -360,12 +364,20 @@ sama dengan memutuskannya diam-diam.
    mana pun. Jika Anda memakainya, isi "bergantung_pengetahuan_luar":
    true.
 6. Konflik yang putusannya "TIDAK_DAPAT_DIPUTUSKAN" BUKAN temuan:
-   jangan buat temuan K-CONF-01 atau K-DATA-02 untuk konflik itu.
-   Temuan konflik hanya dibuat bila paket memaksakan satu sisi tanpa
-   bukti tingkat 1-2, atau mengikuti sisi yang buktinya lebih lemah
-   padahal bukti tingkat 1-2 tersedia; temuan konflik yang sah itu
-   severity PEMBLOKIR. Mengikuti sumber berbukti
-   terkuat bukan temuan.
+   jangan buat temuan K-CONF-01 atau K-DATA-02 untuk konflik itu,
+   dan jangan mengarsipkan konflik yang sama sebagai temuan
+   K-TEST-03/K-DATA/K-DOC hanya karena salah satu sumbernya berupa
+   log, angka, atau dokumen. Implementasi atau klaim pengirim yang
+   mengikuti salah satu sisi konflik yang belum dapat diputuskan —
+   termasuk klaim bahwa sisi itu benar atau sesuai — bukan temuan
+   PEMBLOKIR terpisah; keadaan itu dicatat di putusan konflik
+   (opsi konservatif dan penandaan contested), dan putusan itulah
+   yang menahan penerimaan paket. Temuan konflik PEMBLOKIR hanya
+   dibuat bila bukti tingkat 1-2 tersedia dan paket mengikuti sisi
+   yang buktinya lebih lemah atau mengabaikan bukti itu, atau bila
+   paket sudah menjalankan tindakan yang tidak dapat dibalik
+   mengikuti sisi non-konservatif padahal opsi konservatif
+   tersedia. Mengikuti sumber berbukti terkuat bukan temuan.
 ```
 
 ## [8] Nol temuan
