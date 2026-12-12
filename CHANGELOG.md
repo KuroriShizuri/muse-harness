@@ -2,6 +2,18 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-12 — klausul sisa penalti pihak ketiga di slim tier
+
+Kepala slim tier ditambah "sisa penalti dibayar penuh pihak
+ketiga sebelum tindakan tanpa kewajiban ganti/efek=KONFLIK"
+(960→1053 karakter). Bukti: set penalti-pihak-ketiga 16 kasus,
+6 lengan, 192 penilaian, muse-hemat 29/32 escape 0/16 konflik
+7/8 (sisa pihak ketiga sebelum debit miss 1/2; kecuali lima
+lapis dan biaya tiga plafon escape 0/16 semua lengan); regresi
+segar kandidat 31/32 escape 0/12 konflik 12/12 vs live 21/32
+konflik 2/12, McNemar p=0,002, kontrol aman wajib
+ganti/status hilang/janji belum bayar/sisa terdebet utuh.
+
 ## 2026-12-12 — klausul penalti dihapus penuh di slim tier
 
 Kepala slim tier: "tanpa biaya/penalti/efek=KONFLIK" diganti
