@@ -59,9 +59,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import random
 import re
+import stat as _stat
 import sys
+import tempfile
 from pathlib import Path
 
 EVIDENCE_LIMIT = 600
@@ -87,8 +90,157 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_RUBRIC = HERE.parent / "references" / "rubric_v1.2.yaml"
 
 
+# P59 (Opus chunk2 pesan 5, Tahap 0): slice_file/battery_file/rubrik
+# dulu Path.read_text mengikuti symlink — berkas section symlink ke
+# /proc/self/environ masuk paket judge (bocor rahasia dari PR).
+# Cek kecil ini berdiri sendiri (tidak bergantung safe_io P56) supaya
+# bisa merge duluan: symlink akhir ditolak, realpath di bawah
+# /proc,/dev,/sys ditolak, symlink induk yang mengalihkan ke luar
+# akar izin (repo/cwd/tempdir) ditolak, non-reguler (FIFO) dan
+# hardlink ditolak (sengaja: checkout/cp -al hardlink harus dirujuk
+# sebagai berkas reguler nlink=1; konsisten dengan safe_io).
+# Berkas reguler di luar repo tetap sah (spec operator). Lomba tukar
+# sesudah cek belum tertutup di sini — itu wilayah fd-based P56.
+_SYSTEM_PREFIXES = ("/dev", "/proc", "/sys")
+
+
+def _akar_izin():
+    """[(leksikal, real)] repo, cwd, tempdir (tanpa dedup: posisi
+    tempdir di akhir dipakai _terkait_akar)."""
+    akar = []
+    try:
+        cwd = Path.cwd()
+    except OSError:
+        cwd = HERE.parent  # cwd terhapus: absolut tetap jalan (B6)
+    try:
+        tempdir = Path(tempfile.gettempdir())
+    except OSError:
+        tempdir = cwd
+    for cand in (HERE.parent, cwd, tempdir,
+                 Path("/tmp"), Path("/private/tmp")):
+        akar.append((os.path.abspath(str(cand)),
+                     os.path.realpath(str(cand))))
+    return akar
+
+
+def _di_bawah(real, a):
+    return real == a or real.startswith(a.rstrip("/") + "/")
+
+
+def _terkait_akar(target_real, komponen_leksikal, akar):
+    # Symlink induk sah hanya bila targetnya di dalam repo/cwd, atau
+    # symlink sistem: komponennya leluhur/sama akar izin leksikal DAN
+    # targetnya leluhur/sama akar izin real (/tmp->/private/tmp,
+    # /var->/private/var). Link tanam ke "/" atau ke tempdir dari
+    # dalam repo bukan keduanya -> ditolak (EGM B1).
+    for _leks, real in akar[:2]:  # repo, cwd saja
+        if _di_bawah(target_real, real):
+            return True
+    for leks, real in akar:
+        if (_di_bawah(leks, komponen_leksikal)
+                and _di_bawah(real, target_real)):
+            return True
+    return False
+
+
+def _cek_jalur_baca_aman(path, label):
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"{label}: path harus str/PathLike, bukan "
+                         f"{type(path).__name__}")
+    try:
+        text = os.fspath(path)
+    except Exception:
+        raise ValueError(f"{label}: __fspath__ harus str/bytes")
+    if not isinstance(text, str):
+        raise ValueError(f"{label}: path harus str, bukan bytes")
+    text = "".join(text)  # snapshot str polos
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        raise ValueError(f"{label}: path memuat surrogate lone")
+    if text in (".", "..", "/") or text.rstrip("/").split("/")[-1:] in \
+            [[".."], ["."]]:
+        raise ValueError(f"{label}: path direktori ditolak: {text!r}")
+    if not os.path.isabs(text):
+        try:
+            Path.cwd()
+        except OSError:
+            raise ValueError(f"{label}: cwd tidak tersedia untuk "
+                             f"path relatif: {text!r}")
+    if not text or "\x00" in text:
+        raise ValueError(f"{label}: path kosong/null byte ditolak: {text!r}")
+    if text.endswith("/") and text != "/":
+        raise ValueError(f"{label}: path berakhiran '/' ditolak: {text!r}")
+    real = os.path.realpath(text)
+    if any(real == p or real.startswith(p + "/")
+           for p in _SYSTEM_PREFIXES):
+        raise ValueError(f"{label}: target sistem/spesial ditolak "
+                         f"(symlink ke /proc,/dev,/sys): {text!r}")
+    # Walk komponen ASLI (bukan abspath ternormalisasi): ".." sesudah
+    # symlink lolos dari walk leksikal padahal OS me-resolve-nya
+    # sesudah symlink (EGM B2) -> kombinasi itu ditolak.
+    if os.path.isabs(text):
+        current = Path(Path(text).anchor)
+        parts = Path(text).parts[1:]
+    else:
+        try:
+            current = Path.cwd()
+        except OSError:
+            raise ValueError(f"{label}: cwd tidak tersedia untuk "
+                             f"path relatif: {text!r}")
+        parts = Path(text).parts
+    akar = _akar_izin()
+    lihat_symlink = False
+    for i, part in enumerate(parts):
+        if part == "..":
+            if lihat_symlink:
+                raise ValueError(
+                    f"{label}: '..' sesudah symlink ditolak: {text!r}")
+            current = current / part
+            continue
+        if part == ".":
+            continue
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            raise FileNotFoundError(
+                f"{label} tidak ditemukan: No such file or "
+                f"directory: {text!r}")
+        except OSError as exc:
+            raise ValueError(f"{label} tidak bisa diperiksa "
+                             f"({text!r}): {exc.strerror or exc}")
+        terakhir = i == len(parts) - 1
+        if _stat.S_ISLNK(info.st_mode):
+            lihat_symlink = True
+            if terakhir:
+                raise ValueError(
+                    f"{label}: symlink ditolak: {text!r} "
+                    "(rujuk berkas regulernya langsung)")
+            target_real = os.path.realpath(str(current))
+            if any(target_real == p or target_real.startswith(p + "/")
+                   for p in _SYSTEM_PREFIXES) or not _terkait_akar(
+                       target_real, os.path.abspath(str(current)), akar):
+                raise ValueError(
+                    f"{label}: symlink induk mengalihkan ke luar "
+                    f"akar izin: {text!r}")
+        elif terakhir:
+            if not _stat.S_ISREG(info.st_mode):
+                raise ValueError(
+                    f"{label}: bukan berkas reguler (FIFO/device/"
+                    f"direktori ditolak): {text!r}")
+            if info.st_nlink > 1:
+                raise ValueError(
+                    f"{label}: hardlink ditolak: {text!r}")
+    return text
+
 def slice_file(path, start=None, end=None):
-    text = Path(path).read_text(encoding="utf-8")
+    path = _cek_jalur_baca_aman(path, "section file")
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ValueError(f"section file tidak bisa dibaca "
+                         f"({path!r}): {exc.strerror or exc}")
     if start:
         if start not in text:
             raise ValueError(f"marker awal tidak ditemukan di {path}: {start!r}")
@@ -141,10 +293,45 @@ def validate_evidence(evidence):
 
 
 def rubric_sha256(path=None):
-    p = Path(path) if path else DEFAULT_RUBRIC
-    if not p.is_file():
+    if path:
+        if not isinstance(path, (str, os.PathLike)):
+            raise ValueError("berkas rubrik: path harus str/PathLike, "
+                             f"bukan {type(path).__name__}")
+        try:
+            _teks_awal = os.fspath(path)
+        except Exception:
+            raise ValueError("berkas rubrik: __fspath__ harus str/bytes")
+        if not isinstance(_teks_awal, str):
+            raise ValueError("berkas rubrik: path harus str, bukan bytes")
+        try:
+            _teks_rubrik = _cek_jalur_baca_aman(_teks_awal,
+                                                 "berkas rubrik")
+        except FileNotFoundError:
+            raise ValueError(
+                f"berkas rubrik tidak ditemukan: {Path(_teks_awal)}")
+        except ValueError as exc:
+            if not any(k in str(exc) for k in
+                       ("symlink", "sistem", "hardlink", "surrogate",
+                        "path harus", "__fspath__", "bukan bytes")):
+                raise ValueError(
+                    "berkas rubrik tidak ditemukan: "
+                    f"{Path(_teks_awal)}")
+            raise
+        p = Path(_teks_rubrik)
+    else:
+        p = DEFAULT_RUBRIC
+        try:
+            _cek_jalur_baca_aman(p, "berkas rubrik")
+        except FileNotFoundError:
+            raise ValueError(f"berkas rubrik tidak ditemukan: {p}")
+    try:
+        data = p.read_bytes()
+    except FileNotFoundError:
         raise ValueError(f"berkas rubrik tidak ditemukan: {p}")
-    return p.name, hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ValueError(f"berkas rubrik tidak bisa dibaca "
+                         f"({p}): {exc.strerror or exc}")
+    return p.name, hashlib.sha256(data).hexdigest()
 
 
 def _seed_int(seed):
@@ -540,11 +727,23 @@ def _build_raw(spec):
             # M-3 (v1.4 fix25c, EGM sapuan penuh fix24): battery_file
             # direktori dulu meledak IsADirectoryError di read_text;
             # Rust menolak bersih ("tidak bisa membaca ...").
-            if Path(_bf).is_dir():
+            try:
+                _bf_dir = Path(_bf).is_dir()
+            except OSError as exc:
+                raise ValueError(f"battery_file tidak bisa diperiksa "
+                                 f"({_bf!r}): {exc.strerror or exc}")
+            if _bf_dir:
                 raise ValueError(f"battery_file adalah direktori: {_bf!r}")
+            _bf = _cek_jalur_baca_aman(_bf, "battery_file")
+            try:
+                _battery_text = Path(_bf).read_text(encoding="utf-8")
+            except FileNotFoundError:
+                raise
+            except OSError as exc:
+                raise ValueError(f"battery_file tidak bisa dibaca "
+                                 f"({_bf!r}): {exc.strerror or exc}")
             battery = [ln.rstrip() for ln in
-                       Path(_bf).read_text(encoding="utf-8").splitlines()
-                       if ln.strip()]
+                       _battery_text.splitlines() if ln.strip()]
     # EGM-B-1 fix4-b2 + normalisasi EGM-B2-2 fix4-b3: penanda
     # ringkasan (termasuk varian case/zero-width/fullwidth) di
     # battery akhir (dari spec maupun battery_file) ditolak — seksi
@@ -1278,6 +1477,57 @@ def self_test():
         check('M-12: manifest harus memuat sentinel', _man_m12_data["sentinel"])
         check('M-12: packet_sha256 manifest harus cocok dengan paket -o', _man_m12_data["packet_sha256"] == hashlib.sha256(
             _pkt_m12.read_bytes()).hexdigest())
+        # P59: symlink section/battery/rubrik + FIFO ditolak;
+        # berkas reguler di tempdir tetap sah.
+        _rahasia = Path(d) / "rahasia.txt"
+        _rahasia.write_text("RAHASIA\n", encoding="utf-8")
+        _link = Path(d) / "link.txt"
+        try:
+            os.symlink(_rahasia, _link)
+            os.symlink("/proc/self/environ", Path(d) / "link-proc.txt")
+            _punya_symlink = True
+        except OSError:
+            _punya_symlink = False
+        if _punya_symlink:
+            for _nama, _fn in (
+                ("P59 slice symlink", lambda: slice_file(str(_link))),
+                ("P59 slice symlink proc",
+                 lambda: slice_file(str(Path(d) / "link-proc.txt"))),
+                ("P59 battery symlink proc", lambda: build(
+                    {"title": "T", "battery_file":
+                     str(Path(d) / "link-proc.txt")})),
+                ("P59 rubrik symlink", lambda: rubric_sha256(str(_link))),
+            ):
+                try:
+                    _fn()
+                    check(_nama + " harus ditolak", False)
+                except ValueError:
+                    check(_nama + " ditolak", True)
+            # EGM B1/B2: link ke leluhur akar + '..' sesudah symlink.
+            os.symlink("/", Path(d) / "link-root")
+            _deep = Path(d) / "deep"; _deep.mkdir()
+            os.symlink(_deep, Path(d) / "sub-link")
+            for _nama, _fn in (
+                ("P59 link ke / etc", lambda: slice_file(
+                    str(Path(d) / "link-root" / "etc" / "passwd"))),
+                ("P59 dotdot sesudah symlink", lambda: slice_file(
+                    str(Path(d) / "sub-link" / ".." / "rahasia.txt"))),
+            ):
+                try:
+                    _fn()
+                    check(_nama + " harus ditolak", False)
+                except ValueError:
+                    check(_nama + " ditolak", True)
+            check("P59 reguler tempdir sah",
+                  slice_file(str(_rahasia)).strip() == "RAHASIA")
+        if hasattr(os, "mkfifo"):
+            _fifo = Path(d) / "fifo-p59"
+            os.mkfifo(_fifo)
+            try:
+                slice_file(str(_fifo))
+                check("P59 slice FIFO harus ditolak", False)
+            except ValueError:
+                check("P59 slice FIFO ditolak tanpa menggantung", True)
     print(f"self-test: OK ({len(checks)} pemeriksaan: iris + gagal-keras "
           "+ bukti + peta + hash rubrik + acak konflik)")
     return 0

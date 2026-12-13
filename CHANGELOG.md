@@ -2,6 +2,16 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — safe_io P56-P59 + cek baca build_packet
+
+Primitif I/O aman baru `scripts/safe_io.py` (baca/tulis fd-based
+terkurung root, tolak symlink/FIFO/hardlink, JSON ketat i64/NFC/
+objek) terdaftar di self-test CI; belum ada pemanggil live yang
+dimigrasi. `build_packet` menolak slice/battery/rubrik symlink
+keluar akar izin, target /proc,/dev,/sys, FIFO, dan hardlink
+(P59). Residual TOCTOU cek->baca P59 dan pin tanpa root= diakui;
+migrasi pemanggil satu-satu menyusul dengan regresi.
+
 ## 2026-12-13 — klausul identitas ukuran (kepala 1715 -> 1944)
 
 Divergensi ukuran sama satu sisi ambang tidak terbukti

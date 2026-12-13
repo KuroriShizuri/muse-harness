@@ -48,7 +48,7 @@ SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "attribution_score", "hunk_accounting",
                      "net_state", "chaos_drills", "appeal_telemetry",
                      "recalibration_epoch", "capture_recapture",
-                     "domain_shift", "shadow_ppi", "idlist_guard"]
+                     "domain_shift", "shadow_ppi", "idlist_guard", "safe_io"]
 
 
 def _timeout_subtest():
