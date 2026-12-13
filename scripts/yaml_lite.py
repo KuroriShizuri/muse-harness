@@ -15,7 +15,12 @@ TIDAK didukung (gagal dengan ValueError): anchor/alias (&, *), flow
 collection ({}, []), block scalar (|, >), tag (!), kunci kompleks (?),
 multi-dokumen (---). Bila berkas memakai fitur itu, tulis ulang ke subset.
 """
+import math
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 class YamlLiteError(ValueError):
@@ -30,6 +35,21 @@ class YamlLiteError(ValueError):
 # 1000. Bila batas ini tercapai, load() gagal dengan YamlLiteError
 # bersih, bukan RecursionError.
 BATAS_KEDALAMAN = 400
+
+# Fuzz parser: cap angka + ukuran. Integer 10.000 digit dulu
+# melempar ValueError batas digit Python (bukan YamlLiteError);
+# float raksasa menjadi inf diam-diam.
+BATAS_DIGIT_INT = 19
+BATAS_PANJANG_FLOAT = 64
+BATAS_BYTE = 2 * 1024 * 1024
+# Homoglyph Cyrillic/Yunani yang menyerupai huruf Latin + zero-width:
+# kunci kritis (criteria/id/severity) tidak boleh disamarkan.
+_HOMOGLYPH = set(
+    "\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458"
+    "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425"
+    "\u03b1\u03bf\u03c1\u03c4\u03c5\u03c7\u0391\u0392\u0395\u0397"
+    "\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a7\u0396"
+    "\u200b\u200c\u200d\ufeff")
 
 
 def _strip_comment(line):
@@ -70,9 +90,18 @@ def _scalar(token):
     if token in ("null", "Null", "NULL", "~"):
         return None
     if re.fullmatch(r"[+-]?\d+", token):
+        if len(token.lstrip("+-")) > BATAS_DIGIT_INT:
+            raise YamlLiteError(
+                f"integer melebihi {BATAS_DIGIT_INT} digit: "
+                f"{token[:20]}...")
         return int(token)
     if re.fullmatch(r"[+-]?\d+\.\d+", token):
-        return float(token)
+        if len(token) > BATAS_PANJANG_FLOAT:
+            raise YamlLiteError("float terlalu panjang")
+        nilai = float(token)
+        if not math.isfinite(nilai):
+            raise YamlLiteError(f"float tidak hingga: {token[:20]}...")
+        return nilai
     if token[0] in "&*!{}[]|>?":
         raise YamlLiteError(f"fitur YAML tidak didukung di subset ini: {token!r}")
     return token
@@ -96,7 +125,11 @@ def _split_key(line):
     m = re.match(r"^([^:\s][^:]*?):(?:\s+(.*))?$", line)
     if not m:
         raise YamlLiteError(f"baris bukan pemetaan: {line!r}")
-    return m.group(1).strip(), (m.group(2) or "")
+    key = m.group(1).strip()
+    if any(c in _HOMOGLYPH or c == "\x00" for c in key):
+        raise YamlLiteError(
+            f"kunci memuat homoglyph/zero-width/null: {key!r}")
+    return key, (m.group(2) or "")
 
 
 def _parse_block(lines, i, indent, kedalaman=0):
@@ -196,6 +229,14 @@ def _parse_list(lines, i, indent, kedalaman=0):
 
 
 def load(text):
+    if not isinstance(text, str):
+        raise YamlLiteError("masukan YAML bukan teks")
+    if len(text.encode("utf-8", "surrogatepass")) > BATAS_BYTE:
+        raise YamlLiteError(f"YAML melebihi batas {BATAS_BYTE} byte")
+    if text.startswith("\ufeff"):
+        raise YamlLiteError("BOM ditolak")
+    if "\x00" in text:
+        raise YamlLiteError("null byte ditolak")
     lines = _lines(text)
     if not lines:
         return None
@@ -206,8 +247,14 @@ def load(text):
 
 
 def load_file(path):
-    from pathlib import Path
-    return load(Path(path).read_text(encoding="utf-8"))
+    # Berkas reguler ber-cap: FIFO/device tidak menggantung.
+    from safe_io import SafeIOError, read_regular_text
+    try:
+        teks = read_regular_text(path, BATAS_BYTE, "berkas YAML")
+    except SafeIOError as exc:
+        # Pemanggil lama menangkap YamlLiteError saja.
+        raise YamlLiteError(str(exc)) from exc
+    return load(teks)
 
 
 def self_test():
@@ -279,6 +326,19 @@ daftar-kata:
         assert "kedalaman" in str(exc), exc
     else:
         raise AssertionError("nesting 500 tidak gagal")
+    # Fuzz parser: overflow/BOM/null/homoglyph gagal YamlLiteError.
+    for bad in ["a: " + "9" * 10000 + "\n",
+                "a: " + "9" * 400 + ".5\n",
+                "\ufeffa: 1\n",
+                "a: x\x00y\n",
+                "crit\u0435ria: 1\n",
+                "a\u200b: 1\n"]:
+        try:
+            load(bad)
+        except YamlLiteError:
+            pass
+        else:
+            raise AssertionError(f"seharusnya gagal: {bad[:30]!r}")
     print("self-test: OK (yaml_lite: pemetaan, daftar, kutip, tipe, penolakan fitur)")
     return 0
 

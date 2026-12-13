@@ -2,6 +2,30 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-13 — merge gate + preflight agent fail-closed (P19–P29)
+
+`merge_gate.py` ditulis ulang fail-closed: inventaris pohon
+ber-cap lewat `safe_io.py` (berkas reguler saja;
+symlink/hardlink/FIFO/device ditolak), base JSON ketat,
+skema invarian, subprocess streaming ber-cap dengan env
+tersaring/RLIMIT/killpg dan inventaris ulang (MUTASI),
+digest laporan post skema `merge-gate-post/2` yang mengikat
+inventaris + berkas terabaikan, dan scan terlindungi `.git`:
+kunci eksekusi config ditandai (hooksPath/include/fsmonitor/
+sshCommand/pager/credential.helper/filter/alias `!`/
+`remote.*.uploadpack`/`receivepack`), kehadiran
+`commondir`/`gitdir` dan symlink direktori di bawah `.git`
+ditolak fail-closed. `preflight_agent.py` D-MERGE memeriksa
+ulang scan yang sama sesudah laporan. `yaml_lite.load_file`
+kini membaca lewat safe_io ber-cap 2 MiB (FIFO tidak
+menggantung) dengan cap digit/float, penolakan BOM/null/
+homoglyph pada kunci. Laporan post lama wajib diregenerasi
+(skema merge-gate-post/2). Residual jujur: laporan palsu
+hitung-penuh tanpa jangkar eksternal lolos (penutup
+struktural anchor post/3 lane terpisah); config
+global/sistem tidak di-scan; false-block linked-worktree
+disengaja. Self-test merge_gate 208, preflight_agent 133.
+
 ## 2026-12-13 — safe_io P56-P59 + cek baca build_packet
 
 Primitif I/O aman baru `scripts/safe_io.py` (baca/tulis fd-based

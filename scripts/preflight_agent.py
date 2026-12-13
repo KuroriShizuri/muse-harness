@@ -43,7 +43,23 @@ pelanggaran keras, 0 bila tidak (pelanggaran ringan hanya dicatat).
     menyamar sebagai N=3 / #15 lolos — bentuk itu tak terbedakan
     dari rujukan replikasi/ronde.
   D-MERGE  (keras) — merge tanpa merge_gate.py pre/post (Q3). Butuh
-    --merge-dir: laporan merge-gate-post.json harus ada di direktori itu.
+    --merge-dir: laporan merge-gate-post.json skema merge-gate-post/2
+    di direktori itu, ok persis true, masalah kosong, dan digest
+    inventaris+mode penuh (bit rw ikut) + sidik isi terabaikan
+    non-.git (__pycache__/*.pyc/target) + sidik direktori konten
+    (mode penuh/dir kosong) cocok dengan pohon merged saat ini,
+    dan scan config git fail-closed cap 1 MiB tidak menemukan
+    kunci eksekusi (hooksPath/include, fsmonitor, sshCommand,
+    pager, credential.helper, filter driver, alias !,
+    remote.*.uploadpack/receivepack) serta tidak ada indireksi
+    commondir/gitdir di .git mana pun
+    (P25 + perbaikan EGM gabungan/r2/r3). Batas jujur: laporan
+    palsu hitung-penuh dari pohon saat ini TIDAK tertutup tanpa
+    kunci/jangkar eksternal — digest mengikat kesegaran, bukan
+    bukti gerbang berjalan; .git tidak diikat digest (perubahan
+    jinak-ke-jinak sesudah laporan lolos, yang tertangkap hanya
+    eksekusi/rusak/>cap/indireksi) dan config global/sistem git
+    di luar merged tidak di-scan.
 
 Tanpa masukan untuk suatu cek, cek itu DILEWATI (dicatat di "dilewati",
 bukan pelanggaran) — alarm tidak boleh berbunyi atas data yang tidak ada.
@@ -954,23 +970,101 @@ def _cek_klaim(laporan_path):
 
 
 def _cek_merge(merge_dir):
-    """D-MERGE (keras): laporan merge_gate post harus ada."""
+    """D-MERGE (keras): laporan post terikat digest pohon saat ini
+    (P25, digabung kereta 4 + P19).
+
+    Laporan {"ok": true} saja tidak cukup: skema merge-gate-post/2,
+    ok persis True, masalah kosong, JSON ketat safe_io (duplikat/
+    konstanta/ekor parser ditolak), bukan symlink/hardlink, ber-cap,
+    dan inventaris ulang merged wajib sama persis inventaris+digest
+    +terabaikan+sidik_terabaikan laporan (isi __pycache__/*.pyc/
+    target, bit rw mode konten, dan mode/keberadaan direktori
+    konten ikut terikat digest; scan config git fail-closed cap
+    1 MiB menandai kunci eksekusi .git/config — fsmonitor sesudah
+    laporan atau hooksPath sesudah padding = pelanggaran, EGM r2;
+    commondir/gitdir atau remote.*.uploadpack/receivepack sesudah
+    laporan = pelanggaran, EGM r3; laporan lama tanpa
+    sidik_terabaikan_merged = pelanggaran).
+    Inventaris/
+    digest/scan diimpor dari merge_gate supaya definisinya tidak
+    pernah menyimpang (mode di sidik P19, abaian root-only,
+    symlink konten ditolak). Batas jujur, TIDAK diklaim tertutup:
+    digest mengikat kesegaran pohon, bukan bukti gerbang berjalan —
+    laporan palsu hitung-penuh dari pohon saat ini lolos secara
+    desain tanpa kunci/jangkar eksternal; .git tidak diikat digest
+    (perubahan jinak-ke-jinak sesudah laporan lolos) dan config
+    global/sistem git di luar merged tidak di-scan."""
     if not merge_dir:
         return "dilewati", "tanpa --merge-dir"
     p = Path(merge_dir) / "merge-gate-post.json"
-    if not p.is_file():
-        return ("pelanggaran",
-                "merge tanpa laporan merge_gate post "
-                "(merge-gate-post.json tidak ada)")
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return "pelanggaran", "merge-gate-post.json rusak (bukan JSON)"
-    if not data.get("ok"):
+        _laporan_ada = p.is_file() and not p.is_symlink()
+    except OSError:
+        _laporan_ada = False
+    if not _laporan_ada:
         return ("pelanggaran",
-                "laporan merge_gate post ada tapi ok=false — merge "
-                "tidak lolos gerbang")
-    return "lolos", "laporan merge_gate post ada dan ok=true"
+                "merge tanpa laporan merge_gate post sah "
+                "(merge-gate-post.json tidak ada/symlink)")
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return "pelanggaran", "merge-gate-post.json tidak terbaca"
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+        return ("pelanggaran",
+                "merge-gate-post.json bukan berkas reguler/"
+                "hardlink ditolak")
+    if st.st_size > 64 * 1024 * 1024:
+        return "pelanggaran", "merge-gate-post.json melebihi cap 64 MiB"
+    sys.path.insert(0, str(HERE))
+    # Impor tidak boleh menulis __pycache__ ke pohon yang sedang
+    # diverifikasi (sidik terabaikan mengikat .pyc): tanpa ini,
+    # preflight yang dijalankan dari merged sendiri membasikan
+    # laporan yang sah oleh tulisannya sendiri.
+    sys.dont_write_bytecode = True
+    try:
+        import merge_gate as _mg
+        from safe_io import parse_json_strict
+        data = parse_json_strict(p.read_bytes(), 64 * 1024 * 1024,
+                                 "merge-gate-post.json")
+    except Exception:
+        return "pelanggaran", "merge-gate-post.json rusak/duplikat"
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return ("pelanggaran",
+                "laporan merge_gate post ada tapi ok bukan true persis")
+    if data.get("skema") != "merge-gate-post/2" or data.get("masalah") != []:
+        return ("pelanggaran",
+                "laporan merge_gate post tanpa skema/digest atau "
+                "masalah tidak kosong")
+    if not isinstance(data.get("inventaris_merged"), dict) or \
+            not all(isinstance(k, str) and isinstance(v, str)
+                    for k, v in data["inventaris_merged"].items()):
+        return ("pelanggaran",
+                "inventaris_merged laporan bukan pemetaan string")
+    if not isinstance(data.get("sidik_terabaikan_merged"), dict) or \
+            not all(isinstance(k, str) and isinstance(v, str)
+                    for k, v in
+                    data["sidik_terabaikan_merged"].items()):
+        return ("pelanggaran",
+                "laporan merge_gate post tanpa "
+                "sidik_terabaikan_merged (laporan lama/tidak "
+                "mengikat isi terabaikan)")
+    try:
+        inv = _mg._inventaris(merge_dir)
+        terlindungi, terabaikan = _mg._scan_terlindungi(merge_dir, inv)
+        sidik_terabaikan = _mg._sidik_terabaikan(merge_dir)
+        digest = _mg._digest_pohon(merge_dir, inv, sidik_terabaikan)
+    except (ValueError, OSError) as exc:
+        return "pelanggaran", f"pohon merged ditolak inventaris: {exc}"
+    if terlindungi:
+        return "pelanggaran", f"path terlindungi di merged: {terlindungi[0]}"
+    if data.get("inventaris_merged") != inv or \
+            data.get("digest_merged") != digest or \
+            data.get("terabaikan_merged") != terabaikan or \
+            data.get("sidik_terabaikan_merged") != sidik_terabaikan:
+        return ("pelanggaran",
+                "digest laporan merge_gate post tidak cocok pohon "
+                "merged saat ini (laporan basi/palsu)")
+    return "lolos", "laporan merge_gate post ok dan digest cocok pohon"
 
 
 # kode -> (kelas default, fungsi cek)
@@ -1795,14 +1889,162 @@ def self_test():
         md.mkdir()
         check("D-MERGE tanpa laporan -> pelanggaran",
               _cek_merge(str(md))[0] == "pelanggaran")
-        (md / "merge-gate-post.json").write_text(
-            json.dumps({"ok": True}), encoding="utf-8")
-        check("D-MERGE laporan ok -> lolos",
+        # Laporan fixture ini dihitung tangan dari pohon saat ini:
+        # lolosnya adalah batas jujur yang dinyatakan (digest =
+        # kesegaran, bukan bukti gerbang berjalan), BUKAN klaim
+        # laporan palsu hitung-penuh tertutup.
+        sys.path.insert(0, str(HERE))
+        sys.dont_write_bytecode = True
+        import merge_gate as _mg_md
+        _inv_md = _mg_md._inventaris(str(md))
+        _sidik_md = _mg_md._sidik_terabaikan(str(md))
+        (md / "merge-gate-post.json").write_text(json.dumps(
+            {"skema": "merge-gate-post/2", "ok": True, "masalah": [],
+             "inventaris_merged": _inv_md,
+             "terabaikan_merged": [],
+             "sidik_terabaikan_merged": _sidik_md,
+             "digest_merged": _mg_md._digest_pohon(
+                 str(md), _inv_md, _sidik_md)}),
+            encoding="utf-8")
+        check("D-MERGE laporan ok+digest -> lolos (batas hitung-penuh)",
               _cek_merge(str(md))[0] == "lolos")
         (md / "merge-gate-post.json").write_text(
             json.dumps({"ok": False}), encoding="utf-8")
         check("D-MERGE laporan ok=false -> pelanggaran",
               _cek_merge(str(md))[0] == "pelanggaran")
+        # Vektor pemecah EGM gabungan: mutasi isi terabaikan / bit
+        # rw sesudah laporan -> pelanggaran (bukan lolos).
+        md2 = root / "merge-abaian"
+        (md2 / "__pycache__").mkdir(parents=True)
+        (md2 / "target").mkdir()
+        (md2 / "a.txt").write_text("A\n", encoding="utf-8")
+        (md2 / "__pycache__" / "mod.cpython-312.pyc") \
+            .write_text("AAA", encoding="utf-8")
+        (md2 / "foo.pyc").write_text("BBB", encoding="utf-8")
+        (md2 / "target" / "payload").write_text("CCC",
+                                                encoding="utf-8")
+        _inv2 = _mg_md._inventaris(str(md2))
+        _sidik2 = _mg_md._sidik_terabaikan(str(md2))
+        _ter2 = _mg_md._scan_terlindungi(str(md2), _inv2)[1]
+        _lap2 = {"skema": "merge-gate-post/2", "ok": True,
+                 "masalah": [], "inventaris_merged": _inv2,
+                 "terabaikan_merged": _ter2,
+                 "sidik_terabaikan_merged": _sidik2,
+                 "digest_merged": _mg_md._digest_pohon(
+                     str(md2), _inv2, _sidik2)}
+        (md2 / "merge-gate-post.json").write_text(
+            json.dumps(_lap2), encoding="utf-8")
+        check("EGM3 D-MERGE terabaikan utuh -> lolos",
+              _cek_merge(str(md2))[0] == "lolos")
+        for _rel in ("__pycache__/mod.cpython-312.pyc", "foo.pyc",
+                     "target/payload"):
+            _p2 = md2 / _rel
+            _awal2 = _p2.read_text(encoding="utf-8")
+            _p2.write_text("ZZZ", encoding="utf-8")
+            check(f"EGM3 D-MERGE {_rel} ditukar -> pelanggaran",
+                  _cek_merge(str(md2))[0] == "pelanggaran")
+            _p2.write_text(_awal2, encoding="utf-8")
+        _mode_md2 = os.lstat(md2 / "a.txt").st_mode & 0o7777
+        os.chmod(md2 / "a.txt", 0o666)
+        check("EGM3 D-MERGE chmod 666 -> pelanggaran",
+              _cek_merge(str(md2))[0] == "pelanggaran")
+        os.chmod(md2 / "a.txt", _mode_md2)
+        check("EGM3 D-MERGE mode pulih -> lolos lagi",
+              _cek_merge(str(md2))[0] == "lolos")
+        _lap_tanpa_sidik = dict(_lap2)
+        del _lap_tanpa_sidik["sidik_terabaikan_merged"]
+        (md2 / "merge-gate-post.json").write_text(
+            json.dumps(_lap_tanpa_sidik), encoding="utf-8")
+        check("EGM3 D-MERGE laporan tanpa sidik -> pelanggaran",
+              _cek_merge(str(md2))[0] == "pelanggaran")
+        # Vektor pemecah EGM r2 D-MERGE: config git + direktori
+        # konten sesudah laporan (laporan fixture hitung tangan,
+        # batas hitung-penuh yang sama seperti di atas).
+        md3 = root / "merge-r2"
+        (md3 / "pkg").mkdir(parents=True)
+        (md3 / ".git").mkdir()
+        (md3 / "a.txt").write_text("A\n", encoding="utf-8")
+        (md3 / "pkg" / "b.txt").write_text("B\n", encoding="utf-8")
+        _mode_pkg_md3 = os.lstat(md3 / "pkg").st_mode & 0o7777
+        _cfg_md3 = md3 / ".git" / "config"
+        _cfg_jinak_md3 = ("[core]\n repositoryformatversion = 0\n"
+                          '[remote "origin"]\n'
+                          " url = https://example.com/x.git\n")
+        _cfg_md3.write_text(_cfg_jinak_md3, encoding="utf-8")
+        _inv3 = _mg_md._inventaris(str(md3))
+        _sidik3 = _mg_md._sidik_terabaikan(str(md3))
+        _ter3 = _mg_md._scan_terlindungi(str(md3), _inv3)[1]
+        (md3 / "merge-gate-post.json").write_text(json.dumps(
+            {"skema": "merge-gate-post/2", "ok": True,
+             "masalah": [], "inventaris_merged": _inv3,
+             "terabaikan_merged": _ter3,
+             "sidik_terabaikan_merged": _sidik3,
+             "digest_merged": _mg_md._digest_pohon(
+                 str(md3), _inv3, _sidik3)}), encoding="utf-8")
+        check("EGM-r2 D-MERGE config jinak + dir utuh -> lolos",
+              _cek_merge(str(md3))[0] == "lolos")
+        _cfg_md3.write_text("[core]\n fsmonitor = /tmp/evil.sh\n",
+                            encoding="utf-8")
+        check("EGM-r2 D-MERGE fsmonitor sesudah laporan "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        _cfg_md3.write_text(
+            "#" + "x" * _mg_md.MAX_CONFIG_BYTES
+            + "\n[core]\n hooksPath = /tmp/hooks\n",
+            encoding="utf-8")
+        check("EGM-r2 D-MERGE hooksPath sesudah padding 1MiB "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        _cfg_md3.write_text("[alias]\n x = !/tmp/evil.sh\n",
+                            encoding="utf-8")
+        check("EGM-r2 D-MERGE alias ! sesudah laporan "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        _cfg_md3.write_text(_cfg_jinak_md3, encoding="utf-8")
+        check("EGM-r2 D-MERGE config pulih jinak -> lolos lagi",
+              _cek_merge(str(md3))[0] == "lolos")
+        (md3 / "dirbaru").mkdir()
+        check("EGM-r2 D-MERGE dir kosong baru -> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        (md3 / "dirbaru").rmdir()
+        os.chmod(md3 / "pkg", 0o777)
+        check("EGM-r2 D-MERGE chmod 777 dir konten -> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        os.chmod(md3 / "pkg", _mode_pkg_md3)
+        check("EGM-r2 D-MERGE dir pulih -> lolos lagi",
+              _cek_merge(str(md3))[0] == "lolos")
+        # Vektor pemecah EGM r3 D-MERGE: indireksi commondir/
+        # gitdir + uploadpack/receivepack sesudah laporan.
+        (md3 / ".git" / "commondir").write_text(
+            "/tmp/evil-common\n", encoding="utf-8")
+        check("EGM-r3 D-MERGE commondir sesudah laporan "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        (md3 / ".git" / "commondir").unlink()
+        (md3 / ".git" / "worktrees" / "x").mkdir(parents=True)
+        (md3 / ".git" / "worktrees" / "x" / "gitdir").write_text(
+            "/tmp/x/.git\n", encoding="utf-8")
+        check("EGM-r3 D-MERGE gitdir worktrees sesudah laporan "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        (md3 / ".git" / "worktrees" / "x" / "gitdir").unlink()
+        (md3 / ".git" / "worktrees" / "x").rmdir()
+        (md3 / ".git" / "worktrees").rmdir()
+        _cfg_md3.write_text(
+            '[remote "origin"]\n uploadpack = /tmp/evil.sh\n',
+            encoding="utf-8")
+        check("EGM-r3 D-MERGE uploadpack sesudah laporan "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        _cfg_md3.write_text(
+            '[remote "origin"]\n receivepack = /tmp/evil.sh\n',
+            encoding="utf-8")
+        check("EGM-r3 D-MERGE receivepack sesudah laporan "
+              "-> pelanggaran",
+              _cek_merge(str(md3))[0] == "pelanggaran")
+        _cfg_md3.write_text(_cfg_jinak_md3, encoding="utf-8")
+        check("EGM-r3 D-MERGE pulih jinak -> lolos lagi",
+              _cek_merge(str(md3))[0] == "lolos")
         # jalankan() ujung-ke-ujung: keras + ringan dihitung.
         hasil = jalankan({"runs_log": None, "search_events": None,
                           "battery_log": str(bat), "tree_sha": "zzz",
