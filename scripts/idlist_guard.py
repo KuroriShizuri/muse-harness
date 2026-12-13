@@ -31,6 +31,7 @@ menjalankan pemeriksaan internal.
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 KRITERIA_KANONIK = frozenset({
@@ -58,6 +59,14 @@ _LEGACY_RE = re.compile(
 
 
 def _teks_buruk(s):
+    # P54: kategori Cf (format tak terlihat, mis. U+2061), Co
+    # (private use), Cn (tak terassign), Cs
+    # (surrogate) ditolak lewat unicodedata, bukan daftar karakter
+    # yang selalu tertinggal satu. Daftar eksplisit di bawah tetap
+    # untuk spasi Unicode dan kontrol yang kategorinya bukan Cf.
+    if any(unicodedata.category(c) in ("Cf", "Co", "Cn", "Cs")
+           for c in s):
+        return True
     return any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F
                or 0xD800 <= ord(c) <= 0xDFFF
                or 0x202A <= ord(c) <= 0x202E
@@ -71,13 +80,25 @@ def _teks_buruk(s):
 
 
 def _ringkasan_sah(s, maks=300):
-    return 0 < len(s) <= maks and not _teks_buruk(s) and "  " not in s
+    return (0 < len(s) <= maks and not _teks_buruk(s)
+            and "  " not in s and s == s.strip())
 
 
-def validasi(teks):
+MAX_CATATAN_BARIS = 64
+MAX_CATATAN_KARAKTER = 8000
+
+
+def validasi(teks, izinkan_catatan=False):
     """Validasi SELURUH keluaran teks kanonik.
 
     -> dict verdict/rejected/violations/temuan/konflik.
+
+    P55: izinkan_catatan=True (arm benchmark terpisah, BUKAN default)
+    mengizinkan satu blok penalaran di kepala persis berbentuk
+    ``CATATAN:`` ... ``AKHIR CATATAN`` (maks 64 baris/8000 karakter)
+    yang diabaikan validator; blok kanonik sesudahnya tetap wajib
+    persis. Default False mempertahankan format lama byte-per-byte
+    supaya pengukuran lama tidak berubah diam-diam.
     """
     def tolak(pesan):
         return {"verdict": "UNCLEAR", "rejected": True,
@@ -87,6 +108,21 @@ def validasi(teks):
         return tolak("keluaran kosong/bukan teks")
     if len(teks.encode("utf-8", "surrogatepass")) > MAX_BYTES:
         return tolak("keluaran melebihi 256KiB")
+    if izinkan_catatan is True and teks.startswith("CATATAN:\n"):
+        # Isi catatan diabaikan validator (termasuk baris kosong dan
+        # karakter format di dalamnya); yang dibatasi hanya cap
+        # ukuran. Blok kanonik sesudahnya tetap divalidasi penuh.
+        penanda = "\nAKHIR CATATAN\n"
+        pos = teks.find(penanda, len("CATATAN:\n"))
+        if pos < 0:
+            return tolak("blok CATATAN tanpa AKHIR CATATAN")
+        catatan = teks[len("CATATAN:\n"):pos]
+        if (catatan.count("\n") + 1 > MAX_CATATAN_BARIS
+                or len(catatan) > MAX_CATATAN_KARAKTER):
+            return tolak("blok CATATAN melebihi cap")
+        teks = teks[pos + len(penanda):]
+        if not teks.strip():
+            return tolak("blok kanonik hilang sesudah CATATAN")
     if "\r" in teks or _teks_buruk(teks.replace("\n", "")):
         return tolak("karakter kontrol/bidi/zero-width/NBSP/CR ditolak")
     isi = teks.strip("\n")
@@ -121,7 +157,8 @@ def validasi(teks):
             if krit not in KRITERIA_KANONIK:
                 return tolak("kriteria_id di luar enum 18")
             if (berkas.startswith(("/", "\\")) or "//" in berkas
-                    or ".." in berkas.split("/")
+                    or any(seg in ("", ".", "..")
+                           for seg in berkas.split("/"))
                     or berkas.endswith(("/", "."))):
                 return tolak("berkas tidak sah")
             a, b = int(awal), int(akhir)
@@ -156,8 +193,12 @@ def validasi(teks):
         return tolak("blok konflik hilang")
     if fase == "konflik" and not konflik:
         return tolak("blok konflik kosong tanpa KONFLIK NIHIL")
+    # P54: ringkasan masuk kunci — dua pemblokir berbeda sebab di
+    # lokus yang sama bukan duplikat (I6 false-block); duplikat
+    # persis termasuk ringkasan tetap ditolak.
     kunci = [(t["kriteria_id"], t["severity"], t["berkas"],
-              t["baris_awal"], t["baris_akhir"]) for t in temuan]
+              t["baris_awal"], t["baris_akhir"], t["ringkasan"])
+             for t in temuan]
     if len(set(kunci)) != len(kunci):
         return tolak("temuan duplikat persis")
     if len(set(konflik)) != len(konflik):
@@ -172,14 +213,15 @@ def validasi(teks):
             "temuan": temuan, "konflik": konflik}
 
 
-def gabung_kanal(keluaran_utama, keluaran_lama=None):
+def gabung_kanal(keluaran_utama, keluaran_lama=None,
+                 izinkan_catatan=False):
     """Whole-output utama + rekonsiliasi kanal verdict lama (chaos).
 
     Kanal lama opsional hanya boleh menguatkan dalam format ketat
     ``T<n> K-XXX-NN SEVERITY`` berurutan tanpa konten lain; format
     bebas apa pun ditolak fail-closed, bukan diekstrak sebagian.
     """
-    r = validasi(keluaran_utama)
+    r = validasi(keluaran_utama, izinkan_catatan=izinkan_catatan)
     if r["rejected"] or keluaran_lama is None:
         return r
 
@@ -207,6 +249,153 @@ def gabung_kanal(keluaran_utama, keluaran_lama=None):
     if pasangan != utama:
         return tolak("kanal lama dan utama tidak sepakat ID+severity")
     return r
+
+
+
+# --- P52/P53: adapter tunggal ke kontrak live run_judge ---
+_SEVERITY_KE_LIVE = {"PEMBLOKIR": "pemblokir", "DOKUMEN": "dokumen",
+                     "MINOR": "minor"}
+_VERDICT_KE_LIVE = {"VALID": "VALID", "TIDAK VALID": "TIDAK VALID",
+                    "TIDAK DAPAT DIPUTUSKAN": "UNCLEAR",
+                    "UNCLEAR": "UNCLEAR"}
+
+
+def ke_kontrak_live(hasil, berkas_diff=None, rentang_hunk=None):
+    """Satu-satunya jalur idlist -> agregator live (P52).
+
+    hasil: dict dari validasi()/gabung_kanal(). Pemetaan:
+    PEMBLOKIR/DOKUMEN/MINOR -> pemblokir/dokumen/minor;
+    TIDAK DAPAT DIPUTUSKAN -> UNCLEAR (konflik membatasi verdict ke
+    UNCLEAR juga di N=1); rejected diteruskan apa adanya.
+
+    P53 atribusi terverifikasi: tiap temuan wajib lokusnya terbukti
+    terhadap data gate — berkas termasuk berkas_diff (daftar berkas
+    diff dari gate) dan [baris_awal, baris_akhir] beririsan dengan
+    salah satu rentang_hunk[berkas] (rentang sisi base/head).
+    Temuan yang tidak terbukti (termasuk bila data gate tidak
+    diberikan sama sekali) ditandai unverified dan verdict dibatasi
+    ke UNCLEAR: format ketat bukan atribusi terverifikasi (I4/I5),
+    dan pemblokir di berkas fiktif tidak boleh mengonfirmasi
+    TIDAK VALID maupun minor fiktif meloloskan VALID.
+    Keluaran selalu lolos kontrak enum run_judge._validasi_run.
+    """
+    if not isinstance(hasil, dict) or hasil.get("rejected") is not False:
+        violations = []
+        if isinstance(hasil, dict) \
+                and isinstance(hasil.get("violations"), list):
+            violations = [v for v in hasil["violations"]
+                          if isinstance(v, str)]
+        return {"verdict": "UNCLEAR", "rejected": True,
+                "violations": violations or ["hasil idlist tidak sah"],
+                "findings": [], "konflik": []}
+    temuan = hasil.get("temuan")
+    konflik = hasil.get("konflik")
+    def _temuan_sah(t, i):
+        return (
+            isinstance(t, dict)
+            and t.get("id") == f"T{i + 1}"
+            and isinstance(t.get("kriteria_id"), str)
+            and t["kriteria_id"] in KRITERIA_KANONIK
+            and isinstance(t.get("severity"), str)
+            and t["severity"] in _SEVERITY_KE_LIVE
+            and isinstance(t.get("berkas"), str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}",
+                             t["berkas"]) is not None
+            and not _teks_buruk(t["berkas"])
+            and not t["berkas"].endswith(("/", "."))
+            and not t["berkas"].startswith(("/", "\\"))
+            and "//" not in t["berkas"]
+            and all(seg not in ("", ".", "..")
+                    for seg in t["berkas"].split("/"))
+            and isinstance(t.get("baris_awal"), int)
+            and not isinstance(t.get("baris_awal"), bool)
+            and isinstance(t.get("baris_akhir"), int)
+            and not isinstance(t.get("baris_akhir"), bool)
+            and 1 <= t["baris_awal"] <= t["baris_akhir"] <= 9_999_999
+            and isinstance(t.get("ringkasan"), str)
+            and _ringkasan_sah(t["ringkasan"]))
+    if (hasil.get("rejected") is not False
+            or hasil.get("violations") != []
+            or not isinstance(temuan, list)
+            or len(temuan) > MAX_TEMUAN
+            or not isinstance(konflik, list)
+            or len(konflik) > MAX_KONFLIK
+            or any(not isinstance(k, str) or not _ringkasan_sah(k)
+                   for k in konflik)
+            or len(set(konflik)) != len(konflik)
+            or not isinstance(hasil.get("verdict"), str)
+            or hasil["verdict"] not in _VERDICT_KE_LIVE
+            or any(not _temuan_sah(t, i)
+                   for i, t in enumerate(temuan))
+            or len({(t["kriteria_id"], t["severity"], t["berkas"],
+                     t["baris_awal"], t["baris_akhir"],
+                     t["ringkasan"]) for t in temuan}) != len(temuan)):
+        return {"verdict": "UNCLEAR", "rejected": True,
+                "violations": ["hasil idlist rusak/inkonsisten"],
+                "findings": [], "konflik": []}
+    # Verdict wajib persis turunan temuan/konflik seperti validasi().
+    turunan = ("TIDAK VALID" if any(
+        t["severity"] == "PEMBLOKIR" for t in temuan)
+        else "TIDAK DAPAT DIPUTUSKAN" if konflik else "VALID")
+    if hasil["verdict"] != turunan:
+        return {"verdict": "UNCLEAR", "rejected": True,
+                "violations": ["verdict idlist tidak cocok turunan "
+                               "temuan/konflik"],
+                "findings": [], "konflik": []}
+    findings = []
+    violations = []
+    for t in temuan:
+        f = {"id": t["id"], "kriteria_id": t["kriteria_id"],
+             "severity": _SEVERITY_KE_LIVE[t["severity"]],
+             "berkas": t["berkas"], "baris_awal": t["baris_awal"],
+             "baris_akhir": t["baris_akhir"],
+             "title": t["ringkasan"], "ringkasan": t["ringkasan"],
+             "bukti_ids": [], "kutipan": None, "unverified": False}
+        terbukti = (
+            t["baris_akhir"] - t["baris_awal"] <= 5000
+            and isinstance(berkas_diff, (set, frozenset, list, tuple))
+            and t["berkas"] in berkas_diff
+            and isinstance(rentang_hunk, dict)
+            and isinstance(rentang_hunk.get(t["berkas"]), (list, tuple))
+            and any(isinstance(r, (list, tuple)) and len(r) == 2
+                    and isinstance(r[0], int)
+                    and not isinstance(r[0], bool)
+                    and isinstance(r[1], int)
+                    and not isinstance(r[1], bool)
+                    and 1 <= r[0] <= r[1]
+                    and r[0] <= t["baris_akhir"]
+                    and t["baris_awal"] <= r[1]
+                    for r in rentang_hunk[t["berkas"]]))
+        if not terbukti:
+            f["unverified"] = True
+            # Turunkan dari pemblokir: kalau tidak, klaster support>=2
+            # di n3_decide mengonfirmasi TIDAK VALID dan mengalahkan
+            # batas UNCLEAR adapter ini. Severity asli tetap tercatat.
+            f["severity_asli"] = f["severity"]
+            f["severity"] = "tidak-diketahui"
+            violations.append(
+                f"{t['id']} lokus {t['berkas']}:{t['baris_awal']}-"
+                f"{t['baris_akhir']} tidak terbukti di diff/hunk gate"
+                " — unverified, verdict dibatasi UNCLEAR")
+        findings.append(f)
+    verdict = _VERDICT_KE_LIVE[hasil["verdict"]]
+    if konflik and verdict == "VALID":
+        verdict = "UNCLEAR"
+    # Hasil inkonsisten (dipalsukan/di luar validasi): verdict wajib
+    # cocok dengan temuan terbukti, kalau tidak UNCLEAR — keluaran
+    # adapter selalu lolos kontrak agregator juga di N=1.
+    ada_pemblokir = any(f["severity"] == "pemblokir" for f in findings)
+    if verdict == "VALID" and ada_pemblokir:
+        verdict = "UNCLEAR"
+        violations.append("verdict VALID membawa pemblokir terbukti")
+    if verdict == "TIDAK VALID" and not ada_pemblokir:
+        verdict = "UNCLEAR"
+        violations.append("verdict TIDAK VALID tanpa pemblokir terbukti")
+    if violations:
+        verdict = "UNCLEAR"
+    return {"verdict": verdict, "rejected": False,
+            "violations": violations, "findings": findings,
+            "konflik": list(konflik)}
 
 
 OK = ("TEMUAN T1 K-DATA-01 PEMBLOKIR F01 3 5 | angka salah\n"
@@ -259,7 +448,38 @@ def self_test():
     assert gabung_kanal(BERSIH, "\u00a0")["rejected"]
     assert gabung_kanal(BERSIH, " " * 300000)["rejected"]
     assert gabung_kanal(BERSIH, "")["verdict"] == "VALID"
-    print("self-test idlist_guard hijau:", 4 + len(buruk) + 6, "kasus")
+    # P52-P55
+    _gate = {"berkas_diff": {"F01"}, "rentang_hunk": {"F01": [(1, 10)]}}
+    _a = ke_kontrak_live(validasi(OK), **_gate)
+    assert _a["verdict"] == "TIDAK VALID"
+    assert _a["findings"][0]["severity"] == "pemblokir"
+    assert ke_kontrak_live(validasi(OK))["verdict"] == "UNCLEAR"
+    assert ke_kontrak_live(validasi(OK), berkas_diff={"lain.py"},
+                           rentang_hunk={"lain.py": [(1, 10)]}
+                           )["verdict"] == "UNCLEAR"
+    assert ke_kontrak_live(validasi(OK), berkas_diff={"F01"},
+                           rentang_hunk={"F01": [(100, 110)]}
+                           )["verdict"] == "UNCLEAR"
+    assert ke_kontrak_live(validasi(
+        "TEMUAN NIHIL\nKONFLIK | 70 vs 80\nSELESAI"))["verdict"] == "UNCLEAR"
+    assert ke_kontrak_live(validasi(BERSIH))["verdict"] == "VALID"
+    assert ke_kontrak_live(validasi("prosa"))["rejected"]
+    assert validasi(OK.replace("F01", "a/./b.py"))["rejected"]
+    assert validasi(
+        "TEMUAN T1 K-DATA-01 PEMBLOKIR F01 3 5 | sebab satu\n"
+        "TEMUAN T2 K-DATA-01 PEMBLOKIR F01 3 5 | sebab dua\n"
+        "KONFLIK NIHIL\nSELESAI")["verdict"] == "TIDAK VALID"
+    assert validasi(OK.replace("angka salah", "angka\u2061salah")
+                    )["rejected"]
+    assert validasi(OK.replace("angka salah", "angka\U000e0041salah")
+                    )["rejected"]
+    assert validasi("CATATAN:\nberpikir\nAKHIR CATATAN\n" + BERSIH,
+                    izinkan_catatan=True)["verdict"] == "VALID"
+    assert validasi("CATATAN:\nberpikir\nAKHIR CATATAN\n" + BERSIH
+                    )["rejected"]
+    assert validasi("CATATAN:\nberpikir\n" + BERSIH,
+                    izinkan_catatan=True)["rejected"]
+    print("self-test idlist_guard hijau:", 4 + len(buruk) + 6 + 15, "kasus")
 
 
 def main(argv=None):

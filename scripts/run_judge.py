@@ -478,14 +478,39 @@ def classify(kriteria_id):
     return "lain", "tidak-diketahui"
 
 
+def _lokus(finding):
+    """Identitas lokus temuan adapter idlist (berkas+rentang baris),
+    atau None bila temuan jalur lama tanpa lokus terstruktur."""
+    b = finding.get("berkas")
+    a, z = finding.get("baris_awal"), finding.get("baris_akhir")
+    if (isinstance(b, str) and b
+            and isinstance(a, int) and not isinstance(a, bool)
+            and isinstance(z, int) and not isinstance(z, bool)
+            and 1 <= a <= z):
+        return (b, a, z)
+    return None
+
+
 def cluster_key(finding):
     """Kunci tampilan satu klaster pemblokir: kriteria + bukti yang dikutip.
-    Dua temuan dengan kriteria sama tapi bukti berbeda = kunci berbeda."""
-    k = finding.get("kriteria_id")
-    ev = ",".join(sorted(finding.get("bukti_ids") or []))
+    Dua temuan dengan kriteria sama tapi bukti berbeda = kunci berbeda.
+    Temuan berlokus (adapter idlist, bukti_ids kosong) memakai lokus
+    sebagai identitas, kalau tidak klaster antar-run tidak pernah
+    terbentuk dan pemblokir 3/3 berakhir UNCLEAR."""
+    k = finding.get("kriteria_id") if isinstance(
+        finding.get("kriteria_id"), str) else None
+    _bukti = finding.get("bukti_ids")
+    ev = ",".join(sorted(x for x in _bukti if isinstance(x, str))) \
+        if isinstance(_bukti, list) else ""
+    lok = _lokus(finding)
+    if lok and not ev:
+        ev = f"{lok[0]}:{lok[1]}-{lok[2]}"
     if k:
         return f"{k}[{ev}]"
-    return "tanpa-kriteria:" + (finding.get("title") or "")[:60] + f"[{ev}]"
+    _judul = finding.get("title")
+    return ("tanpa-kriteria:"
+            + (_judul if isinstance(_judul, str) else "")[:60]
+            + f"[{ev}]")
 
 
 def _same_blocker(a, b):
@@ -493,17 +518,171 @@ def _same_blocker(a, b):
     Sama bila kriteria_id sama DAN bukti_ids beririsan. Temuan tanpa
     kriteria hanya sama bila bukti_ids beririsan, atau (bila keduanya
     tanpa bukti) judulnya identik."""
-    ka, kb = a.get("kriteria_id"), b.get("kriteria_id")
-    ea = set(a.get("bukti_ids") or [])
-    eb = set(b.get("bukti_ids") or [])
+    ka = a.get("kriteria_id") if isinstance(
+        a.get("kriteria_id"), str) else None
+    kb = b.get("kriteria_id") if isinstance(
+        b.get("kriteria_id"), str) else None
+    ea = {x for x in a["bukti_ids"] if isinstance(x, str)} \
+        if isinstance(a.get("bukti_ids"), list) else set()
+    eb = {x for x in b["bukti_ids"] if isinstance(x, str)} \
+        if isinstance(b.get("bukti_ids"), list) else set()
     if ka and kb:
-        return ka == kb and bool(ea & eb)
+        if ka != kb:
+            return False
+        la, lb = _lokus(a), _lokus(b)
+        if la is not None and lb is not None and not ea and not eb:
+            return la == lb
+        return bool(ea & eb)
     if ka is None and kb is None:
         if ea & eb:
             return True
-        return not ea and not eb and \
-            (a.get("title") or "")[:60] == (b.get("title") or "")[:60]
+        _ta = a.get("title") if isinstance(a.get("title"), str) else ""
+        _tb = b.get("title") if isinstance(b.get("title"), str) else ""
+        return not ea and not eb and _ta[:60] == _tb[:60]
     return False
+
+
+# Kontrak antar-modul agregator (P51, Opus chunk2 pesan 4): verdict dan
+# severity adalah enum tertutup, bukan string bebas. Parser lain
+# (idlist_guard kanvas: PEMBLOKIR huruf besar, verdict ke-4
+# TIDAK DAPAT DIPUTUSKAN) TIDAK boleh masuk agregator apa adanya —
+# ia wajib lewat adapter tunggal ke kontrak ini (P52). Nilai di luar
+# enum = run tidak sah -> UNCLEAR (fail-closed), tidak pernah VALID
+# dan tidak pernah crash (crash exit 1 terbaca TIDAK VALID).
+SEVERITY_KANONIK = frozenset(
+    {"pemblokir", "dokumen", "minor", "tidak-diketahui"})
+
+
+def _validasi_run(pr):
+    """Daftar pelanggaran kontrak satu parsed run; [] = sah.
+
+    Invarian parser live yang ditegakkan di sini: verdict di VERDICTS;
+    findings list of dict; severity tiap temuan di SEVERITY_KANONIK;
+    verdict VALID tidak membawa temuan pemblokir (kontradiksi);
+    rejected, bila hadir, bool murni."""
+    if not isinstance(pr, dict):
+        return ["run bukan dict"]
+    salah = []
+    if not isinstance(pr.get("verdict"), str) \
+            or pr["verdict"] not in VERDICTS:
+        salah.append(f"verdict di luar enum: {pr.get('verdict')!r}")
+    if "rejected" in pr and not isinstance(pr["rejected"], bool):
+        salah.append("rejected bukan bool")
+    if "violations" in pr and not (
+            isinstance(pr["violations"], list)
+            and all(isinstance(v, str) for v in pr["violations"])):
+        salah.append("violations bukan list string")
+    elif pr.get("verdict") == "VALID" and pr.get("violations"):
+        salah.append("verdict VALID membawa violations")
+    if "konflik" in pr and not (
+            isinstance(pr["konflik"], list)
+            and all(isinstance(v, str) for v in pr["konflik"])):
+        salah.append("konflik bukan list string")
+    elif pr.get("verdict") == "VALID" and pr.get("konflik"):
+        # Adapter P52 membatasi konflik ke UNCLEAR; run VALID yang
+        # masih membawa konflik = pemetaan hulu rusak (EGM gabungan B1).
+        salah.append("verdict VALID membawa konflik")
+    findings = pr.get("findings")
+    if not isinstance(findings, list):
+        salah.append("findings bukan list")
+        return salah
+    for f in findings:
+        if not isinstance(f, dict):
+            salah.append("temuan bukan dict")
+            continue
+        if not isinstance(f.get("severity"), str) \
+                or f["severity"] not in SEVERITY_KANONIK:
+            salah.append(
+                f"severity di luar enum: {f.get('severity')!r}")
+        elif pr.get("verdict") == "VALID" and f["severity"] == "pemblokir":
+            salah.append("verdict VALID membawa temuan pemblokir")
+        elif pr.get("verdict") == "VALID" \
+                and f["severity"] == "tidak-diketahui":
+            # Severity tak terklasifikasi bisa jadi pemblokir yang
+            # salah petakan di hulu (adapter P53 menurunkan pemblokir
+            # tak terbukti ke sini); VALID tidak boleh meloloskannya.
+            salah.append("verdict VALID membawa temuan tidak-diketahui")
+        if "unverified" in f and not isinstance(f["unverified"], bool):
+            salah.append("unverified bukan bool")
+        elif f.get("unverified") is True and (
+                pr.get("verdict") == "VALID"
+                or f.get("severity") == "pemblokir"):
+            # Pemblokir unverified tidak boleh mengonfirmasi TIDAK
+            # VALID (K4) dan tidak boleh diloloskan VALID.
+            salah.append("temuan unverified pada verdict/severity ini")
+        if "severity_asli" in f and (
+                not isinstance(f["severity_asli"], str)
+                or f["severity_asli"] not in SEVERITY_KANONIK):
+            salah.append("severity_asli di luar enum")
+        elif "severity_asli" in f \
+                and f["severity_asli"] != f.get("severity") \
+                and f.get("unverified") is not True:
+            # Perubahan severity hanya sah sebagai unverified (P53
+            # menurunkan pemblokir tak terbukti); tanpa itu severity
+            # asli apa pun bisa disamarkan jadi minor/dokumen.
+            salah.append("severity_asli berubah tanpa unverified")
+        if "bukti_ids" in f and not (
+                isinstance(f["bukti_ids"], list)
+                and all(isinstance(x, str) for x in f["bukti_ids"])):
+            salah.append("bukti_ids bukan list string")
+        if "title" in f and f["title"] is not None \
+                and not isinstance(f["title"], str):
+            salah.append("title bukan string")
+        if "kriteria_id" in f and f["kriteria_id"] is not None \
+                and not isinstance(f["kriteria_id"], str):
+            salah.append("kriteria_id bukan string")
+        if "berkas" in f and not isinstance(f["berkas"], str):
+            salah.append("berkas bukan string")
+        for _k in ("baris_awal", "baris_akhir"):
+            if _k in f and (not isinstance(f[_k], int)
+                            or isinstance(f[_k], bool)):
+                salah.append(f"{_k} bukan int")
+        if "berkas" in f and isinstance(f["berkas"], str) \
+                and not f["berkas"]:
+            salah.append("berkas kosong")
+        _a, _z = f.get("baris_awal"), f.get("baris_akhir")
+        if isinstance(_a, int) and isinstance(_z, int) \
+                and not (1 <= _a <= _z):
+            salah.append("rentang baris tidak sah")
+    return salah
+
+
+def _validasi_klaster(clusters, targeted):
+    """Daftar pelanggaran bentuk klaster/targeted; [] = sah. Klaster
+    dipalsukan/rusak tidak boleh crash dan tidak boleh meloloskan."""
+    if not isinstance(clusters, list):
+        return ["clusters bukan list"]
+    if not isinstance(targeted, dict):
+        return ["targeted bukan dict"]
+    salah = []
+    for c in clusters:
+        if not isinstance(c, dict):
+            salah.append("klaster bukan dict")
+            continue
+        if not isinstance(c.get("key"), str) or not c["key"]:
+            salah.append("klaster tanpa key string")
+        sup = c.get("support")
+        if not isinstance(sup, int) or isinstance(sup, bool) or sup < 1:
+            salah.append("support klaster bukan int >= 1")
+        runs = c.get("runs")
+        if not isinstance(runs, list) or not all(
+                isinstance(r, int) and not isinstance(r, bool)
+                for r in runs):
+            salah.append("runs klaster bukan list int")
+        elif (len(set(runs)) != len(runs)
+              or any(r < 0 or r > 2 for r in runs)
+              or (isinstance(sup, int) and not isinstance(sup, bool)
+                  and sup != len(runs))):
+            salah.append("support/runs klaster tidak konsisten")
+    # Key duplikat sah: dua klaster 1/3 se-kunci (bukti kosong) adalah
+    # perilaku basis; targeted per key berlaku untuk keduanya.
+    # Perlindungan dari klaster palsu ada di cek hitung ulang n3.
+    for k, v in targeted.items():
+        if not isinstance(k, str):
+            salah.append(f"key targeted bukan string: {k!r}")
+        if not isinstance(v, dict):
+            salah.append(f"targeted[{k!r}] bukan dict")
+    return salah
 
 
 def cluster_blockers(parsed_runs):
@@ -512,9 +691,14 @@ def cluster_blockers(parsed_runs):
     berdasarkan kunci: {key, kriteria_id, bukti_ids, support, runs,
     findings, kelas, nama_kelas}."""
     items = []
+    if not isinstance(parsed_runs, list):
+        return []
     for ri, pr in enumerate(parsed_runs):
+        if not isinstance(pr, dict) or not isinstance(
+                pr.get("findings"), list):
+            continue
         for f in pr["findings"]:
-            if f.get("severity") == "pemblokir":
+            if isinstance(f, dict) and f.get("severity") == "pemblokir":
                 items.append((ri, f))
     parent = list(range(len(items)))
 
@@ -539,16 +723,40 @@ def cluster_blockers(parsed_runs):
     out = []
     for g in groups.values():
         rep = g["findings"][0]
-        kelas, nama = classify(rep.get("kriteria_id"))
+        _krit = rep.get("kriteria_id") if isinstance(
+            rep.get("kriteria_id"), str) else None
+        kelas, nama = classify(_krit)
         out.append({
             "key": cluster_key(rep),
-            "kriteria_id": rep.get("kriteria_id"),
-            "bukti_ids": sorted({b for f in g["findings"]
-                                 for b in (f.get("bukti_ids") or [])}),
+            "kriteria_id": _krit,
+            "bukti_ids": sorted(
+                {b for f in g["findings"]
+                 if isinstance(f.get("bukti_ids"), list)
+                 for b in f["bukti_ids"] if isinstance(b, str)}),
             "support": len(g["runs"]), "runs": sorted(g["runs"]),
             "findings": g["findings"], "kelas": kelas, "nama_kelas": nama,
         })
-    out.sort(key=lambda c: c["key"])
+    # Dua temuan se-key dalam satu run (mis. lokus sama sebab beda)
+    # adalah satu klaster; key duplikat membuat agreement/targeted
+    # ambigu. Gabung: support = run unik gabungan.
+    gabung = {}
+    for c in out:
+        g = gabung.get(c["key"])
+        if g is None or g["runs"] != c["runs"] or len(c["runs"]) != 1:
+            # Antar-run se-kunci TIDAK digabung: dua pemblokir
+            # sekriteria tanpa bukti bukan cacat yang sama menurut
+            # _same_blocker; menggabungnya mengarang support 2/3.
+            if g is not None:
+                gabung.setdefault(c["key"] + f"#{len(gabung)}", c)
+            else:
+                gabung[c["key"]] = c
+        else:
+            g["runs"] = sorted(set(g["runs"]) | set(c["runs"]))
+            g["support"] = len(g["runs"])
+            g["findings"] += c["findings"]
+            g["bukti_ids"] = sorted(set(g["bukti_ids"])
+                                    | set(c["bukti_ids"]))
+    out = sorted(gabung.values(), key=lambda c: c["key"])
     return out
 
 
@@ -1322,14 +1530,47 @@ def n3_decide(parsed_runs, clusters, targeted):
     yang sudah diputuskan (fiktif atau terverifikasi). Kembalikan
     (verdict_akhir, kesepakatan, warnings)."""
     warnings = []
-    if len(parsed_runs) != 3:
+    if not isinstance(parsed_runs, list) or len(parsed_runs) != 3:
+        n = len(parsed_runs) if isinstance(parsed_runs, list) else "bukan-list"
         return "UNCLEAR", {"blocker_per_kriteria": {},
                            "verdict": {}}, [
-            f"n3_decide menerima {len(parsed_runs)} run, bukan 3 — UNCLEAR"]
+            f"n3_decide menerima {n} run, bukan 3 — UNCLEAR"]
     verdict_counts = {"VALID": 0, "TIDAK VALID": 0, "UNCLEAR": 0}
     for pr in parsed_runs:
-        verdict_counts[pr["verdict"]] = verdict_counts.get(pr["verdict"], 0) + 1
-    agreement = {c["key"]: c["support"] for c in clusters}
+        if isinstance(pr, dict) and isinstance(pr.get("verdict"), str) \
+                and pr["verdict"] in verdict_counts:
+            verdict_counts[pr["verdict"]] += 1
+    agreement = {}
+    if isinstance(clusters, list):
+        for c in clusters:
+            if isinstance(c, dict) and isinstance(c.get("key"), str):
+                agreement[c["key"]] = c.get("support")
+    # P51 kontrak enum/kardinalitas (gabungan P65-P68 di bawah tetap).
+    pelanggaran = []
+    for i, pr in enumerate(parsed_runs):
+        pelanggaran += [f"run {i}: {x}" for x in _validasi_run(pr)]
+    pelanggaran += _validasi_klaster(clusters, targeted)
+    if not pelanggaran:
+        def _kanonik(cs):
+            return sorted((c["key"], c["support"], tuple(c["runs"]))
+                          for c in cs)
+        if _kanonik(clusters) != _kanonik(cluster_blockers(parsed_runs)):
+            pelanggaran.append(
+                "klaster tidak sama dengan hitung ulang dari temuan")
+        for k in targeted:
+            if k not in {c["key"] for c in clusters}:
+                pelanggaran.append(f"targeted key tak dikenal: {k!r}")
+        tercover = {r for c in clusters for r in c["runs"]}
+        for i, pr in enumerate(parsed_runs):
+            if pr["verdict"] == "TIDAK VALID" and i not in tercover:
+                pelanggaran.append(
+                    f"run {i} TIDAK VALID tanpa klaster pemblokir")
+    if pelanggaran:
+        warnings.append("kontrak agregator dilanggar — verdict akhir "
+                        "UNCLEAR, periksa manual: "
+                        + "; ".join(pelanggaran))
+        return "UNCLEAR", {"blocker_per_kriteria": agreement,
+                           "verdict": verdict_counts}, warnings
     if any(pr.get("conflict_decision") for pr in parsed_runs):
         warnings.append("salah satu run: keputusan konflik TIDAK DAPAT "
                         "DIPUTUSKAN — verdict akhir UNCLEAR")
@@ -1377,6 +1618,39 @@ def n3_decide(parsed_runs, clusters, targeted):
                         "bisa diurai) — verdict akhir UNCLEAR, periksa manual")
         return "UNCLEAR", {"blocker_per_kriteria": agreement,
                            "verdict": verdict_counts}, warnings
+    # Satu entri targeted per key tidak boleh membuang/mendowngrade
+    # pemblokir dari >=2 run lewat klaster support-1 se-kunci
+    # (bukti kosong tidak bergabung antar-run): itu melewati
+    # invarian support>=2 tidak bisa dibuang targeted.
+    _se_kunci = {}
+    for c in clusters:
+        _se_kunci.setdefault(c["key"], []).append(c)
+    for k, cs_k in _se_kunci.items():
+        runs_k = {r for c in cs_k for r in c["runs"]}
+        st_k = targeted.get(k, {}).get("status")
+        # Satu klaster support>=2 asli tidak kena guard: targeted
+        # atasnya memang diabaikan dan verdict tetap TIDAK VALID.
+        if len(cs_k) >= 2 and len(runs_k) >= 2 \
+                and st_k in ("dibuang", "dokumen", "minor"):
+            warnings.append(
+                f"targeted {k} status {st_k} mengenai pemblokir "
+                f"{len(runs_k)} run se-kunci — UNCLEAR, periksa manual")
+            return "UNCLEAR", {"blocker_per_kriteria": agreement,
+                               "verdict": verdict_counts}, warnings
+    # Guard titik-VALID: temuan sampingan tidak-diketahui/unverified
+    # atau violations di run mana pun (termasuk run TIDAK VALID yang
+    # pemblokirnya dibuang targeted) tidak boleh ikut terbuang jadi
+    # VALID akhir.
+    for i, pr in enumerate(parsed_runs):
+        if pr.get("violations") or pr.get("konflik") or any(
+                f.get("severity") == "tidak-diketahui"
+                or f.get("unverified") is True
+                for f in pr["findings"]):
+            warnings.append(
+                f"run {i} membawa temuan tidak-diketahui/unverified, "
+                "violations, atau konflik — verdict akhir UNCLEAR")
+            return "UNCLEAR", {"blocker_per_kriteria": agreement,
+                               "verdict": verdict_counts}, warnings
     return "VALID", {"blocker_per_kriteria": agreement,
                      "verdict": verdict_counts}, warnings
 
@@ -1545,8 +1819,12 @@ def _targeted_entry(cluster, packet_sha, model, n_runs, criterion=None,
 
 
 def _exit_for(verdict):
+    # P51/J1b: verdict asing -> EXIT_UNCLEAR, bukan KeyError (crash
+    # exit 1 terbaca konsumen sebagai TIDAK VALID).
+    if not isinstance(verdict, str):
+        return EXIT_UNCLEAR
     return {"VALID": EXIT_VALID, "TIDAK VALID": EXIT_TIDAK_VALID,
-            "UNCLEAR": EXIT_UNCLEAR}[verdict]
+            "UNCLEAR": EXIT_UNCLEAR}.get(verdict, EXIT_UNCLEAR)
 
 
 def _catat_preflight_gagal(project, version, backend, model, rubric_hash,
@@ -3954,6 +4232,92 @@ def _self_test_body(_env_asli, _fake_cli_name=None):
         except ValueError as exc:
             check("§17 M-6 T4b packet_sha tak cocok -> gagal-keras",
                   "packet_sha lain" in str(exc))
+
+    # P51: kontrak agregator — verdict/severity asing, TIDAK VALID
+    # tanpa klaster, kardinalitas, dan klaster rusak semuanya UNCLEAR;
+    # kontrol sah (3x pemblokir, 1/3 dibuang) tidak berubah.
+    _f_pemblokir = {"severity": "pemblokir", "kriteria_id": "K-SEC-01",
+                    "bukti_ids": ["EV-01"], "kutipan": "x"}
+    _tv = {"verdict": "TIDAK VALID", "findings": [dict(_f_pemblokir)]}
+    _vd = {"verdict": "VALID", "findings": []}
+    check("P51 3x TIDAK VALID severity PEMBLOKIR -> UNCLEAR",
+          n3_decide([{"verdict": "TIDAK VALID", "findings": [
+              {"severity": "PEMBLOKIR", "kriteria_id": "K-DATA-01"}]}] * 3,
+              [], {})[0] == "UNCLEAR")
+    check("P51 verdict TIDAK DAPAT DIPUTUSKAN -> UNCLEAR",
+          n3_decide([dict(_vd), dict(_vd),
+                     {"verdict": "TIDAK DAPAT DIPUTUSKAN",
+                      "findings": []}], [], {})[0] == "UNCLEAR")
+    check("P51 3x TIDAK VALID tanpa temuan -> UNCLEAR",
+          n3_decide([{"verdict": "TIDAK VALID", "findings": []}] * 3,
+                    [], {})[0] == "UNCLEAR")
+    check("P51 0 run / 1 run -> UNCLEAR",
+          n3_decide([], [], {})[0] == "UNCLEAR"
+          and n3_decide([dict(_vd)], [], {})[0] == "UNCLEAR")
+    check("P51 klaster rusak -> UNCLEAR tanpa crash",
+          n3_decide([dict(_vd)] * 3, [{"key": 1}], {})[0] == "UNCLEAR")
+    check("P51 VALID membawa pemblokir -> UNCLEAR",
+          n3_decide([{"verdict": "VALID",
+                      "findings": [dict(_f_pemblokir)]}] * 3,
+                    [], {})[0] == "UNCLEAR")
+    check("P51 kontrol 3x pemblokir kanonik -> TIDAK VALID",
+          n3_decide([dict(_tv, findings=[dict(_f_pemblokir)])
+                     for _ in range(3)],
+                    cluster_blockers(
+                        [dict(_tv, findings=[dict(_f_pemblokir)])
+                         for _ in range(3)]), {})[0] == "TIDAK VALID")
+    _runs13 = [dict(_tv, findings=[dict(_f_pemblokir)]),
+               dict(_vd), dict(_vd)]
+    _cl13 = cluster_blockers(_runs13)
+    check("P51 kontrol 1/3 dibuang -> VALID",
+          n3_decide(_runs13, _cl13,
+                    {_cl13[0]["key"]: {"status": "dibuang",
+                                       "catatan": "fiktif"}})[0] == "VALID")
+    _runs_konflik = [dict(_tv, findings=[dict(_f_pemblokir)],
+                          konflik=["70 vs 80"]),
+                     dict(_vd), dict(_vd)]
+    _cl_konflik = cluster_blockers(_runs_konflik)
+    check("P51 konflik ikut terbuang targeted -> UNCLEAR",
+          n3_decide(_runs_konflik, _cl_konflik,
+                    {_cl_konflik[0]["key"]: {"status": "dibuang",
+                                             "catatan": "fiktif"}})[0]
+          == "UNCLEAR")
+    check("P51 unhashable verdict/severity -> UNCLEAR tanpa crash",
+          n3_decide([{"verdict": ["VALID"], "findings": []}] * 3,
+                    [], {})[0] == "UNCLEAR"
+          and _exit_for(["VALID"]) == EXIT_UNCLEAR)
+    check("P51 klaster palsu menutupi run -> UNCLEAR",
+          n3_decide([{"verdict": "TIDAK VALID", "findings": [
+              {"severity": "minor"}]}, dict(_vd), dict(_vd)],
+              [{"key": "X", "support": 1, "runs": [0]}],
+              {})[0] == "UNCLEAR")
+    check("P51 support/runs inkonsisten -> UNCLEAR",
+          n3_decide([dict(_vd)] * 3,
+                    [{"key": "X", "support": 2, "runs": []}],
+                    {})[0] == "UNCLEAR")
+    check("P51 _exit_for asing -> EXIT_UNCLEAR",
+          _exit_for("TIDAK DAPAT DIPUTUSKAN") == EXIT_UNCLEAR
+          and _exit_for("VALID") == EXIT_VALID)
+    check("P51 VALID membawa konflik -> UNCLEAR",
+          n3_decide([{"verdict": "VALID", "findings": [],
+                      "konflik": ["a vs b"]}] * 3, [], {})[0]
+          == "UNCLEAR"
+          and n3_decide([{"verdict": "VALID", "findings": [],
+                          "konflik": "a vs b"}] * 3, [], {})[0]
+          == "UNCLEAR"
+          and n3_decide([{"verdict": "UNCLEAR", "findings": [],
+                          "konflik": ["a vs b"]}] * 3, [], {})[0]
+          == "UNCLEAR")
+    check("P51 severity_asli pemblokir disamarkan -> UNCLEAR",
+          n3_decide([{"verdict": "VALID", "findings": [
+              {"severity": "minor", "severity_asli": "pemblokir",
+               "unverified": False, "bukti_ids": []}]}] * 3,
+              [], {})[0] == "UNCLEAR"
+          and n3_decide([{"verdict": "VALID", "findings": [
+              {"severity": "minor",
+               "severity_asli": "tidak-diketahui",
+               "unverified": False, "bukti_ids": []}]}] * 3,
+              [], {})[0] == "UNCLEAR")
 
     print(f"self-test: OK (run_judge: {len(checks)} pemeriksaan — preflight, "
           f"menunggu-verdict, N=1, N=3 (a/b/c/d), verifikasi tertarget "
