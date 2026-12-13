@@ -1322,10 +1322,19 @@ def n3_decide(parsed_runs, clusters, targeted):
     yang sudah diputuskan (fiktif atau terverifikasi). Kembalikan
     (verdict_akhir, kesepakatan, warnings)."""
     warnings = []
+    if len(parsed_runs) != 3:
+        return "UNCLEAR", {"blocker_per_kriteria": {},
+                           "verdict": {}}, [
+            f"n3_decide menerima {len(parsed_runs)} run, bukan 3 — UNCLEAR"]
     verdict_counts = {"VALID": 0, "TIDAK VALID": 0, "UNCLEAR": 0}
     for pr in parsed_runs:
         verdict_counts[pr["verdict"]] = verdict_counts.get(pr["verdict"], 0) + 1
     agreement = {c["key"]: c["support"] for c in clusters}
+    if any(pr.get("conflict_decision") for pr in parsed_runs):
+        warnings.append("salah satu run: keputusan konflik TIDAK DAPAT "
+                        "DIPUTUSKAN — verdict akhir UNCLEAR")
+        return "UNCLEAR", {"blocker_per_kriteria": agreement,
+                           "verdict": verdict_counts}, warnings
     if any(pr.get("rejected") for pr in parsed_runs):
         warnings.append("salah satu run ditolak (hash rubrik tidak cocok) — "
                         "verdict akhir UNCLEAR, periksa manual")
@@ -1758,6 +1767,10 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     if len(verdict_texts) != n:
         raise ValueError(f"--n {n} tapi berkas verdict yang didapat "
                          f"{len(verdict_texts)} — berikan tepat {n} berkas")
+    # P67: hanya N=1 atau N=3 yang punya semantik keputusan. n lain
+    # (2, 4, ...) dulu jatuh ke cabang N=3 dan bisa VALID.
+    if n not in (1, 3) or isinstance(n, bool):
+        raise ValueError(f"--n {n!r} tidak sah — hanya 1 atau 3")
     if len(costs) > len(verdict_texts):
         raise ValueError(f"--cost diberikan {len(costs)} kali tapi hanya ada "
                          f"{len(verdict_texts)} verdict")
@@ -1885,10 +1898,17 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                     f"--sanggah-verdict-file diberikan {len(sf)} — berikan "
                     "tepat satu jawaban per temuan korup")
             dijatuhkan = set()
+            sanggah_batas_unclear = False
             sanggah_hasil = []
             for item, sf_path in zip(korupsi, sf):
                 pj = parse_sanggah(Path(sf_path).read_text(encoding="utf-8"))
                 if pj["hasil"] == "DITARIK":
+                    # P66: pemblokir yang ditarik tidak boleh menaikkan
+                    # verdict ke VALID — paling jauh UNCLEAR.
+                    if any(f.get("id") == item["temuan"]
+                           and f.get("severity") == "pemblokir"
+                           for f in semua_temuan):
+                        sanggah_batas_unclear = True
                     dijatuhkan.add(item["temuan"])
                     sanggah_hasil.append({**item, "sanggah": "ditarik"})
                 elif pj["hasil"] == "DIPERTAHANKAN" and pj["kutipan_baru"] \
@@ -1899,11 +1919,15 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                     sanggah_hasil.append({**item, "sanggah": "dipertahankan",
                                           "kutipan_baru": pj["kutipan_baru"]})
                 else:
-                    # Fail-closed: sanggah tak terurai / kutipan baru
-                    # tidak ada di paket -> temuan gugur.
-                    dijatuhkan.add(item["temuan"])
+                    # P66 fail-closed: sanggah tak terurai / kutipan baru
+                    # tidak ada di paket -> temuan DIPERTAHANKAN (dulu
+                    # gugur, sehingga sanggah ngawur menghapus pemblokir
+                    # dan verdict bisa naik ke VALID).
                     sanggah_hasil.append(
-                        {**item, "sanggah": "ditarik (sanggah tidak valid)"})
+                        {**item, "sanggah": "dipertahankan (sanggah tidak valid)"})
+                    warnings_global.append(
+                        f"sanggah {item['temuan']} tidak valid — "
+                        "temuan dipertahankan")
             if dijatuhkan:
                 parsed_runs[0]["findings"] = [
                     f for f in semua_temuan
@@ -1924,6 +1948,21 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                     final = "UNCLEAR"
                 else:
                     final = "VALID"
+        if korupsi and sanggah_batas_unclear:
+            final = _terapkan_batas_unclear(
+                final, "sanggah mekanis: pemblokir ditarik",
+                warnings_global)
+        # P65: verdict ditolak (hash rubrik salah) tidak boleh VALID
+        # di N=1 — sama seperti n3_decide.
+        if parsed_runs[0].get("rejected"):
+            final = _terapkan_batas_unclear(
+                final, "verdict ditolak (hash rubrik tidak cocok)",
+                warnings_global)
+        # P68: keputusan konflik TIDAK DAPAT DIPUTUSKAN membatasi VALID.
+        if parsed_runs[0].get("conflict_decision"):
+            final = _terapkan_batas_unclear(
+                final, "keputusan konflik: TIDAK DAPAT DIPUTUSKAN",
+                warnings_global)
         # Baris kind "integritas" (Q1(c)): dicatat bila ada sentinel
         # atau ada kutipan yang diperiksa.
         if manifest is not None or kutipan_total > 0:
