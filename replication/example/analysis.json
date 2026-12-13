@@ -1,0 +1,46 @@
+{
+  "arms": {
+    "arm-a": {
+      "n": 4,
+      "correct": 4,
+      "abstain_unclear": 0,
+      "escape": [
+        0,
+        2
+      ],
+      "escape_wilson_upper95_two_sided": 0.6576197760453506,
+      "false_blocker": [
+        0,
+        1
+      ],
+      "false_blocker_wilson_upper95_two_sided": 0.7934506882081973
+    },
+    "arm-b": {
+      "n": 4,
+      "correct": 3,
+      "abstain_unclear": 0,
+      "escape": [
+        0,
+        2
+      ],
+      "escape_wilson_upper95_two_sided": 0.6576197760453506,
+      "false_blocker": [
+        0,
+        1
+      ],
+      "false_blocker_wilson_upper95_two_sided": 0.7934506882081973
+    }
+  },
+  "paired": {
+    "arms": [
+      "arm-a",
+      "arm-b"
+    ],
+    "shared_cases": 4,
+    "discordant": [
+      1,
+      0
+    ],
+    "mcnemar_exact_p": 1.0
+  }
+}

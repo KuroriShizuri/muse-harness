@@ -5094,6 +5094,13 @@ def self_test():
     import tempfile
 
     checks = []
+    # Jam cek durasi: 19 cek komputasi in-process memakai
+    # time.process_time() (detik CPU, ambang sama) agar load
+    # eksternal mesin bersama tidak membuat merah palsu;
+    # regresi kompleksitas tetap menaikkan CPU. Tiga cek
+    # hang/I/O (symlink /dev/zero yang dibaca sampai cap,
+    # FIFO tanpa penulis, FIFO berpenulis timeout) tetap
+    # monotonic wall-clock: semantiknya tidak menggantung.
 
     def check(name, cond):
         assert cond, name
@@ -5194,14 +5201,14 @@ def self_test():
         checks.append(f"EGM5 Hungarian rectangular {n_rows}x{n_cols} "
                       f"== brute-force (40 acak)")
     import time as _time_rect
-    mulai_rect = _time_rect.monotonic()
+    mulai_rect = _time_rect.process_time()
     pairs_tinggi = _optimal_matching(
         [[0.0 if i == j else 10.0 for j in range(2)]
          for i in range(500)])
     pairs_lebar = _optimal_matching(
         [[0.0 if i == j else 10.0 for j in range(500)]
          for i in range(2)])
-    durasi_rect = _time_rect.monotonic() - mulai_rect
+    durasi_rect = _time_rect.process_time() - mulai_rect
     check("EGM5 matching rectangular 500x2 + 2x500 optimum, "
           "tanpa pad persegi kubik",
           [(i, j) for i, j, _c in pairs_tinggi] == [(0, 0), (1, 1)]
@@ -6100,11 +6107,11 @@ def self_test():
         {"id": f"s{i}", "primary": "K-GEN", "secondary": ["K-TEST"],
          "file": "a.py", "span": (1, 10), "blocker": True}
         for i in range(n_besar)]
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     _ter, dedup_besar = suppress_duplicates(
         pred_besar, gold_besar, {j: j for j in range(n_besar)},
         {}, {}, {("K-GEN", "K-CODE")}, Fraction(1, 2))
-    durasi_besar = _time.monotonic() - mulai
+    durasi_besar = _time.process_time() - mulai
     check("EGM4 lokal 200x200 tepat waktu, induk berbeda semua",
           len(dedup_besar) == n_besar
           and len({d["kept_id"] for d in dedup_besar}) == n_besar
@@ -6968,16 +6975,16 @@ def self_test():
                 "secondary": [], "file": "a.py", "span": (1, 10),
                 "blocker": True} for i in range(400)]
     canon_b1 = {f"K{i}": "K0" for i in range(400)}
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     (_kredit_b1, manfaat_b1, komposisi_b1, _gp_b1,
      _gg_b1) = _kredit_supresi_seri(
         pred_b1, gold_b1, canon_b1, set(), Fraction(1, 2), {},
         _anggaran_global_baru(), kembalikan_manfaat=True,
         ancestors={})
     check("EGM8 B1 kredit faktor label dibebankan: kelas 400 "
-          "ber-63 secondary manfaat nol cepat (<10 detik)",
+          "ber-63 secondary manfaat nol cepat (<10 detik CPU)",
           manfaat_b1 == {} and komposisi_b1 == {}
-          and _time.monotonic() - mulai < 10)
+          and _time.process_time() - mulai < 10)
     # B2 konstruksi opsi supresi + pangkas slot + tabel lokal
     # sebelum pool dulu (200 induk + 200 GEN ber-63 secondary =
     # 14,6 detik): estimasi konstruksi di atas pool global
@@ -7010,7 +7017,7 @@ def self_test():
     # (1000x1000 label disjoint ber-63 secondary = 25 detik):
     # indeks label membuat nol tepi kandidat, selesai orde
     # detik dengan skor benar (semua tak cocok).
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     rep_b3 = score_input({"bundles": [{
         "gold": [{"primary": f"G{i}",
                   "secondary": [f"GS{i}-{k}" for k in range(63)],
@@ -7022,10 +7029,10 @@ def self_test():
                        "file": "a.py", "span": [1, 10]}
                       for i in range(1000)]}]})
     check("EGM8 B3 indeks label: 1000x1000 disjoint 63 label "
-          "nol cocok orde detik (<15 detik)",
+          "nol cocok orde detik (<15 detik CPU)",
           rep_b3["false_blockers_total"] == 1000
           and rep_b3["bundles"][0]["counts"]["matched"] == 0
-          and _time.monotonic() - mulai < 15)
+          and _time.process_time() - mulai < 15)
     # Konstruksi tepi kandidat padat berlabel banyak diestimasi
     # + ditolak pool konstruksi sebelum irisan dibangun.
     try:
@@ -7100,7 +7107,7 @@ def self_test():
                 "file": "a.py", "span": (1, 10),
                 "blocker": True} for _ in range(500)])}
     anggaran_egm9_b1 = _anggaran_global_baru()
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     hasil_egm9_b1 = [
         _relasi_internal_bundle(
             bundle_egm9_b1, {},
@@ -7109,10 +7116,10 @@ def self_test():
         for _ in range(99)]
     check("EGM9 B1 relasi agregat sebelum kandidat: "
           "degradasi habiskan pool, 99x penanda cepat "
-          "(<5 detik)",
+          "(<5 detik CPU)",
           hasil_egm9_b1 == [(1, 1000, 1)] * 99
           and anggaran_egm9_b1["relasi"] == 0
-          and _time.monotonic() - mulai < 5)
+          and _time.process_time() - mulai < 5)
     # Permutasi aman pada pemecah yang sama lewat score_input:
     # urutan bundle ditukar + prediksi dibalik, skor identik
     # (alokasi degradasi urutan digest isi).
@@ -7158,7 +7165,7 @@ def self_test():
                      "span": (1, 10), "blocker": True}]
     anggaran_egm9_m1 = _anggaran_global_baru()
     anggaran_egm9_m1["kredit"] = 2000
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     (_kredit_m1, manfaat_m1, komposisi_m1, _gp_m1,
      _gg_m1) = _kredit_supresi_seri(
         pred_egm9_m1, gold_egm9_m1, {},
@@ -7167,11 +7174,11 @@ def self_test():
         kembalikan_manfaat=True,
         ancestors={f"B{i}": {"A"} for i in range(500)})
     check("EGM9 M1 kredit agregat kerja_label sebelum "
-          "kandidat: manfaat nol cepat (<5 detik), "
+          "kandidat: manfaat nol cepat (<5 detik CPU), "
           "kerja_indeks terbebankan",
           manfaat_m1 == {} and komposisi_m1 == {}
           and anggaran_egm9_m1["kredit"] == 2000 - 1001
-          and _time.monotonic() - mulai < 5)
+          and _time.process_time() - mulai < 5)
     # --- EGM10 B1 irisan matching dibebankan rata-rata label
     # yang ditarik turun filler 1-label (34 bundle 80x80
     # ber-64 label + 920 filler diterima 23,3 detik: rata-rata
@@ -7195,7 +7202,7 @@ def self_test():
                 + [{"primary": f"F{i}", "file": "filler.py",
                     "span": [1, 10]} for i in range(920)])}
 
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     try:
         score_input({"bundles": [bundle_filler_egm10()
                                  for _ in range(4)]})
@@ -7205,8 +7212,8 @@ def self_test():
         checks.append(
             "EGM10 B1 filler 1-label tidak menarik bebangan "
             "irisan matching: 4x(80x80 label64 + 920 filler) "
-            "ditolak pool konstruksi cepat (<10 detik)")
-        assert _time.monotonic() - mulai < 10
+            "ditolak pool konstruksi cepat (<10 detik CPU)")
+        assert _time.process_time() - mulai < 10
     else:
         raise AssertionError(
             "EGM10 B1 filler penarik rata-rata diterima")
@@ -7268,7 +7275,7 @@ def self_test():
     cap_asli_egm11 = globals()["MAX_PER_CODE_ESTIMATE_CHARS"]
     globals()["MAX_PER_CODE_ESTIMATE_CHARS"] = 100000
     try:
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         try:
             score_input({"bundles": [{
                 "gold": [],
@@ -7285,7 +7292,7 @@ def self_test():
             checks.append(
                 "EGM11 B1 code distinct di atas estimasi "
                 "per_code ditolak pra-scoring cepat")
-            assert _time.monotonic() - mulai < 5
+            assert _time.process_time() - mulai < 5
         else:
             raise AssertionError(
                 "EGM11 B1 estimasi per_code diterima")
@@ -7335,13 +7342,13 @@ def self_test():
               "predicted": []}] * 2}),
     ]
     for nama_egm11, data_egm11 in kasus_error_egm11:
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         try:
             score_input(data_egm11)
         except InputError as exc_b2:
             assert len(str(exc_b2)) < 600, \
                 (nama_egm11, len(str(exc_b2)))
-            assert _time.monotonic() - mulai < 5, nama_egm11
+            assert _time.process_time() - mulai < 5, nama_egm11
             checks.append(
                 f"EGM11 B2 pesan error terpotong: {nama_egm11}")
         else:
@@ -7373,7 +7380,7 @@ def self_test():
         bobot_egm11[f"G{i_egm11}"] = (
             Fraction(2, 5) / prima, Fraction(1, 5) / prima)
         closure_egm11.add((f"G{i_egm11}", "IND"))
-    mulai = _time.monotonic()
+    mulai = _time.process_time()
     (_kredit_egm11, manfaat_egm11, _komp_egm11, _gp_egm11,
      _gg_egm11) = _kredit_supresi_seri(
         pred_egm11,
@@ -7389,7 +7396,7 @@ def self_test():
           manfaat_satu_egm11.denominator.bit_length() <= 256
           and abs(float(manfaat_satu_egm11) - harap_egm11)
           < 1e-12
-          and _time.monotonic() - mulai < 5)
+          and _time.process_time() - mulai < 5)
     # Audit jalur Fraction lain: nilai slot assignment
     # (540 slot prima), DP supresi, reward irisan label.
     bobot_slot_egm11 = [Fraction(1, 5) / prima
@@ -7742,6 +7749,8 @@ def self_test():
             p.write_text(teks, encoding="utf-8")
             return str(p)
 
+        # jalankan_cli in-process: main() + StringIO, bukan
+        # subprocess — CPU-nya CPU proses ini.
         def jalankan_cli(argv):
             buf_out, buf_err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(buf_out), \
@@ -7923,13 +7932,13 @@ def self_test():
         banyak = tulis(
             "banyak.json",
             '{"bundles":[[]' + ",[]" * 1200000 + "]}")
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         kode, out, err = jalankan_cli(["score", banyak])
         check("EGM13 B2 1,2 juta [] -> exit 2 token cap "
               "cepat, stdout kosong, stderr kecil",
               kode == 2 and out == "" and len(err) < 600
               and "token struktural" in err
-              and _time.monotonic() - mulai < 10)
+              and _time.process_time() - mulai < 10)
         kurung = tulis("kurung.json", json.dumps({
             "gold": [{"primary": "[[,,{{]]", "file": "a.py",
                       "span": [1, 2]}],
@@ -7986,7 +7995,7 @@ def self_test():
             "objek-besar.json",
             "{" + ",".join(
                 f'"k{i}":0' for i in range(800000)) + "}")
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         kode, out, err = jalankan_cli(
             ["score", objek_besar])
         check("EGM14 B1 objek 800 ribu entri k:v -> "
@@ -7994,7 +8003,7 @@ def self_test():
               "stderr kecil",
               kode == 2 and out == "" and len(err) < 600
               and "entri objek" in err
-              and _time.monotonic() - mulai < 10)
+              and _time.process_time() - mulai < 10)
         # --- EGM14 M1 encode laporan sekali jalan:
         # hasil persis json.dumps compact ensure_ascii +
         # newline, di atas cap tidak menulis apa pun.
@@ -8039,7 +8048,7 @@ def self_test():
              "secondary": [f"Z{i}" for i in range(9)],
              "file": "f.py", "span": [1, 1], "blocker": False}
             for _ in range(1000)]}
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         try:
             score_input({"equivalence_classes": kelas_egm15,
                          "bundles": [bundle_egm15] * 100})
@@ -8049,7 +8058,7 @@ def self_test():
                   "pra-scoring cepat",
                   "estimasi laporan label kanonis"
                   in str(exc_egm15)
-                  and _time.monotonic() - mulai < 5)
+                  and _time.process_time() - mulai < 5)
         else:
             raise AssertionError(
                 "EGM15 amplifikasi wakil diterima")
@@ -8122,7 +8131,7 @@ def self_test():
                   laporan_uji, ensure_ascii=True,
                   separators=(",", ":")) + "\n")
         buf_stream_cap = io.StringIO()
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         try:
             _tulis_laporan_json(
                 {"label": ["K" * 512] * 200000},
@@ -8132,7 +8141,7 @@ def self_test():
             check("EGM15 streaming di atas cap berhenti "
                   "cepat tanpa menulis apa pun",
                   buf_stream_cap.getvalue() == ""
-                  and _time.monotonic() - mulai < 5)
+                  and _time.process_time() - mulai < 5)
         else:
             raise AssertionError(
                 "EGM15 streaming di atas cap diterima")
@@ -8163,13 +8172,13 @@ def self_test():
         # --- EGM15 minor pra-pindai kutip escape: run
         # backslash panjang + kutip ter-escape banyak
         # dihitung kerja C, paritas tetap persis.
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         check("EGM15 pra-pindai run 2 juta backslash + "
               "koma string: token luar persis, cepat",
               _pindai_token_json(
                   b'{"a":"' + b"\\" * 2000000
                   + b'","b":"' + b"," * 2300000 + b'"}') == 2
-              and _time.monotonic() - mulai < 5)
+              and _time.process_time() - mulai < 5)
         check("EGM15 pra-pindai 500 ribu kutip ter-escape "
               "tidak menutup string",
               _pindai_token_json(
@@ -8205,28 +8214,28 @@ def self_test():
                         + [{"primary": f"GOLD{j}", "file": "f.py",
                             "span": [1, 10]}
                            for j in range(340)])}]}
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         rep_egm16 = score_input(input_egm16())
         check("EGM16 B1 660 SPEC+340 GEN manfaat hanya tepi "
               "matching: 660 cocok + 340 ter-suppress cepat "
-              "(<10 detik, dulu 11,97)",
+              "(<10 detik CPU, dulu 11,97)",
               rep_egm16["bundles"][0]["counts"]["matched"] == 660
               and rep_egm16["bundles"][0]["counts"]["deduped"]
               == 340
               and rep_egm16["false_blockers_total"] == 0
-              and _time.monotonic() - mulai < 10)
-        mulai = _time.monotonic()
+              and _time.process_time() - mulai < 10)
+        mulai = _time.process_time()
         rep_egm16_disjoint = score_input(input_egm16(True))
         check("EGM16 B1 gold disjoint nol tepi: manfaat tidak "
-              "dihitung, nol cocok cepat (<5 detik)",
+              "dihitung, nol cocok cepat (<5 detik CPU)",
               rep_egm16_disjoint["bundles"][0]["counts"]
               ["matched"] == 0
-              and _time.monotonic() - mulai < 5)
+              and _time.process_time() - mulai < 5)
         data_egm16 = normalize_input(input_egm16())
         bundle_egm16 = data_egm16["bundles"][0]
         bobot_egm16 = _bobot_label_global(
             data_egm16["bundles"], data_egm16["canon"])
-        mulai = _time.monotonic()
+        mulai = _time.process_time()
         (_k16, manfaat_egm16, _c16, _gp16, _gg16) = \
             _kredit_supresi_seri(
                 bundle_egm16["predicted"], bundle_egm16["gold"],
@@ -8237,10 +8246,10 @@ def self_test():
                 ancestors=data_egm16["precedence_ancestors"])
         check("EGM16 B1 kredit langsung tanpa pasangan_tepi: "
               "660 ribu entri terdegradasi cap ke 660 potensi "
-              "tanpa gate cepat (<5 detik)",
+              "tanpa gate cepat (<5 detik CPU)",
               len(manfaat_egm16) == 660
               and all(g == -1 for _a, g in manfaat_egm16)
-              and _time.monotonic() - mulai < 5)
+              and _time.process_time() - mulai < 5)
         (_k16b, manfaat_egm16b, _c16b, _gp16b, _gg16b) = \
             _kredit_supresi_seri(
                 bundle_egm16["predicted"], bundle_egm16["gold"],
@@ -8317,15 +8326,15 @@ def self_test():
                 ("B2 300 induk x 700 GEN ber-1 secondary "
                  "(210 ribu opsi)",
                  input_egm17(300, 700, ["L0"]))):
-            mulai = _time.monotonic()
+            mulai = _time.process_time()
             try:
                 score_input(masukan_egm17)
             except InputError as exc_egm17:
                 check(f"EGM17 {nama_egm17} ditolak cap memori "
                       f"opsi sebelum konstruksi cepat "
-                      f"(<5 detik)",
+                      f"(<5 detik CPU)",
                       "cap memori opsi" in str(exc_egm17)
-                      and _time.monotonic() - mulai < 5)
+                      and _time.process_time() - mulai < 5)
             else:
                 raise AssertionError(
                     f"EGM17 {nama_egm17} diterima")

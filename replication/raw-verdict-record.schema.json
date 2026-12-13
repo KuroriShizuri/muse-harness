@@ -1,0 +1,129 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "additionalProperties": false,
+ "properties": {
+  "arm": {
+   "type": "string",
+   "pattern": "^(?!(?i:CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|COM[1-9]|LPT[1-9])(\\.|$))[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9_-])?$"
+  },
+  "case_ref": {
+   "pattern": "^[0-9a-f]{16}$",
+   "type": "string"
+  },
+  "judged_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{3}(\\d{3})?)?Z$"
+  },
+  "model": {
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "snapshot": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "snapshot"
+   ],
+   "type": "object"
+  },
+  "packet_sha256": {
+   "pattern": "^[0-9a-f]{64}$",
+   "type": "string"
+  },
+  "parsed": {
+   "additionalProperties": false,
+   "properties": {
+    "blockers": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "kriteria_id": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "locus": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kriteria_id"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "verdict": {
+     "enum": [
+      "VALID",
+      "TIDAK VALID",
+      "TIDAK DAPAT DIPUTUSKAN",
+      "UNCLEAR"
+     ]
+    }
+   },
+   "required": [
+    "verdict",
+    "blockers"
+   ],
+   "type": "object"
+  },
+  "prompt_sha256": {
+   "pattern": "^[0-9a-f]{64}$",
+   "type": "string"
+  },
+  "raw_verdict_path": {
+   "type": "string",
+   "pattern": "^raw/(?!(?i:CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|COM[1-9]|LPT[1-9])(\\.|/))[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9_-])?/[0-9a-f]{16}\\.txt$"
+  },
+  "raw_verdict_sha256": {
+   "pattern": "^[0-9a-f]{64}$",
+   "type": "string"
+  },
+  "run_id": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "schema_version": {
+   "const": "raw-verdict/1"
+  },
+  "seed": {
+   "type": [
+    "integer",
+    "null"
+   ]
+  },
+  "temperature": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "harness_commit": {
+   "type": "string",
+   "minLength": 1
+  }
+ },
+ "required": [
+  "schema_version",
+  "run_id",
+  "arm",
+  "case_ref",
+  "packet_sha256",
+  "prompt_sha256",
+  "model",
+  "seed",
+  "judged_at",
+  "raw_verdict_sha256",
+  "parsed",
+  "harness_commit",
+  "temperature"
+ ],
+ "title": "Raw verdict record (one judge judgment)",
+ "type": "object"
+}

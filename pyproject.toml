@@ -1,0 +1,12 @@
+# Machine-readable runtime metadata only. This repository is used from a
+# single clone (see README quickstart); it is not distributed as an
+# installable package: do not run pip install on this tree (with no
+# [build-system] table, pip would invoke its implicit default backend,
+# which is unsupported here). Version 0.0.0 is a placeholder, not a
+# release identity. The harness is Python standard library only.
+[project]
+name = "muse-harness"
+version = "0.0.0"
+description = "Judge harness for AI agents (single-clone, standard library only)"
+requires-python = ">=3.10"
+dependencies = []

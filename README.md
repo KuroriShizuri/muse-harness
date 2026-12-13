@@ -315,6 +315,12 @@ this clone, and there are no human/production outcome labels yet
   net-state, chaos-drills, appeal-telemetry, recalibration-epoch,
   capture-recapture, domain-shift, and shadow-ppi design notes.
 - `calibration/` — 102 cases + fixtures + README.
+- `replication/` — external replication package design and tooling
+  (raw-verdict record schema, validator/analyzer, synthetic example);
+  see `replication/README.md`. Tooling only: the raw records behind
+  the measured feats above are not published in this format yet.
+- `pyproject.toml` — machine-readable Python requirement
+  (`>=3.10`, no dependencies); not an installable package.
 - `runs/` — run log (`runs.jsonl`) and overrides.
 - `tools/judge-harness-rs/` — Rust port, differentially tested
   against the Python reference.

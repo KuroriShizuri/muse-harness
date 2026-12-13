@@ -1,0 +1,10 @@
+{
+ "shuffle_seed": 0,
+ "algorithm": "synthetic fixture: order listed explicitly, no shuffle applied",
+ "order": [
+  "3f98c056df575811",
+  "52b4bbd8c3fb71b4",
+  "1493a29e25b58442",
+  "63144da821fe63fc"
+ ]
+}
