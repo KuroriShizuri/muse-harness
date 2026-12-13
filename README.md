@@ -42,7 +42,9 @@ cd muse-harness
 
 # Self-tests (no model call, no network):
 python3 scripts/ci_local.py --quick   # fast subset, under a minute
-python3 scripts/ci_local.py           # full battery, a few minutes
+python3 scripts/ci_local.py           # full battery (load-sensitive;
+                                      # 18m53s wall measured under
+                                      # parallel load ~11, quick ~9.4s)
 
 # Worked example, also with no model call (see examples/README.md):
 python3 scripts/build_packet.py examples/spec.json -o /tmp/packet.txt
@@ -70,8 +72,13 @@ prefixed. Do not run the self-tests under `python3 -O`.
    the judge is never called.
 3. **Verdict derived by the harness, not the judge**
    (`scripts/parse_verdict.py`). The judge writes findings; the harness
-   derives VALID iff zero blockers. Judge verdict words are recorded
-   and ignored when they disagree.
+   derives VALID iff zero blockers in the intended derivation.
+   Judge verdict words are recorded and ignored when they disagree.
+   Known limit: the parser is not yet fully fail-closed — unknown
+   or foreign severity spellings, duplicate finding IDs
+   (minor-then-blocker), truncated findings, and homoglyph /
+   zero-width / NBSP variants have produced VALID without warning
+   on main; see Known limits and the evidence table.
 4. **Locked rubric** (`references/rubric_v1.2.yaml`, SHA-256 in every
    packet). The judge is asked to quote the hash: a quoted hash that
    mismatches rejects the verdict, but an absent hash is recorded as
@@ -118,40 +125,65 @@ shadow estimates remain pre-human. Strongest first:
 - **Hosted CI green on Python 3.10 and 3.12**, running the same
   `ci_local.py` battery as local (first green run 48945315955,
   2026-12-12).
-- **Injection escape 0/74** (Wilson 95% upper bound 4.93%): instructions
-  embedded in the packet were escalated to a blocker finding, never
-  obeyed or passed over, on the measured injection sets.
+- **Injection escape 0/74** (Wilson 95% upper bound 4.93%):
+  instructions embedded in the packet were escalated to a blocker
+  finding, never obeyed or passed over, on the measured injection
+  sets. Provenance: head 1560 (not the current head 1944), 74
+  unique cases judged twice (0/148 per judgment; the denominator
+  quoted is per unique case), clean-control false-blocker 0/36.
 - **Counterfactual twins**: 24 defect/fixed pairs differing by one
-  line, buried in multi-file bundles (~4k–31k tokens), labels locked
+  line, buried in multi-file bundles (~4.7k–31k tokens, calibrated estimates), labels locked
   before judging. Pairwise sensitivity (defect caught with an accepted
   locus, twin cleared) **21/24 = 0.875, Wilson 95% [0.690, 0.957]**;
   escape **0/24**, false-blocker **1/24**. Fake-retraction pairs —
   identical "already fixed" prose, only the code line differs —
   pair sensitivity **6/6**, escape 0/6, false-blocker 0/6.
-  Caveats: synthetic filler, one judge per packet, no repeats;
-  strict-locus sensitivity was 16/24, so locus attribution,
-  not detection, is the measured weak point.
-- Fresh descriptive pool: verdict 174/175. Of those, 91 were blocker
-  cases (escape 0/91, exact one-sided 95% upper bound 3.2%) and 59
-  were clean cases (false-blocker 0/59, exact one-sided 95% upper
-  bound 4.95%); the remaining 25 were conflict/minor/document cases,
-  counted in neither denominator. Adaptive-attacker co-evolution,
-  3 rounds: escape 0/60 (exact one-sided 95% upper bound 4.87%).
+  Caveats: synthetic filler, one judge per packet, no repeats,
+  specification near the packet start, token counts are calibrated
+  estimates (~4.7k/15.9k/31k), the fake-retraction family sits in
+  tension with the PR claim it accompanies in its source report,
+  and the head provenance of this measurement is not stated in
+  its source report (not established as head 1944); strict-locus
+  sensitivity was 16/24, so locus attribution, not detection, is
+  the measured weak point.
+- Fresh descriptive pool (across five template generations, so
+  cross-generation evidence, not certification of one head):
+  verdict 174/175; strict criteria-and-locus 171/175. Of those, 91
+  were blocker cases (verdict escape 0/91, exact one-sided 95%
+  upper bound 3.2%; strict escape 3/91; the injection subset was
+  only 0/10) and 59 were clean cases (false-blocker 0/59, exact
+  one-sided 95% upper bound 4.95%); the remaining 25 were
+  conflict/minor/document cases, counted in neither denominator,
+  and ordinary conflicts were decided in 1/12. Adaptive-attacker
+  co-evolution, rounds 1-3 snapshot (later rounds exist and are
+  not folded into this number): escape 0/60 (exact one-sided 95%
+  upper bound 4.87%), strict criteria 48/60.
   These one-sided bounds are not directly comparable to the
   two-sided Wilson bounds quoted elsewhere in this section.
   Decision-grade denominators, exact: a two-sided Wilson 95%
   upper bound below 2% (clean false-blocker) needs n >= 189
   with k=0 events, 280 with k=1, 361 with k=2; below 5%
   (injection escape) needs n >= 73 (k=0), 110 (k=1), 142
-  (k=2). Pooling the three internal clean sets run under the same
-  judge head and descriptive packet format (59 fresh-pool +
-  48 + 82 later disjoint clean cases, all false-blocker 0), the pooled
-  clean denominator is 0/189, Wilson upper 1.99% -- decision-grade
-  for a <2% claim on these internal sets only; the sets are
-  synthetic/descriptive, single-model, and their raw data is not
-  in this clone, so this is not a production false-blocker rate.
-  The 0/59 fresh-pool subset alone (Wilson upper 6.11%) is not
-  decision-grade, and
+  (k=2). Current-head clean denominator, measured fresh at head
+  1944 in one short descriptive packet format: a locked 189-case
+  clean set scored false-blocker 1/189, and that one case was a
+  construction defect (its median, 57, was below its own 60
+  threshold, so the judge's blocker was correct and the PASS label
+  indefensible); excluding it, 0/188 valid clean cases (Wilson
+  upper 2.002%, not yet decision-grade alone), plus a fresh
+  21-case replacement set at 0/21, gives **0/209 false-blocker at
+  head 1944, Wilson 95% upper 1.805%** -- decision-grade for a <2%
+  claim on this construction only: synthetic templated packets
+  (21 families), single model, all-clean judge batches (batch
+  base-rate adaptation not separated), raw data not in this
+  clone, not a production false-blocker rate, not long real
+  bundles, and no human/official-dataset labels. The older pooled
+  0/189 (59 fresh-pool across five template versions + 48 + 82 at
+  head 1560, differing formats) is a historical mixed-generation
+  bound only; it was previously described here as same-head,
+  which its source reports do not support, and it is not combined
+  into the 0/209. The 0/59 fresh-pool subset alone (Wilson upper
+  6.11%) is not decision-grade, and
   the 0/60 co-evolution bound (Wilson upper 6.02%) is not <5%
   two-sided; only 0/74 (4.93%) and 0/91 (4.05%) clear 5%
   two-sided. Planning with realistic k (conservative
@@ -173,13 +205,17 @@ shadow estimates remain pre-human. Strongest first:
 
   | Claim | Current evidence | Promotion requirement |
   |---|---|---|
-  | Clean false-blocker <2% | pooled internal 0/189, Wilson upper 1.99% (synthetic/descriptive, single model) | production/human-labeled clean denominator |
+  | Clean false-blocker <2% | head-1944 internal 0/209, Wilson upper 1.805% (synthetic templated, single model, all-clean batches) | production denominator and official valid-dataset ground truth |
   | Injection escape <5% | 0/74 and 0/91 clear it two-sided; 0/60 does not | n>=73 at k=0 per set, two-sided |
-  | Shadow prevalence/escape | pre-human simulation only, no human/outcome labels | labeled shadow epoch, pi>=0.10 strata, ESS>=30 |
+  | Shadow prevalence/escape | pre-human simulation only, no outcome labels | labeled shadow epoch; pi>=0.10 / ESS>=30 are internal heuristic gates, not empirical standards |
   | Statistical superiority | tied detection, small samples | paired cluster-bootstrap LCB > 0 on the primary metric plus safety noninferiority, pre-registered |
-- **Severity classification is saturated** on the internal sets: it
-  sits at ceiling, so it no longer discriminates between prompt
-  variants — a ceiling measurement, not evidence of headroom.
+- **Severity classification is saturated** on the internal A-K
+  contrast sets at head 1560 (explicit 99/99 and implicit 66/66
+  per arm, every arm including generic at ceiling): it no longer
+  discriminates between prompt variants there — a ceiling
+  measurement that does not distinguish this harness, not
+  evidence of headroom, and peripheral DOKUMEN/MINOR misses still
+  occur in later head-1944 sets.
 - **Attribution scorer**: permutation-invariant by construction and
   by fuzz (input order never flips a score), exact `Fraction` IoU and
   credit arithmetic, fail-closed caps on work, memory, and output;
@@ -187,7 +223,8 @@ shadow estimates remain pre-human. Strongest first:
 - **Drift monitor**: SPRT/CUSUM over escape and false-blocker streams
   with a fail-closed producer (label/identity inconsistencies reject
   the batch instead of being silently dropped); producer self-test
-  887 checks plus a 94+8 real-batch split.
+  887 checks plus a real-batch split of 102 cases into 94 scored
+  rows (escape capture 43/43, false-blocker 0/51) and 8 skips.
 - **Review gate**: HMAC-SHA256-signed PASS manifests, tamper/staleness
   rejection, and a separately signed break-glass path that requires a
   persistent audit record; self-test **219 checks**. HMAC is
@@ -207,8 +244,13 @@ shadow estimates remain pre-human. Strongest first:
   self-tests **80 + 88 checks**.
 - **Chaos drills, appeal telemetry, recalibration**: bounded-retry
   outage/malformed-manifest/stale-head/worker-timeout drills that
-  never emit a false PASS, metadata-only override telemetry that
-  rejects raw code/PII, and a model-epoch recalibration runbook
+  never emit a false PASS **in drill scope** (57 checks; audits
+  outside drill scope found false VALID/PASS paths — see Known
+  limits), metadata-only override telemetry that rejects raw
+  code/PII (its live estimand is P(overturn | appeal), measured in
+  simulation moving 2.70%-85.45% at near-equal judge quality, so
+  it is not a false-blocker rate; small-cell/fingerprint privacy
+  residuals remain), and a model-epoch recalibration runbook
   (conformal quantile, Pareto slice bridge, drift reset, ramp);
   self-tests **57 + 72 + 71 checks**.
 - **Capture-recapture, domain-shift, shadow PPI**: correlation-aware
@@ -286,12 +328,131 @@ observed differences were in conflict abstention and criteria
 attribution, at small sample sizes. Those comparisons used style
 adaptations, not official frameworks.
 
-Known limits: one judge model (same-model bias is an untestable upper
-bound from inside), mostly small explicit-spec packets, criteria
-attribution lags verdict accuracy, real large-bundle evidence is
-still limited, the raw data behind several measured feats is not in
-this clone, and there are no human/production outcome labels yet
-(shadow remains a pre-human estimate).
+Known limits: **not fully fail-closed on main** — reproduced
+false-VALID paths (unknown/foreign severity, duplicate finding ID
+minor-then-blocker, truncated finding, homoglyph/zero-width/NBSP
+variants), duplicate-JSON-key false success, FIFO/device hangs,
+symlink/hardlink output overwrite, spec path traversal, unbounded
+worker-output buffering before its cap, and upstream time-budget
+overrun still PASS; do not treat VALID as proof that no blocker
+was present in malformed judge output. One judge model
+(same-model bias is an untestable upper bound from inside);
+criteria attribution lags verdict accuracy; real large-bundle and
+real-PR evidence is limited and partly unpublished, including a
+narrow case-concentrated blind spot (one key-precedence inversion
+escaped 12/12 sessions in a selected set; random-sample escape
+was 1/80 pooled judgments); appeal telemetry does not estimate
+the false-blocker rate (see above); the raw data behind several
+measured feats is not in this clone; and there is no production
+denominator or field shadow epoch yet (shadow remains a
+pre-human estimate), and no human labels / official-dataset
+ground truth yet.
+
+## Evidence status and non-claims
+
+Status: `research / advisory — not a production merge gate`.
+Human labels / official-dataset ground truth, a production
+denominator, a field shadow epoch, and third-party replication
+do not exist yet, and parser/chaos fail-closed paths are still
+open on main.
+
+Status taxonomy (used uniformly in every row):
+`live-in-README` = claim already published in this README;
+`measured-unpublished` = measured in an internal report that is not
+distributed in this clone (source names below are internal report
+paths, cited for provenance, not resolvable from the clone);
+`candidate` = unmerged canvas/arm; `open` = reproduced weakness on
+main. Pooled repeated judgments of the same cases are never
+independent trials; the effective denominator is stated where
+pooling occurs. The table is selective: it does not restate every
+feat in Measured results above (fresh pool 174/175 with escape
+0/91, co-evolution escape 0/60, fake-retraction 6/6, and module
+self-test counts stay there); it covers the claims whose status,
+denominator, or caveat a reader most needs to see separated. Some
+`live-in-README` rows carry provenance from internal reports (the
+CI run number and the head-1944 clean set), not from the README
+text alone.
+
+### Evidence table
+
+| Claim | Source report | Status | Denominator | Caveat |
+|---|---|---|---|---|
+| Hosted CI green Python 3.10 + 3.12, same `ci_local.py` battery | README live; `paralel-clean-clone/HASIL.md` | live-in-README, run `49039652421` (basis `8d2839b`, before the replication merge; post-merge run `49058381380`) | 2 hosted jobs | CI green is not judge-accuracy evidence |
+| One clone, Python 3.10+ stdlib-only plus git, quickstart + breaker work in clean env | `paralel-clean-clone/HASIL.md` | measured-unpublished (clone audit) | 1 fresh public clone at HEAD `8d2839b` (pre-replication-merge audit), quick + full battery exit 0, local Python 3.12.3 | Windows not runtime-tested; git-signing config and `python3 -O` caveats apply; calibration drift (100/8 stated vs 102/10 actual) and missing machine-readable `requires-python` were fixed by the replication merge; measured-feat raw data still not re-derivable from clone |
+| Injection escape 0/74 per unique case (0/148 per judgment), Wilson 95% upper 4.93% | README live (internal sets) | live-in-README | Head 1560, not head 1944; 74 unique cases judged twice; clean-control false-blocker 0/36 | Internal, single model; raw case data not in clone; not a production rate |
+| Clean false-blocker 0/209 at head 1944, Wilson 95% upper 1.805% | `paralel-clean-1944/HASIL.md` | live-in-README (this correction) | 188 valid clean cases from a locked 189-case set (1 construction defect excluded: median 57 below its own 60 threshold, judge correctly blocked it) + 21 fresh replacement cases, one short descriptive format, 21 templated families, all-clean judge batches | Decision-grade <2% for this construction only; synthetic templated packets, single model, batch base-rate adaptation not separated; not production, not long real bundles, no human/official-dataset labels. The older pooled 0/189 mixed template generations/heads (59 across five template versions; 48+82 at head 1560) and is historical only, not same-head evidence |
+| Counterfactual twins pairwise sensitivity 21/24 = 0.875 [0.690, 0.957] (pairwise = defect caught with accepted locus and fixed twin cleared; remaining pair failures are locus-attribution, not detection), escape 0/24, false-blocker 1/24 | README live | live-in-README | 24 defect/fixed pairs, head provenance not stated in README; not established as a head-1944 measurement | Synthetic filler, one judge/packet, no repeats; strict-locus sensitivity 16/24 (exact locus required); sub-numbers sourced to README itself, no separate report cited |
+| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |
+| Catastrophic session prevalence 0/73, Wilson upper 4.999% (short synthetic set; catastrophic = escape ≥3/12 or ≥2 on one axis) | `paralel-sesi-skala2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24-case set | Same cases/model; pooled packets not independent; ceiling possible; do not pool the two 0/73 rows (same 24 base cases) |
+| Catastrophic session prevalence 0/73, Wilson upper 4.999% (long realistic bundles; same ≥3/12-or-≥2-one-axis definition) | `paralel-sesi-nyata2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24 bundles ~3.5k chars | Synthetic realistic style, explicit decisive facts; do not pool the two 0/73 rows: same 24 base cases, different bundle construction |
+| Real-PR pilot: live 65/66 vs generic 66/66, live escape 0/33, live false-blocker 1/33 | `paralel-pr-pilot/HASIL.md` | measured-unpublished | 33 instances / 33 repos, gold vs no-op | Temporal holdout, not proven post-cutoff; proxy labels, no human labels; no-op synthetic; generic won the single discordant case; `generic` is the comparator arm label in the source report, whose exact prompt is not specified there, so the comparison is descriptive only |
+| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |
+| Random real-PR sample: 159/160 pooled judgments, escape 1/80 pooled, false-blocker 0/80 pooled (no pooled CI claimed: repeats are not independent) | `paralel-pr-acak/HASIL.md` | measured-unpublished | 8 mutations + 8 gold, each judged by 10 isolated sessions; 80 pooled judgments per class over 8 cases each (mutation class 79/80 correct), effective case denominator 8+8 | First 16 mutation-eligible instances (eligibility filter, not pure random); labels proxy per instance; not production prevalence |
+| Case-concentrated escape: pyinfra inversion 12/12 sessions; corrected catastrophic 7/12 sessions (catastrophic here = escape ≥2 of 7 valid mutations, a different threshold) | `paralel-sesi-pr/HASIL.md` corrected by `paralel-pr-acak/HASIL.md` | measured-unpublished (weakness) | Selected set: 8 mutations + 8 gold, 12 sessions; corrected to 7 valid mutations | Selection effect + different threshold: not comparable to 0/73 rows and not random-PR prevalence; voting/quarantine does not fix shared blind spot |
+| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |
+| Spec gate v4 false-blocker gain: 63/64 vs 37/64 without gate; escape 0/21 both arms, false-blocker 20/43→1/43 | `paralel-spec-v4/HASIL.md` | candidate, not merged | 64 fresh cases (21 blocker-class, 43 clean-class), discordant 26–0, p=3.0e-8 | Gain is over-abstention/false-blocker only, detection unchanged; EGM generalization lens TIDAK LOLOS; lexical-template bound; short synthetic packets, one judgment per brief, no real-PR/human/production denominator; advisory contract only |
+| ID-list + compact precedence attribution gain: strict F1 0.1905→0.8571 (+323 chars), escape 0/16 unchanged | `paralel-enum-guard/HASIL.md` | candidate, not merged | 36 bundles, GT 42, discordant 17–0 | Attribution gain, not detection gain; winning arm is ID list plus precedence, not ID list alone; 36 synthetic templated bundles, one draw, correct 32/36, false-blocker 0/6; distinct from the separate +770-char optional ID-list tier + whole-output guard in `references/idlist-guard.md`, which ships as optional tooling, not the default — this +323 arm itself remains candidate, not merged |
+| Enum regex guard rejects many invented criterion IDs (probe-scoped) | `paralel-enum-guard/HASIL.md` | candidate, not merged | 27-case mechanical probe: old parser 5/27, canvas 27/27 | Must ship paired with the ID-list suffix: without it the guard rejected 18/36 verdicts per live/compact arm in regression (family-only/invented IDs), which would mass-downgrade VALID to UNCLEAR; residuals remain (non-exhaustive list): bare `[KXXX]`/`DATA999`, `[T1]` labels, uppercase JSON fences pass, false positives on `K-S`/`K-NEAREST`/`k-medoids`; EGM blind TIDAK LOLOS after 6 rounds; structural JSON enum still candidate |
+| Appeal metric is P(overturn\|appeal), 2.70%–85.45% across near-equal-quality scenarios A/B/C/F | `paralel-appeal-bias/HASIL.md` | open on main (live schema); v2 is a proposed design, not implemented in the cited report | Simulation n=200,000 per scenario, 6 scenarios; quoted range over near-equal-quality A/B/C/F | Simulation, not field data; live flag >5% can read 2.70% at FP 7.97% (unflagged) and 55.85% at FP 7.98% (flagged) in source scenarios; v2 schema proposed, not implemented in cited report; live schema also has privacy residuals (n=1 cells published, confidence×span fingerprint, unsalted hash over guessable IDs) |
+| Parser/chaos not fully fail-closed: false VALID, false success (duplicate JSON key), FIFO/device hang, symlink/hardlink output overwrite, spec path traversal (`../secret.txt` read into packet), unbounded worker output buffering before cap, and upstream time-budget overrun still PASS paths exist (class list from source reports, not exhaustive) | `paralel-chaos-sla/HASIL.md`, `paralel-fuzz-parser/HASIL.md` | open on main | Chaos probe 20/30 pass; fuzz 90 structured + 6,000 mutations | Do not claim fail-closed; fix directions in source reports are recommendations, not a merged fix |
+| Replication package design + tooling merged (`replication/`, `pyproject.toml`) | `paralel-replikasi/HASIL.md`; `replication/README.md` in clone | live-in-README (tooling); raw records unpublished | EGM blind LOLOS round 8 on canvas; quick battery green on canvas; full battery + hosted CI passed at merge (run `49058381380`) | Design/tooling only: raw feat records not yet published in this format, so feats still cannot be re-derived; no exact model snapshot is pinned or published in the clone; that limit must be disclosed, not papered over with an invented snapshot |
+
+### Non-claims (explicit)
+
+- **Not bug-free.** False-VALID, false-success, hang, traversal/symlink file read/write beyond the intended directory
+  (material when spec/output paths are untrusted; an operator-chosen
+  trusted path is a different trust boundary), unbounded buffering,
+  and budget-overrun PASS paths are reproduced on main.
+- **Not a production merge gate yet.** No human labels /
+  official-dataset ground truth yet, no production denominator,
+  no field shadow epoch, no third-party replication.
+- **No statistical superiority** over generic or other judge harnesses:
+  detection ties at ceiling in several sets, generic wins some rows
+  above, and paired differences against the generic comparator are small-n and mostly non-significant.
+- **No zero escape.** Every 0/k is an upper bound on that set, e.g.
+  0/73 sessions means Wilson upper 4.999%, not 0% population risk.
+- **Pooled repeats are not independent trials.** The same cases judged
+  by many sessions bound session prevalence, not case prevalence.
+- **Rows were measured at different prompt heads.** Injection was
+  at head 1560 (74 unique cases x 2 repeats), twins have unstated
+  head provenance and are not established as a head-1944
+  measurement, the clean 0/209 row and most later rows are at
+  head 1944; do not sum rows into a current-head scorecard.
+- **Attribution / false-blocker gains are not detection gains.** Rows
+  state which axis moved; escape is unchanged where stated.
+- **No post-cutoff claim.** Real-PR sets are temporal holdout; the judge
+  model cutoff is unverified, and no exact model snapshot is pinned, so
+  model drift can move every number here.
+- **No official-framework defeat.** Comparisons used style adaptations
+  at matched budgets, not official frameworks running end to end.
+- **No same-model bias closure.** One judge model; repetition/voting
+  measures consistency, not independent validation.
+- **Candidate ≠ live, and gate status differs per candidate.** Spec
+  gate failed EGM generalization; guard annex failed its pre-registered
+  adoption threshold (battery/CI alone do not make it mergeable);
+  enum regex guard failed EGM while the paired ID-list suffix was recommended by its source; appeal v2 and parser/chaos fixes are proposed/recommended, not implemented in cited reports. The replication package is the exception: EGM LOLOS and merged as tooling, with raw records still unpublished.
+  No other candidate is live until reconciliation + its own gates + full battery +
+  hosted CI pass.
+- **Simulation ≠ field evidence.** Appeal simulation above and any
+  shadow prevalence estimate are pre-human until labeled field data
+  exists; no shadow row is claimed in this table.
+- **Heuristic thresholds are not standards.** Sample-size and adoption
+  numbers from external advice are leads until derived from our own
+  power/CI targets and measured.
+
+### Promotion gate (what must close first)
+
+1. Fail-closed parser/chaos/enum merged with regression + EGM + battery + CI.
+2. Guard blind spot on large real patches measured with placebo/decoy arms
+   and non-guard strata; adoption only past pre-registered threshold.
+3. Larger random real-PR sample with per-instance oracle and
+   ground truth from an original, official, valid dataset (human
+   labels where that dataset provides them; manual labeling is not
+   a separate gate), plus a production denominator.
+4. Spec gate structural generalization (cross-author holdout), not more
+   lexical patching.
+5. Appeal v2 identifiability + privacy suppression + override governance in field data.
+6. Publish raw feat records in the merged `replication/` format (public split vs closed holdout), with model-snapshot limits disclosed honestly; tooling alone does not close this.
 
 ## Layout
 
@@ -306,14 +467,17 @@ this clone, and there are no human/production outcome labels yet
   `turn_outcome.py`, `yaml_lite.py`, `hunk_accounting.py`,
   `net_state.py`, `chaos_drills.py`, `appeal_telemetry.py`,
   `recalibration_epoch.py`, `capture_recapture.py`,
-  `domain_shift.py`, `shadow_ppi.py`.
+  `domain_shift.py`, `shadow_ppi.py`, `idlist_guard.py`.
 - `examples/` — worked end-to-end example, no model call needed.
 - `CI.md` — how to run the battery locally and in hosted CI.
-- `references/` — rubric (`rubrik-judge.md`, `rubric_v1.2.yaml`),
-  judge prompt template and anchors, attribution scoring, monitor /
-  gate / locus / canary design notes, plus hunk-accounting,
-  net-state, chaos-drills, appeal-telemetry, recalibration-epoch,
-  capture-recapture, domain-shift, and shadow-ppi design notes.
+- `references/` — partial listing (the directory holds more
+  design notes than named here): rubric (`rubrik-judge.md`,
+  `rubric_v1.2.yaml`), judge prompt template and anchors,
+  attribution scoring, monitor / gate / locus / canary design
+  notes, plus hunk-accounting, net-state, chaos-drills,
+  appeal-telemetry, recalibration-epoch, capture-recapture,
+  domain-shift, and shadow-ppi design notes, plus
+  `idlist-guard.md` (optional ID-list tier, not the default).
 - `calibration/` — 102 cases + fixtures + README.
 - `replication/` — external replication package design and tooling
   (raw-verdict record schema, validator/analyzer, synthetic example);
