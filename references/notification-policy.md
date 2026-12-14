@@ -19,10 +19,10 @@ Bukti (introspeksi 29 Nov 2026):
 1. Notifikasi HANYA dikirim bila ada hasil yang bisa diverifikasi —
    bukan bila ada janji.
 2. Notifikasi "selesai" HANYA bila semua gerbang lolos (preflight,
-   self-test, kalibrasi, EGM, Opus) — bukan bila satu gerbang lolos.
+   self-test, kalibrasi, EGM, judge Muse) — bukan bila satu gerbang lolos.
 3. Notifikasi "hijau" HANYA bila ada log lengkap dengan tree SHA —
    bukan bila hanya ada ringkasan.
-4. Notifikasi "VALID" HANYA bila Opus menulis VALID — bukan bila
+4. Notifikasi "VALID" HANYA bila judge Muse mandiri menulis VALID — bukan bila
    agen mengira VALID.
 5. Notifikasi yang salah (status yang ternyata tidak benar) HARUS
    dikoreksi dengan notifikasi koreksi — bukan dibiarkan.

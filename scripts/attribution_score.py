@@ -7818,6 +7818,9 @@ def self_test():
         kode, _out, _err = jalankan_cli(
             ["score", str(Path(d) / "tidak-ada.json")])
         check("CLI berkas hilang -> exit 2", kode == 2)
+        # Timing di blok ini + FIFO timeout di bawah SENGAJA
+        # wall-clock (monotonic): yang diuji hang anak/I/O, dan
+        # process_time induk tidak menghitung waktu menunggu.
         # --- EGM12 B2 berkas khusus ber-st_size 0: symlink
         # /dev/zero dulu dibaca read_text tanpa batas
         # (MemoryError exit 1), FIFO tanpa penulis hang di

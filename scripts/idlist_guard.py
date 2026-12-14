@@ -25,11 +25,24 @@ self-test menegaskan keduanya identik (pengganti struktural regex
 enum-guard, yang tidak di-merge).
 
 CLI: baca SELURUH stdin (cap 256KiB+1), tulis JSON verdict ke stdout;
-exit 0 bila diterima, 2 bila rejected (fail-closed). --self-test
-menjalankan pemeriksaan internal.
+exit 0 bila format diterima, 2 bila rejected (fail-closed).
+--self-test menjalankan pemeriksaan internal.
+
+K1-3: CLI TIDAK lagi mengeluarkan verdict validasi() mentah —
+keluaran CLI selalu lewat adapter ke_kontrak_live() (P53), jadi
+temuan berlokus fiktif tanpa data gate dibatasi UNCLEAR, bukan
+VALID/TIDAK VALID final. Data gate diberikan lewat
+--data-gate <berkas.json> berisi {"berkas_diff": [...],
+"rentang_hunk": {"berkas": [[awal, akhir], ...]}}; berkas gate
+rusak/hilang/bukan reguler -> UNCLEAR+rejected exit 2. Gate
+dibaca O_NOFOLLOW+fstat dan di-parse JSON ketat
+(safe_io.parse_json_strict: kunci duplikat ditolak). Tanpa
+--data-gate, hanya keluaran tanpa temuan yang bisa VALID.
 """
 import json
+import os
 import re
+import stat as stat_mod
 import sys
 import unicodedata
 from pathlib import Path
@@ -48,9 +61,16 @@ MAX_KONFLIK = 16
 
 # Angka ASCII tanpa nol depan, maks 7 digit (<= 9.999.999 < 10^7).
 _ANGKA = r"(?:0|[1-9][0-9]{0,6})"
+# Berkas: maks 200. Awalan alnum, atau dotfile/dotdir "."+alnum
+# (.github/workflows/ci.yml, .gitignore — lokus PR nyata AACR-p046).
+# "."/".."/"./"/"../"/"...": titik wajib diikuti alnum, jadi traversal
+# mustahil di regex; segmen interior ""/"."/".." tetap ditolak cek
+# segmen di validasi()/ke_kontrak_live() (mis. .github/../x).
+_BERKAS = (r"(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,199}"
+           r"|\.[A-Za-z0-9][A-Za-z0-9._/-]{0,198})")
 _TEMUAN_RE = re.compile(
     r"TEMUAN T([1-9][0-9]?) (K-[A-Z]+(?:-[A-Z]+)?-[0-9]{2}) "
-    r"(PEMBLOKIR|DOKUMEN|MINOR) ([A-Za-z0-9][A-Za-z0-9._/-]{0,199}) "
+    rf"(PEMBLOKIR|DOKUMEN|MINOR) ({_BERKAS}) "
     rf"({_ANGKA}) ({_ANGKA}) \| (\S(?:.*\S)?)")
 _KONFLIK_RE = re.compile(r"KONFLIK \| (\S(?:.*\S)?)")
 _LEGACY_RE = re.compile(
@@ -159,7 +179,10 @@ def validasi(teks, izinkan_catatan=False):
             if (berkas.startswith(("/", "\\")) or "//" in berkas
                     or any(seg in ("", ".", "..")
                            for seg in berkas.split("/"))
-                    or berkas.endswith(("/", "."))):
+                    or berkas.endswith("/")):
+                # Berkas berakhir titik (a., a/b.) sah per grammar EBNF:
+                # segmennya bukan "." (P5 false-reject); segmen "."/
+                # ".." tetap ditolak cek segmen di atas.
                 return tolak("berkas tidak sah")
             a, b = int(awal), int(akhir)
             if not (1 <= a <= b <= 10_000_000):
@@ -271,7 +294,10 @@ def ke_kontrak_live(hasil, berkas_diff=None, rentang_hunk=None):
     P53 atribusi terverifikasi: tiap temuan wajib lokusnya terbukti
     terhadap data gate — berkas termasuk berkas_diff (daftar berkas
     diff dari gate) dan [baris_awal, baris_akhir] beririsan dengan
-    salah satu rentang_hunk[berkas] (rentang sisi base/head).
+    salah satu rentang_hunk[berkas] (rentang baris berubah sisi
+    base/head dari derivasi gate; rentang berujung di atas cap
+    grammar 9.999.999 adalah data gate rusak dan tidak
+    membuktikan apa pun).
     Temuan yang tidak terbukti (termasuk bila data gate tidak
     diberikan sama sekali) ditandai unverified dan verdict dibatasi
     ke UNCLEAR: format ketat bukan atribusi terverifikasi (I4/I5),
@@ -299,10 +325,9 @@ def ke_kontrak_live(hasil, berkas_diff=None, rentang_hunk=None):
             and isinstance(t.get("severity"), str)
             and t["severity"] in _SEVERITY_KE_LIVE
             and isinstance(t.get("berkas"), str)
-            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}",
-                             t["berkas"]) is not None
+            and re.fullmatch(_BERKAS, t["berkas"]) is not None
             and not _teks_buruk(t["berkas"])
-            and not t["berkas"].endswith(("/", "."))
+            and not t["berkas"].endswith("/")
             and not t["berkas"].startswith(("/", "\\"))
             and "//" not in t["berkas"]
             and all(seg not in ("", ".", "..")
@@ -362,7 +387,10 @@ def ke_kontrak_live(hasil, berkas_diff=None, rentang_hunk=None):
                     and not isinstance(r[0], bool)
                     and isinstance(r[1], int)
                     and not isinstance(r[1], bool)
-                    and 1 <= r[0] <= r[1]
+                    # Cap sanity rentang gate (P11 C1): ujung di atas
+                    # cap grammar angka lokus = data gate rusak,
+                    # rentang itu tidak membuktikan apa pun.
+                    and 1 <= r[0] <= r[1] <= 9_999_999
                     and r[0] <= t["baris_akhir"]
                     and t["baris_awal"] <= r[1]
                     for r in rentang_hunk[t["berkas"]]))
@@ -464,7 +492,35 @@ def self_test():
         "TEMUAN NIHIL\nKONFLIK | 70 vs 80\nSELESAI"))["verdict"] == "UNCLEAR"
     assert ke_kontrak_live(validasi(BERSIH))["verdict"] == "VALID"
     assert ke_kontrak_live(validasi("prosa"))["rejected"]
+    # Cap sanity rentang gate (P11 C1/P16): ujung > 9.999.999 tidak
+    # membuktikan; batas cap inklusif tetap membuktikan.
+    assert ke_kontrak_live(
+        validasi(OK), berkas_diff={"F01"},
+        rentang_hunk={"F01": [(1, 999_999_999)]})["verdict"] == "UNCLEAR"
+    assert ke_kontrak_live(
+        validasi(OK), berkas_diff={"F01"},
+        rentang_hunk={"F01": [(1, 10_000_000)]})["verdict"] == "UNCLEAR"
+    assert ke_kontrak_live(
+        validasi(OK), berkas_diff={"F01"},
+        rentang_hunk={"F01": [(1, 9_999_999)]})["verdict"] == "TIDAK VALID"
     assert validasi(OK.replace("F01", "a/./b.py"))["rejected"]
+    # Dotfile/dotdir awalan (T5d, union P17 di atas gate K1d): sah +
+    # terbukti lokusnya; traversal tetap ditolak di semua bentuk.
+    _dot = OK.replace("F01", ".github/workflows/ci.yml")
+    assert validasi(_dot)["verdict"] == "TIDAK VALID"
+    assert ke_kontrak_live(
+        validasi(_dot), berkas_diff={".github/workflows/ci.yml"},
+        rentang_hunk={".github/workflows/ci.yml": [(1, 10)]}
+        )["verdict"] == "TIDAK VALID"
+    assert validasi(OK.replace("F01", ".gitignore"))["verdict"] == \
+        "TIDAK VALID"
+    assert validasi(OK.replace("F01", "." + "a" * 199))["verdict"] == \
+        "TIDAK VALID"  # tepat 200
+    for _buruk in ("../x", "./x", "..", ".", ".../x", "..x/y",
+                   ".github/../x", ".github/./x", ".github//x",
+                   "/.github/x", ".github/", ".github/.",
+                   "." + "a" * 200):  # 201 > cap
+        assert validasi(OK.replace("F01", _buruk))["rejected"], _buruk
     assert validasi(
         "TEMUAN T1 K-DATA-01 PEMBLOKIR F01 3 5 | sebab satu\n"
         "TEMUAN T2 K-DATA-01 PEMBLOKIR F01 3 5 | sebab dua\n"
@@ -479,7 +535,142 @@ def self_test():
                     )["rejected"]
     assert validasi("CATATAN:\nberpikir\n" + BERSIH,
                     izinkan_catatan=True)["rejected"]
-    print("self-test idlist_guard hijau:", 4 + len(buruk) + 6 + 15, "kasus")
+    # K1-3: CLI wajib lewat adapter P53 — lokus fiktif tanpa data
+    # gate tidak boleh keluar sebagai VALID/TIDAK VALID final.
+    import subprocess
+    import tempfile
+    def _cli(teks, *args):
+        p = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), *args],
+            input=teks.encode(), capture_output=True, timeout=60)
+        return p.returncode, json.loads(p.stdout)
+    _minor = ("TEMUAN T1 K-CODE-01 MINOR fiktif.py 1 1 | x\n"
+              "KONFLIK NIHIL\nSELESAI")
+    _pemblokir = _minor.replace("K-CODE-01 MINOR", "K-SEC-01 PEMBLOKIR")
+    assert _cli(_minor)[1]["verdict"] == "UNCLEAR"
+    assert _cli(_pemblokir)[1]["verdict"] == "UNCLEAR"
+    _rc, _h = _cli(BERSIH)
+    assert _rc == 0 and _h["verdict"] == "VALID"
+    with tempfile.TemporaryDirectory() as _td:
+        _gate = Path(_td) / "gate.json"
+        _gate.write_text(json.dumps(
+            {"berkas_diff": ["fiktif.py"],
+             "rentang_hunk": {"fiktif.py": [[1, 1]]}}),
+            encoding="utf-8")
+        assert _cli(_minor, "--data-gate",
+                    str(_gate))[1]["verdict"] == "VALID"
+        assert _cli(_pemblokir, "--data-gate",
+                    str(_gate))[1]["verdict"] == "TIDAK VALID"
+        _gate.write_text("{rusak", encoding="utf-8")
+        _rc, _h = _cli(_pemblokir, "--data-gate", str(_gate))
+        assert _rc == 2 and _h["verdict"] == "UNCLEAR" \
+            and _h["rejected"] is True
+        # K1c catatan rendah: gate JSON ketat + O_NOFOLLOW.
+        _gate.write_text(
+            '{"berkas_diff": [], "berkas_diff": ["fiktif.py"],'
+            ' "rentang_hunk": {"fiktif.py": [[1, 1]]}}',
+            encoding="utf-8")
+        _rc, _h = _cli(_minor, "--data-gate", str(_gate))
+        assert _rc == 2 and _h["verdict"] == "UNCLEAR" \
+            and _h["rejected"] is True
+        _gate.write_text(
+            '{"berkas_diff": ["fiktif.py"], "rentang_hunk":'
+            ' {"fiktif.py": [[NaN, 1]]}}', encoding="utf-8")
+        _rc, _h = _cli(_minor, "--data-gate", str(_gate))
+        assert _rc == 2 and _h["rejected"] is True
+        _gate.write_text(json.dumps(
+            {"berkas_diff": ["fiktif.py"],
+             "rentang_hunk": {"fiktif.py": [[1, 1]]}}),
+            encoding="utf-8")
+        _link = Path(_td) / "gate-link.json"
+        os.symlink(_gate, _link)
+        _rc, _h = _cli(_minor, "--data-gate", str(_link))
+        assert _rc == 2 and _h["rejected"] is True
+        _fifo = Path(_td) / "gate-fifo.json"
+        os.mkfifo(_fifo)
+        _rc, _h = _cli(_minor, "--data-gate", str(_fifo))
+        assert _rc == 2 and _h["rejected"] is True
+    print("self-test idlist_guard hijau:", 4 + len(buruk) + 6 + 18 + 6 + 4 + 16,
+          "kasus")
+
+
+def _muat_data_gate(jalur):
+    """Muat --data-gate JSON fail-closed -> (berkas_diff,
+    rentang_hunk). ValueError bila hilang/symlink/bukan reguler/
+    melebihi cap/bukan JSON/skema salah — CLI tidak boleh jatuh
+    kembali ke verdict tanpa atribusi karena gate rusak.
+    K1c catatan rendah: buka O_NOFOLLOW|O_NONBLOCK + fstat pada
+    fd yang sama (lstat->open lama punya lomba tukar symlink;
+    O_NONBLOCK supaya FIFO ditolak fstat, bukan menggantung),
+    dan parse lewat safe_io.parse_json_strict (kunci duplikat —
+    termasuk escape ekuivalen — BOM, konstanta NaN/Infinity,
+    integer >19 digit, nesting dalam ditolak, sama seperti
+    modul lain; json.loads lama menerima kunci duplikat
+    last-wins)."""
+    fd = os.open(jalur, os.O_RDONLY | os.O_NOFOLLOW
+                 | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if not stat_mod.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            raise ValueError("data gate bukan berkas reguler tunggal")
+        if st.st_size > MAX_BYTES:
+            raise ValueError("data gate melebihi cap 256KiB")
+        potongan = []
+        sisa = MAX_BYTES + 1
+        while sisa > 0:
+            blok = os.read(fd, sisa)
+            if not blok:
+                break
+            potongan.append(blok)
+            sisa -= len(blok)
+        mentah = b"".join(potongan)
+    finally:
+        os.close(fd)
+    if len(mentah) > MAX_BYTES:
+        raise ValueError("data gate melebihi cap 256KiB")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    # Impor tidak boleh menulis __pycache__ ke pohon yang sedang
+    # diverifikasi (pola preflight_agent).
+    sys.dont_write_bytecode = True
+    try:
+        from safe_io import SafeIOError, parse_json_strict
+    except ImportError as exc:
+        raise ValueError(f"safe_io tidak terimpor: {exc}") from exc
+    try:
+        data = parse_json_strict(mentah, MAX_BYTES, "data gate")
+    except SafeIOError as exc:
+        raise ValueError(str(exc)) from exc
+    if not isinstance(data, dict) or \
+            set(data) - {"berkas_diff", "rentang_hunk"}:
+        raise ValueError("data gate harus objek "
+                         "{berkas_diff, rentang_hunk}")
+    berkas_diff = data.get("berkas_diff")
+    rentang_hunk = data.get("rentang_hunk")
+    if berkas_diff is not None and (
+            not isinstance(berkas_diff, list)
+            or len(berkas_diff) > 4096
+            or any(not isinstance(b, str) or not b
+                   or len(b) > 200 or _teks_buruk(b)
+                   for b in berkas_diff)):
+        raise ValueError("berkas_diff harus daftar nama berkas")
+    if rentang_hunk is not None:
+        if not isinstance(rentang_hunk, dict) \
+                or len(rentang_hunk) > 4096:
+            raise ValueError("rentang_hunk harus objek berkas->rentang")
+        for berkas, rentang in rentang_hunk.items():
+            if not isinstance(berkas, str) or not berkas \
+                    or len(berkas) > 200 or _teks_buruk(berkas) \
+                    or not isinstance(rentang, list) \
+                    or len(rentang) > 4096 \
+                    or any(not isinstance(r, list) or len(r) != 2
+                           or any(not isinstance(x, int)
+                                  or isinstance(x, bool)
+                                  or not 1 <= x <= 9_999_999
+                                  for x in r)
+                           or r[0] > r[1] for r in rentang):
+                raise ValueError(
+                    "rentang_hunk harus {berkas: [[awal, akhir]]}")
+    return berkas_diff, rentang_hunk
 
 
 def main(argv=None):
@@ -487,19 +678,40 @@ def main(argv=None):
     if argv == ["--self-test"]:
         self_test()
         return 0
-    if argv:
-        print("penggunaan: idlist_guard.py [--self-test] < keluaran.txt",
+    gate_jalur = None
+    if len(argv) == 2 and argv[0] == "--data-gate":
+        gate_jalur = argv[1]
+    elif argv:
+        print("penggunaan: idlist_guard.py [--self-test] "
+              "[--data-gate gate.json] < keluaran.txt",
               file=sys.stderr)
         return 2
+    berkas_diff = rentang_hunk = None
+    if gate_jalur is not None:
+        try:
+            berkas_diff, rentang_hunk = _muat_data_gate(gate_jalur)
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            hasil = {"verdict": "UNCLEAR", "rejected": True,
+                     "violations": [f"data gate tidak sah: {exc}"],
+                     "temuan": [], "findings": [], "konflik": []}
+            print(json.dumps(hasil, ensure_ascii=False,
+                             allow_nan=False))
+            return 2
     mentah = sys.stdin.buffer.read(MAX_BYTES + 1)
     try:
         teks = mentah.decode("utf-8")
     except UnicodeDecodeError:
-        hasil = {"verdict": "UNCLEAR", "rejected": True,
-                 "violations": ["keluaran bukan UTF-8 sah"],
-                 "temuan": [], "konflik": []}
+        mentah_hasil = {"verdict": "UNCLEAR", "rejected": True,
+                        "violations": ["keluaran bukan UTF-8 sah"],
+                        "temuan": [], "konflik": []}
     else:
-        hasil = validasi(teks)
+        mentah_hasil = validasi(teks)
+    # K1-3: verdict CLI selalu verdict adapter P53, bukan
+    # validasi() mentah. temuan mentah tetap disertakan untuk
+    # pemanggil lama; findings = bentuk kontrak live.
+    hasil = ke_kontrak_live(mentah_hasil, berkas_diff=berkas_diff,
+                            rentang_hunk=rentang_hunk)
+    hasil["temuan"] = mentah_hasil.get("temuan", [])
     print(json.dumps(hasil, ensure_ascii=False, allow_nan=False))
     return 2 if hasil["rejected"] else 0
 

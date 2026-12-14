@@ -1,0 +1,67 @@
+(* JUDGE-OUT/1 — grammar beku T1. Python (scripts/judge_out.py) dan
+   cermin Rust wajib dibangun dari grammar + vektor yang sama
+   (references/judge-out-vectors.json). Di dalam blok: ASCII persis,
+   tanpa normalisasi. *)
+
+output        = [ catatan ], header, temuan-blok, konflik-blok,
+                putusan, "SELESAI" ;
+catatan       = "CATATAN:", { catatan-baris }, "AKHIR CATATAN" ;
+                (* maks 64 baris / 8000 codepoint isi gabungan
+                   (newline antarbaris ikut, tepat 8000 sah); veto
+                   kata VALID berlaku di dalamnya; tidak pernah
+                   menaikkan verdict *)
+header        = "JUDGE-OUT/1 PAKET ", sha12, " RUN ", nonce ;
+sha12         = 12 * hex-kecil ;
+nonce         = 16 * hex-kecil ;
+hex-kecil     = "0".."9" | "a".."f" ;
+
+temuan-blok   = "TEMUAN NIHIL" | 1..64 * temuan ;
+temuan        = "TEMUAN T", nomor, " ", kriteria, " ", severity, " ",
+                berkas, " ", angka, " ", angka, " | ", ringkasan ;
+nomor         = digit-bukan-nol, [ digit ] ;   (* berurutan dari T1 *)
+kriteria      = "K-CODE-01" | "K-TEST-01" | "K-TEST-02" | "K-TEST-03"
+              | "K-DATA-01" | "K-DATA-02" | "K-DOC-01" | "K-DOC-02"
+              | "K-SEC-01" | "K-SEC-02" | "K-TRACE-01" | "K-REPRO-01"
+              | "K-LIMIT-01" | "K-CONF-01" | "K-DIFF-01" | "K-GOLD-01"
+              | "K-AGG-01" | "K-SCOPE-01" ;
+severity      = "PEMBLOKIR" | "DOKUMEN" | "MINOR" ;
+berkas        = ( alnum | ".", alnum ),
+                { alnum | "." | "_" | "/" | "-" } ;
+                (* maks 200; dotfile/dotdir awalan sah
+                   (.github/workflows/ci.yml, .gitignore) karena titik
+                   wajib diikuti alnum; "."/".."/"./"/"../" mustahil;
+                   tanpa segmen kosong/"."/".."; bukan absolut;
+                   berakhir titik sah (a., a/b., .github/ci.) selama
+                   segmennya bukan "."/".." *)
+angka         = "0" | digit-bukan-nol, { digit } ;  (* maks 7 digit,
+                1 <= awal <= akhir <= 9.999.999 *)
+ringkasan     = teks-ascii-rapi ;  (* 1..300, tanpa spasi ganda/tepi *)
+
+konflik-blok  = "KONFLIK NIHIL" | 1..16 * konflik ;
+konflik       = "KONFLIK | ", ringkasan ;
+
+putusan       = "PUTUSAN: VALID" | "PUTUSAN: TIDAK VALID"
+              | "PUTUSAN: UNCLEAR" ;
+                (* cek konsistensi: wajib sama dengan turunan kode —
+                   PEMBLOKIR -> TIDAK VALID; konflik -> UNCLEAR;
+                   selain itu VALID *)
+
+(* Aturan di luar grammar: tepat satu blok di akhir output; baris
+   kosong hanya boleh di tepi terluar output; tidak ada teks sesudah
+   SELESAI; header wajib cocok sha12+nonce gate; temuan duplikat
+   persis dan konflik duplikat persis ditolak; penyimpangan apa pun
+   = UNCLEAR+rejected.
+   Charset: ringkasan ASCII tercetak 33..126 + spasi tunggal antar
+   kata; catatan-baris bebas Unicode maks 64 baris/8000 codepoint
+   isi gabungan (tepat 8000 sah).
+   Skeleton veto (wajib identik Python/Rust): NFKD penuh, buang
+   combining dan kategori Cf/Co/Cn/Cs/Mn/Me (Mc ccc=0 bukan
+   alfanumerik -> spasi; Hangul jamo Lo identitas, suku kata Hangul
+   terdekomposisi ke jamo), homoglyph tabel judge_out.py -> ASCII,
+   alfanumerik Python -> huruf besar Python, selain itu -> spasi;
+   dua varian kontrol Cc (jadi spasi dan dihapus); veto bila token
+   VALID atau gabungan jendela token berurutan persis VALID.
+   Versi Unicode dipin 15.0.0 (unicodedata Python): tabel Rust
+   digenerate dari unicodedata oleh
+   tools/judge-harness-rs/gen_skeleton_table.py; naik versi Unicode
+   wajib regenerasi tabel + sapuan paritas ulang sebelum merge. *)

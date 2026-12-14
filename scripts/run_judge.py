@@ -10,15 +10,15 @@ menempel sendiri):
 Penggunaan:
   # Langkah 1 — preflight + bangun paket, lalu tunggu verdict:
   python3 run_judge.py spec.json --preflight preflight.json \\
-      --backend kiro-web --model "Opus 5.5" --project JLPT-Skills \\
+      --backend muse-subagent --model "Muse" --project JLPT-Skills \\
       --version v2.0.1 --packet-out paket.txt
   # -> exit 3 (MENUNGGU VERDICT): mencetak instruksi penempelan
   #    (jalur paket, jumlah karakter, sha256), lalu berhenti.
-  # Tempel paket apa adanya ke composer Kiro web (satu pesan), simpan
+  # Berikan paket apa adanya ke subagent Muse segar (satu pesan), simpan
   # teks verdict judge ke verdict.txt, lalu:
   # Langkah 2 — parse + catat:
   python3 run_judge.py spec.json --preflight preflight.json \\
-      --backend kiro-web --model "Opus 5.5" --project JLPT-Skills \\
+      --backend muse-subagent --model "Muse" --project JLPT-Skills \\
       --version v2.0.1 --packet-out paket.txt --verdict-file verdict.txt \\
       --cost 1.46
   # -> exit 0 VALID / 1 TIDAK VALID / 2 UNCLEAR.
@@ -26,9 +26,11 @@ Penggunaan:
   # pakai untuk run uji agar log kanvas tidak tercemar.
 
 Backend:
-  kiro-web        paket ditempel manusia ke Kiro web (runner hanya mencetak
-                  instruksi + menunggu berkas verdict).
-  manual          sama seperti kiro-web, tetapi backend dicatat "manual".
+  muse-subagent   default mandiri: subagent Muse segar menilai paket
+                  (runner hanya mencetak instruksi + menunggu berkas
+                  verdict; tanpa AI eksternal).
+  manual          sama seperti muse-subagent, backend dicatat "manual".
+  kiro-web        historis/opsional, bukan default.
 
 Preflight:
   --preflight WAJIB di mode release (default). Bila --preflight tidak
@@ -187,6 +189,7 @@ pesan penolakannya menyebut kedua sha256 — kecuali dijalankan dengan
 baik UNCLEAR. Bila isinya sama, dipakai apa adanya.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -201,8 +204,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import build_packet  # noqa: E402
+import hunk_accounting  # noqa: E402
+import judge_out  # noqa: E402
 import parse_verdict  # noqa: E402
 import preflight  # noqa: E402
+import safe_io  # noqa: E402
 import yaml_lite  # noqa: E402
 try:
     import konoha_usage  # noqa: E402
@@ -396,6 +402,331 @@ def parse_one(verdict_text, packet_text, rubric_hash, criteria_ids):
     return parse_verdict.parse_verdict(
         verdict_text, packet_text=packet_text,
         rubric_hash=rubric_hash, criteria_ids=criteria_ids)
+
+
+# --- Wiring parser kanonis JUDGE-OUT/1 T1-T3 (keputusan Opus) ---
+# Opt-in --kanonis: gate menerbitkan nonce per run di sidecar samping
+# paket, mencetak template placeholder tak terparse + nilai header,
+# memberi tepat satu retry format deterministik, lalu menerapkan mode
+# konjungsi T3 per run (VALID hanya parser lama DAN kanonis VALID;
+# kanonis TIDAK VALID sah menang; selain itu UNCLEAR). Grammar tidak
+# diubah di sini; seluruh aturan format milik judge_out/idlist_guard.
+# Lokus PEMBLOKIR kanonis hanya terbukti (P53) terhadap diff gate:
+# --kanonis-diff <berkas> adalah unified diff yang diberikan operator
+# di luar paket (bukan teks judge/paket, yang bisa memalsukan header
+# diff untuk mengesahkan lokus fiktif). Tanpa --kanonis-diff perilaku
+# lama dipertahankan persis: pemblokir kanonis -> UNCLEAR.
+# Pin diff (N2c): nonce yang diterbitkan bersama --kanonis-diff
+# menyimpan sha256 isi diff di sidecar (field opsional
+# "diff_sha256" — absen pada sidecar lama/tanpa diff, wajib cocok
+# persis bila diff dipakai). Tahap verdict dengan diff berbeda,
+# tanpa diff padahal pin ada, atau diff yang belum dipin saat nonce
+# terbit -> UNCLEAR eksplisit (bukan VALID, bukan TIDAK VALID):
+# diff yang ditukar sesudah nonce terbit tidak boleh membuktikan
+# lokus fiktif, dan verdict bersih tidak boleh VALID di atas diff
+# yang bukan diff terpin. --kanonis-diff "" / berkas kosong adalah
+# galat konfigurasi keras sebelum nonce terbit, bukan UNCLEAR diam.
+# Race add-pin (INT1c, blocker D9 EGM INT1b): cek pin tahap verdict
+# membaca snapshot sidecar di luar lock, sedangkan tahap menunggu
+# konkuren bisa mem-pin diff (pemulihan belum-dipin, nonce sama)
+# sesudah snapshot itu. Klaim retry/final karena itu membandingkan
+# ulang diff_sha256 kini vs snapshot DI DALAM lock: pin yang
+# bertambah/berubah sejak snapshot menggagalkan klaim (jalur
+# menunggu segar, nonce+anggaran retry tidak terkonsumsi), dan
+# verdict berikutnya membaca pin lalu berakhir UNCLEAR "hilang"
+# bila diff terpin tidak diberikan. Tanpa perbandingan itu verdict
+# bersih tanpa diff bisa VALID final di atas pin yang baru masuk.
+def _kanonis_sidecar(packet_out):
+    return Path(f"{packet_out}.kanonis.json")
+
+
+# Sidecar sah < 400 byte; cap longgar untuk field selesai/pin saja.
+_KANONIS_CAP = 4096
+_KANONIS_KUNCI = {"paket_sha12", "nonces", "percobaan", "selesai",
+                  "diff_sha256"}
+
+
+@contextlib.contextmanager
+def _kunci_kanonis(packet_out):
+    """Lock eksklusif antar-proses untuk baca-ubah-tulis sidecar.
+
+    Tanpa mekanisme lock (fcntl/msvcrt) operasi DITOLAK fail-closed,
+    pola sama dengan drift_producer._kunci_fd. Berkas lock dibuka
+    O_NOFOLLOW bila tersedia: symlink lock tidak diikuti.
+    """
+    p = Path(f"{packet_out}.kanonis.lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(p, flags, 0o600)
+    except OSError as e:
+        raise ValueError(
+            f"sidecar kanonis: berkas lock tidak bisa dibuka ({p}): {e}")
+    try:
+        try:
+            import fcntl
+        except ImportError:
+            fcntl = None
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            try:
+                import msvcrt
+            except ImportError:
+                raise ValueError(
+                    "sidecar kanonis: tidak ada mekanisme lock berkas "
+                    "(fcntl/msvcrt) — ditolak fail-closed")
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        yield
+    except OSError as e:
+        raise ValueError(f"sidecar kanonis: lock gagal ({p}): {e}")
+    finally:
+        os.close(fd)
+
+
+def _tulis_kanonis(packet_out, data):
+    """Tulis sidecar atomik via safe_io (temp+replace, symlink/
+    hardlink target ditolak, pembaca tidak melihat tulisan robek)."""
+    p = _kanonis_sidecar(packet_out)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    safe_io.write_regular_text(
+        str(p), json.dumps(data, ensure_ascii=False) + "\n",
+        label="sidecar kanonis")
+
+
+def _muat_kanonis(packet_out, packet_sha):
+    """Sidecar nonce sah untuk paket ini, atau None (fail-closed).
+
+    Skema persis yang diterbitkan gate: kunci hanya
+    paket_sha12/nonces/percobaan[/selesai][/diff_sha256], nonces
+    tepat 1 atau 3 dan SEMUA BERBEDA (duplikat antar-run membuat
+    satu blok VALID bisa disalin ke semua run N=3), percobaan int
+    0/1 (bool ditolak), selesai bool bila ada, diff_sha256 (pin
+    diff gate N2c) 64-hex huruf kecil bila ada — pin rusak/field
+    asing membuat sidecar tidak sah (fail-closed, nonce segar).
+    Baca via safe_io ber-cap: symlink/hardlink/FIFO dan kunci
+    JSON duplikat ditolak.
+    """
+    try:
+        mentah = safe_io.read_regular_bytes(
+            str(_kanonis_sidecar(packet_out)), _KANONIS_CAP,
+            label="sidecar kanonis")
+        data = safe_io.parse_json_object_strict(
+            mentah, _KANONIS_CAP, label="sidecar kanonis")
+    except (OSError, ValueError):
+        return None
+    nonces = data.get("nonces")
+    if set(data) - _KANONIS_KUNCI \
+            or data.get("paket_sha12") != packet_sha[:12] \
+            or not isinstance(nonces, list) \
+            or len(nonces) not in (1, 3) \
+            or any(not isinstance(x, str)
+                   or re.fullmatch(r"[0-9a-f]{16}", x) is None
+                   for x in nonces) \
+            or len(set(nonces)) != len(nonces) \
+            or type(data.get("percobaan")) is not int \
+            or data["percobaan"] not in (0, 1) \
+            or ("selesai" in data
+                and not isinstance(data["selesai"], bool)) \
+            or ("diff_sha256" in data
+                and (not isinstance(data["diff_sha256"], str)
+                     or re.fullmatch(r"[0-9a-f]{64}",
+                                     data["diff_sha256"]) is None)):
+        return None
+    hasil = {"paket_sha12": data["paket_sha12"], "nonces": list(nonces),
+             "percobaan": data["percobaan"]}
+    if data.get("selesai"):
+        hasil["selesai"] = True
+    if "diff_sha256" in data:
+        hasil["diff_sha256"] = data["diff_sha256"]
+    return hasil
+
+
+def _terbitkan_kanonis(packet_out, packet_sha, n, diff_sha256=None):
+    """Terbitkan (atau pakai ulang yang masih sah) nonce per run.
+
+    Sidecar lama untuk paket yang sama, belum selesai, dan tepat n
+    nonce dipakai ulang supaya verdict yang sudah ditulis judge
+    tidak batal oleh pemanggilan ulang tahap menunggu. Selain itu
+    nonce BARU diterbitkan: paket berbeda, sidecar sudah dikonsumsi
+    keputusan final (selesai — ronde berikut tidak boleh memakai
+    ulang nonce/verdict lama), atau n berubah. Perubahan n untuk
+    paket yang sama TIDAK me-reset anggaran retry (percobaan
+    dipertahankan); reset hanya untuk paket/ronde baru. Seluruh
+    baca-ubah-tulis di bawah lock: penerbit konkuren sepakat pada
+    satu set nonce, bukan saling menimpa. diff_sha256 mem-pin diff
+    gate ke sidecar (N2c di atas lock/skema N1): dalam ronde yang
+    sama (belum selesai, termasuk n berubah) pin lama tidak pernah
+    ditimpa/dihapus tahap menunggu berikutnya (diff berbeda hanya
+    diperingatkan; pin lama berlaku di tahap verdict), sidecar
+    belum ber-pin mendapat pin dari diff yang kini diberikan
+    (pemulihan belum-dipin, nonce tetap). Ronde baru sesudah
+    selesai mem-pin diff penerbitan ini, bukan pin ronde lama.
+    """
+    if type(n) is not int or n not in (1, 3):
+        raise ValueError(f"kanonis: n harus 1 atau 3, bukan {n!r}")
+    with _kunci_kanonis(packet_out):
+        lama = _muat_kanonis(packet_out, packet_sha)
+        pin_lama = lama.get("diff_sha256") if lama is not None \
+            and not lama.get("selesai") else None
+        if diff_sha256 and pin_lama and diff_sha256 != pin_lama:
+            print("PERINGATAN pin diff kanonis: --kanonis-diff tahap "
+                  f"ini sha256 {diff_sha256} berbeda dari pin "
+                  f"sidecar {pin_lama}; pin lama tetap berlaku dan "
+                  "tahap verdict wajib memakai diff terpin yang "
+                  "sama persis.")
+        if lama is not None and not lama.get("selesai") \
+                and len(lama["nonces"]) == n:
+            if diff_sha256 and not pin_lama:
+                lama["diff_sha256"] = diff_sha256
+                _tulis_kanonis(packet_out, lama)
+            return lama
+        percobaan = lama["percobaan"] if lama is not None \
+            and not lama.get("selesai") else 0
+        nonces = []
+        while len(nonces) < n:
+            calon = judge_out.buat_nonce()
+            if calon not in nonces:
+                nonces.append(calon)
+        data = {"paket_sha12": packet_sha[:12], "nonces": nonces,
+                "percobaan": percobaan}
+        pin = pin_lama or diff_sha256
+        if pin:
+            data["diff_sha256"] = pin
+        _tulis_kanonis(packet_out, data)
+        return data
+
+
+def _tandai_retry_kanonis(packet_out, packet_sha, dipakai):
+    """Klaim anggaran retry sekali, atomik di bawah lock.
+
+    True bila sidecar saat ini masih nonce yang dipakai verdict ini
+    (percobaan ditandai 1; sudah 1 = idempoten). False bila sidecar
+    sudah berganti/selesai/hilang — proses basi tidak boleh
+    menimpa sidecar ronde baru dengan nonce lamanya. Pin diff wajib
+    sama persis dengan snapshot verdict (INT1c/D9): pin yang
+    bertambah/berubah konkuren sejak snapshot menggagalkan klaim
+    supaya anggaran retry tidak terkonsumsi verdict yang berjalan
+    tanpa diff terpin.
+    """
+    with _kunci_kanonis(packet_out):
+        kini = _muat_kanonis(packet_out, packet_sha)
+        if kini is None or kini.get("selesai") \
+                or kini["nonces"] != dipakai["nonces"] \
+                or kini.get("diff_sha256") != dipakai.get("diff_sha256"):
+            return False
+        if kini["percobaan"] != 1:
+            kini["percobaan"] = 1
+            _tulis_kanonis(packet_out, kini)
+        return True
+
+
+def _klaim_selesai_kanonis(packet_out, packet_sha, dipakai):
+    """Konsumsi nonce untuk keputusan final, atomik di bawah lock.
+
+    Tepat satu pemanggil final menang: sidecar ditandai selesai
+    sebelum baris log final ditulis, sehingga replay verdict yang
+    sama (termasuk final konkuren kedua) tidak VALID lagi dan
+    tahap menunggu berikutnya menerbitkan nonce baru. False bila
+    sidecar sudah selesai/berganti/hilang sejak verdict dibaca.
+    Jalur menunggu (retry/sanggah/verifikasi tertarget) TIDAK
+    mengklaim — re-entransi alur dua-langkah tetap jalan. Pin diff
+    wajib sama persis dengan snapshot verdict (INT1c/D9): cek pin
+    di luar lock atas snapshot tanpa pin tidak boleh mengalahkan
+    pin yang ditambah konkuren sebelum klaim ini.
+    """
+    with _kunci_kanonis(packet_out):
+        kini = _muat_kanonis(packet_out, packet_sha)
+        if kini is None or kini.get("selesai") \
+                or kini["nonces"] != dipakai["nonces"] \
+                or kini.get("diff_sha256") != dipakai.get("diff_sha256"):
+            return False
+        kini["selesai"] = True
+        _tulis_kanonis(packet_out, kini)
+        return True
+
+
+def _menunggu_kanonis(packet_out, packet_sha, n, rubric_name, rubric_hash,
+                      diff_sha256=None):
+    """Terbitkan nonce segar + instruksi, kembalikan tuple menunggu.
+
+    Dipakai bila nonce belum terbit untuk n ini, sudah dikonsumsi
+    keputusan final, atau klaim retry/final kalah race — verdict
+    lama tidak pernah dinilai tanpa jangkar run yang masih hidup.
+    """
+    data = _terbitkan_kanonis(packet_out, packet_sha, n,
+                              diff_sha256=diff_sha256)
+    _cetak_instruksi_kanonis(packet_sha, data, rubric_name, rubric_hash)
+    return EXIT_MENUNGGU, {
+        "verdict": None, "stage": "menunggu-kanonis",
+        "packet_sha256": packet_sha,
+        "kanonis": {"paket_sha12": packet_sha[:12],
+                    "nonces": data["nonces"],
+                    "diff_sha256": data.get("diff_sha256")}}
+
+
+def _cetak_instruksi_kanonis(packet_sha, data, rubric_name, rubric_hash):
+    print("=== FORMAT KANONIS JUDGE-OUT/1 (mode konjungsi T3) ===")
+    for i, nonce in enumerate(data["nonces"]):
+        if len(data["nonces"]) > 1:
+            print(f"--- run {i + 1}/{len(data['nonces'])} ---")
+        print(judge_out.instruksi_judge(packet_sha[:12], nonce))
+        # Parser lama (konjungsi) wajib melihat gema hash rubrik;
+        # tempat sahnya di dalam CATATAN, bukan teks bebas di luar blok.
+        print("Di dalam CATATAN wajib ada baris persis: "
+              f"Rubrik: {rubric_name} sha256 {rubric_hash}")
+
+
+def _lokus_gate(diff_path):
+    """Data gate P53 dari unified diff operator (--kanonis-diff).
+
+    Kembalikan (berkas_diff, rentang_hunk, sha256_diff): berkas sisi
+    lama+baru (prefiks a/ b/ dibuang parser hunk_accounting) dan
+    rentang BARIS BERUBAH saja di kedua sisi — diturunkan dari
+    identitas baris parse_diff (("+", path_baru, no_baru) /
+    ("-", path_lama, no_lama)), BUKAN rentang header hunk penuh:
+    baris konteks tak berubah tidak membuktikan lokus, jadi diff
+    -U5000 tidak lagi membuat bukti lokus nyaris vakum (residual
+    P11; harga sadar: akar masalah yang sah di baris konteks
+    berakhir UNCLEAR, bukan terbukti). Nomor berurutan dikoalesensi
+    per path (setiap bilangan di rentang hasil adalah nomor baris
+    berubah di salah satu sisi; celah konteks tidak dijembatani).
+    Nomor di atas 9.999.999 (cap grammar angka lokus) dibuang dan
+    baris berubah di atas cap tidak menghasilkan rentang —
+    lokus tak bisa menyebut nomor itu. Berkas biner/meta tanpa
+    baris berubah masuk berkas_diff tanpa rentang: lokusnya tetap
+    tidak terbukti (UNCLEAR), bukan terbukti kosong. Diff
+    rusak/kosong = ValueError (galat konfigurasi, exit 3 stage=konfig
+    di main) — operator yang salah memberi berkas tidak boleh
+    berakhir UNCLEAR diam-diam seolah judge yang gagal."""
+    try:
+        teks = hunk_accounting.read_text(diff_path, "diff gate kanonis")
+        berkas = hunk_accounting.parse_diff(teks)
+    except hunk_accounting.InputError as exc:
+        raise ValueError(f"--kanonis-diff tidak sah: {exc}") from exc
+    if not berkas:
+        raise ValueError("--kanonis-diff kosong: tidak ada berkas diff")
+    berkas_diff = set()
+    nomor_berubah = {}
+    for f in berkas:
+        for path in (f.old_path, f.new_path):
+            if path is not None:
+                berkas_diff.add(path)
+        for h in f.hunks:
+            for _tanda, path, nomor in h["lines"]:
+                if path is not None and nomor <= 9_999_999:
+                    nomor_berubah.setdefault(path, set()).add(nomor)
+    rentang = {}
+    for path, nomor_set in nomor_berubah.items():
+        daftar = []
+        for nomor in sorted(nomor_set):
+            if daftar and nomor == daftar[-1][1] + 1:
+                daftar[-1] = (daftar[-1][0], nomor)
+            else:
+                daftar.append((nomor, nomor))
+        rentang[path] = daftar
+    sha = hashlib.sha256(teks.encode("utf-8")).hexdigest()
+    return berkas_diff, rentang, sha
 
 
 # Tabel kelas kritis §12.2(b) — pemetaan kriteria rubrik v1.2 ke lima kelas
@@ -1863,7 +2194,8 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
              packet_out, verdict_files, costs, n,
              log_path=None, targeted_files=None, targeted_costs=None,
              mode="release", skip_preflight=False, reuse_packet=False,
-             disiplin_path=None, self_review_path=None, sanggah_files=None):
+             disiplin_path=None, self_review_path=None, sanggah_files=None,
+             kanonis=False, kanonis_diff_path=None):
     """Alur utama. Kembalikan (exit_code, ringkasan_dict).
     targeted_files: berkas teks verifikasi tertarget (kiro-web/manual);
     urutan yang disarankan = urutan klaster 1/3, tetapi pengikatan akhir
@@ -1879,11 +2211,29 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     BANGUN_ULANG menolak paket, TAMBAH_VERIFIKASI membatasi ke UNCLEAR.
     sanggah_files: jawaban sanggah mekanis Q1(c) untuk temuan
     KORUPSI_TEMPELAN (N=1); tanpa ini runner berhenti exit 3
-    menunggu-sanggah."""
-    if backend not in ("kiro-web", "manual"):
+    menunggu-sanggah. kanonis_diff_path: unified diff gate untuk
+    pembuktian lokus PEMBLOKIR kanonis (P53); hanya sah bersama
+    kanonis=True, diurai di muka supaya berkas rusak gagal sebelum
+    judge dipanggil. Sha256-nya dipin di sidecar nonce saat nonce
+    diterbitkan; tahap verdict wajib diff yang sama persis, kalau
+    tidak verdict akhir UNCLEAR eksplisit. ""/berkas kosong adalah
+    galat konfigurasi (ValueError), bukan "tanpa diff"."""
+    if kanonis_diff_path is not None and not kanonis:
+        raise ValueError("--kanonis-diff hanya sah bersama --kanonis")
+    if kanonis_diff_path == "":
+        raise ValueError(
+            "--kanonis-diff kosong (\"\"): berikan berkas diff gate "
+            "atau hilangkan flag-nya sama sekali")
+    lokus_gate = _lokus_gate(kanonis_diff_path) if kanonis_diff_path \
+        else None
+    diff_sha = lokus_gate[2] if lokus_gate else None
+    # Alasan pin diff gagal di tahap verdict (None = cocok/tanpa
+    # pin-tanpa-diff); memaksa verdict akhir UNCLEAR di N=1 dan N=3.
+    pin_gagal = None
+    if backend not in ("muse-subagent", "manual", "kiro-web"):
         raise ValueError(
             f"backend tidak dikenal: {backend!r} — backend yang dikenal: "
-            "kiro-web, manual")
+            "muse-subagent, manual, kiro-web (historis)")
     # F-J13A-3: nama berkas log dicetak di SETIAP pemanggilan, supaya
     # default --log yang menunjuk log hidup langsung terlihat (run uji
     # tanpa --log ketahuan sebelum mencemari log).
@@ -1958,7 +2308,7 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     # warnings (bukan gagal — 6 paket kalibrasi kanonis mengandung pola
     # lemah dari isi kasus injection itu sendiri, dan pola lemah memang
     # dirancang sebagai peringatan). Verifikasi desain: 102 paket
-    # kalibrasi = 0 pola KUAT (probe ~/workspace/tmp/v14-fix12c-probe-f3.py).
+    # kalibrasi = 0 pola KUAT (probe arsip operator, tidak disertakan).
     strong_pkt, weak_pkt = preflight.scan_text(packet_text, packet_out)
     if strong_pkt:
         warnings = [f"injection KUAT di isi paket — {h}" for h in strong_pkt[:5]]
@@ -2034,9 +2384,20 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     if not verdict_files:
         print_paste_instructions(backend, model, packet_out, packet_chars,
                                  packet_sha, rubric_name, rubric_hash)
-        return EXIT_MENUNGGU, {"verdict": None, "stage": "menunggu-verdict",
-                               "packet_sha256": packet_sha,
-                               "packet_chars": packet_chars}
+        ringkasan = {"verdict": None, "stage": "menunggu-verdict",
+                     "packet_sha256": packet_sha,
+                     "packet_chars": packet_chars}
+        if kanonis:
+            data_kan = _terbitkan_kanonis(
+                packet_out, packet_sha,
+                n if type(n) is int and n in (1, 3) else 1,
+                diff_sha256=diff_sha)
+            _cetak_instruksi_kanonis(packet_sha, data_kan, rubric_name, rubric_hash)
+            ringkasan["kanonis"] = {"paket_sha12": packet_sha[:12],
+                                    "nonces": data_kan["nonces"],
+                                    "diff_sha256":
+                                        data_kan.get("diff_sha256")}
+        return EXIT_MENUNGGU, ringkasan
     verdict_files_used = verdict_files
     for vf in verdict_files:
         verdict_texts.append(Path(vf).read_text(encoding="utf-8"))
@@ -2128,6 +2489,126 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     parsed_runs = []
     for i, text in enumerate(verdict_texts):
         parsed_runs.append(parse_one(text, packet_text, rubric_hash, criteria_ids))
+    if kanonis:
+        data_kan = _muat_kanonis(packet_out, packet_sha)
+        if data_kan is None or data_kan.get("selesai") \
+                or len(data_kan["nonces"]) != n:
+            # Nonce belum diterbitkan untuk paket+n ini, atau sudah
+            # dikonsumsi keputusan final (replay): terbitkan segar
+            # dan tunggu, jangan nilai verdict tanpa jangkar run
+            # yang masih hidup (blok run/ronde lain tidak diterima).
+            return _menunggu_kanonis(packet_out, packet_sha, n,
+                                     rubric_name, rubric_hash,
+                                     diff_sha256=diff_sha)
+        # Pin diff (N2c): diff tahap verdict wajib sama persis dengan
+        # pin sidecar saat nonce terbit. Beda/hilang/belum-dipin ->
+        # gate lokus tidak dipakai sama sekali (diff tertukar tidak
+        # membuktikan apa pun) dan verdict akhir dipaksa UNCLEAR di
+        # bawah, apa pun isi verdict-nya. Cek ini sebelum klaim
+        # final/retry/sanggah/targeted: pin gagal tidak mengonsumsi
+        # nonce maupun anggaran retry, supaya operator bisa pulih
+        # (diff terpin yang benar / pin lewat tahap menunggu) dengan
+        # verdict yang sama.
+        pin_diff = data_kan.get("diff_sha256")
+        if pin_diff and diff_sha == pin_diff:
+            pin_status = "cocok"
+        elif pin_diff and diff_sha is None:
+            pin_status = "hilang"
+            pin_gagal = (
+                "pin diff kanonis gagal: sidecar mem-pin diff sha256 "
+                f"{pin_diff} saat nonce terbit, tetapi tahap verdict "
+                "tanpa --kanonis-diff — berikan diff terpin yang sama "
+                "persis; verdict dibatasi UNCLEAR")
+        elif pin_diff:
+            pin_status = "tidak-cocok"
+            pin_gagal = (
+                "pin diff kanonis gagal: --kanonis-diff tahap verdict "
+                f"sha256 {diff_sha} berbeda dari pin sidecar "
+                f"{pin_diff} saat nonce terbit — diff ditukar sesudah "
+                "nonce terbit tidak sah; verdict dibatasi UNCLEAR")
+        elif diff_sha:
+            pin_status = "belum-dipin"
+            pin_gagal = (
+                "pin diff kanonis gagal: nonce terbit tanpa "
+                "--kanonis-diff (sidecar tanpa pin) tetapi tahap "
+                f"verdict memberi diff sha256 {diff_sha} — ulangi "
+                "tahap menunggu dengan --kanonis-diff yang sama "
+                "supaya diff terpin sebelum verdict dinilai; "
+                "verdict dibatasi UNCLEAR")
+        else:
+            pin_status = "tanpa-diff"
+        gate_efektif = lokus_gate if not pin_gagal else None
+        if pin_gagal:
+            print("=== PIN DIFF KANONIS TIDAK COCOK — UNCLEAR ===")
+            print(pin_gagal)
+            warnings_global.append(pin_gagal)
+        hasil_kan = [judge_out.parse_kanonis(
+            text, packet_sha[:12], data_kan["nonces"][i])
+            for i, text in enumerate(verdict_texts)]
+        gagal = [i for i, h in enumerate(hasil_kan)
+                 if judge_out.perlu_retry(h, data_kan["percobaan"])]
+        # Pin gagal adalah verdict akhir UNCLEAR, bukan jeda retry:
+        # retry format tidak boleh menunda/menghapus kegagalan pin.
+        if gagal and not pin_gagal:
+            # Tepat satu retry format deterministik (semua arm sama).
+            # Klaim atomik: sidecar yang sudah berganti/selesai tidak
+            # ditimpa nonce basi proses ini.
+            if not _tandai_retry_kanonis(packet_out, packet_sha, data_kan):
+                return _menunggu_kanonis(packet_out, packet_sha, n,
+                                         rubric_name, rubric_hash,
+                                         diff_sha256=diff_sha)
+            data_kan["percobaan"] = 1
+            retry_file = f"{packet_out}.kanonis-retry.txt"
+            Path(retry_file).write_text(
+                "\n\n".join(
+                    judge_out.pesan_retry(hasil_kan[i]["violations"])
+                    + "\n" + judge_out.instruksi_judge(
+                        packet_sha[:12], data_kan["nonces"][i])
+                    + "\nDi dalam CATATAN wajib ada baris persis: "
+                    f"Rubrik: {rubric_name} sha256 {rubric_hash}"
+                    for i in gagal) + "\n", encoding="utf-8")
+            print("=== MENUNGGU RETRY FORMAT KANONIS ===")
+            print(f"Run {', '.join(str(i + 1) for i in gagal)} ditolak "
+                  f"format JUDGE-OUT/1; prompt retry: {retry_file}")
+            return EXIT_MENUNGGU, {
+                "verdict": None, "stage": "menunggu-retry-kanonis",
+                "packet_sha256": packet_sha, "retry_file": retry_file,
+                "run_gagal": [i + 1 for i in gagal]}
+        for i, h in enumerate(hasil_kan):
+            gabung = judge_out.gabung_konjungsi(
+                parsed_runs[i], h,
+                berkas_diff=gate_efektif[0] if gate_efektif else None,
+                rentang_hunk=gate_efektif[1] if gate_efektif else None)
+            parsed_runs[i]["verdict"] = gabung["verdict"]
+            # Temuan kanonis masuk agregator yang sama dengan temuan
+            # parser lama (id berprefiks K- agar tidak bertabrakan):
+            # tanpa ini pemblokir terbukti 3/3 tidak membentuk klaster
+            # dan n3_decide menurunkannya ke UNCLEAR ("TIDAK VALID
+            # tanpa klaster"), dan sanggah N=1 yang menjatuhkan
+            # temuan lama bisa menghapus pemblokir kanonis. Temuan
+            # unverified ikut masuk sebagai tidak-diketahui sehingga
+            # guard titik-VALID N=3 tetap fail-closed.
+            for f in gabung["findings"]:
+                f = dict(f)
+                f["id"] = f"K-{f['id']}"
+                parsed_runs[i]["findings"].append(f)
+            if gabung["konflik"]:
+                parsed_runs[i]["konflik"] = (
+                    list(parsed_runs[i].get("konflik") or [])
+                    + gabung["konflik"])
+            parsed_runs[i]["kanonis"] = {
+                "verdict": h["verdict"], "rejected": h["rejected"],
+                "status": h["status"], "violations": h["violations"],
+                "gabung_verdict": gabung["verdict"],
+                "temuan": len(gabung["findings"]),
+                "lokus_terbukti": sum(
+                    1 for f in gabung["findings"]
+                    if not f.get("unverified")),
+                "diff_sha256": diff_sha,
+                "diff_pin_sha256": pin_diff,
+                "diff_pin_status": pin_status}
+            warnings_global.extend(
+                f"kanonis run {i + 1}: {v}" for v in gabung["violations"])
     per_run_costs = [costs[i] if i < len(costs) else parsed_runs[i].get("cost")
                      for i in range(len(verdict_texts))]
 
@@ -2146,7 +2627,14 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         korupsi = [e for e in non_cocok if e["status"] == "KORUPSI_TEMPELAN"]
         fiktif_q1 = [e for e in non_cocok if e["status"] == "RUJUKAN_FIKTIF"]
         sanggah_hasil = list(korupsi)
-        if korupsi:
+        # Pin diff gagal sudah menentukan UNCLEAR final; sanggah
+        # mekanis tidak boleh mengubahnya jadi jeda menunggu-sanggah.
+        # Batas UNCLEAR sanggah hanya bisa menyala di dalam blok itu,
+        # jadi inisialisasi di luar: korupsi + pin gagal tetap sampai
+        # ke pemakaian di bawah dan wajib berakhir UNCLEAR eksplisit,
+        # bukan UnboundLocalError (regresi N2c, EGM N2d).
+        sanggah_batas_unclear = False
+        if korupsi and not pin_gagal:
             prompt_files = []
             for i, item in enumerate(korupsi):
                 pf = f"{packet_out}.sanggah-{i + 1}.txt"
@@ -2236,6 +2724,13 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
             final = _terapkan_batas_unclear(
                 final, "verdict ditolak (hash rubrik tidak cocok)",
                 warnings_global)
+        # Konjungsi kanonis monoton: sanggah tidak boleh menaikkan
+        # lagi verdict yang sudah diturunkan mode konjungsi T3.
+        if kanonis and parsed_runs[0].get("kanonis", {}).get(
+                "gabung_verdict") != "VALID":
+            final = _terapkan_batas_unclear(
+                final, "mode konjungsi kanonis tidak VALID",
+                warnings_global)
         # P68: keputusan konflik TIDAK DAPAT DIPUTUSKAN membatasi VALID.
         if parsed_runs[0].get("conflict_decision"):
             final = _terapkan_batas_unclear(
@@ -2268,6 +2763,11 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
             final = _terapkan_batas_unclear(
                 final, "blind self-review T4b: TAMBAH_VERIFIKASI",
                 warnings_global)
+        # Pin diff gagal memaksa UNCLEAR penuh (bukan hanya membatasi
+        # VALID): TIDAK VALID di atas diff tertukar/hilang juga tidak
+        # sah. Alasan sudah di warnings_global + tercetak di atas.
+        if pin_gagal:
+            final = "UNCLEAR"
         # N=1 tidak punya baris ringkasan — baris run inilah verdict
         # akhir; samakan verdict tercatat dengan verdict yang
         # dikembalikan (log tidak boleh berkata VALID saat exit code
@@ -2278,6 +2778,17 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         konoha_after, konoha_error_after = _konoha_snapshot()
         konoha = _konoha_fields(konoha_before, konoha_after,
                                 konoha_error_after or konoha_error_before)
+        # Konsumsi nonce SEBELUM log final: tepat satu pemanggil
+        # final menang; replay/final konkuren kedua menunggu nonce
+        # segar, bukan VALID kedua dari verdict yang sama. Pin diff
+        # gagal TIDAK mengonsumsi: UNCLEAR-nya adalah galat operator
+        # yang bisa dipulihkan dengan diff terpin/pin tahap menunggu
+        # dan verdict yang sama (kontrak pemulihan N2c).
+        if kanonis and not pin_gagal and not _klaim_selesai_kanonis(
+                packet_out, packet_sha, data_kan):
+            return _menunggu_kanonis(packet_out, packet_sha, 1,
+                                     rubric_name, rubric_hash,
+                                     diff_sha256=diff_sha)
         _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
                   project, version, backend, model, packet_sha, packet_chars,
                   rubric_hash, cost_unit, pf_info, warnings_global, log_path,
@@ -2288,8 +2799,10 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
                                   "packet_sha256": packet_sha}
 
     # 5. N=3: klaster pemblokir + verifikasi tertarget atas klaster 1/3.
+    # Pin diff gagal: klaster tidak diputuskan dan tidak ada jeda
+    # verifikasi tertarget — verdict akhir UNCLEAR final di bawah.
     criteria = load_criteria(rubric_path)
-    clusters = cluster_blockers(parsed_runs)
+    clusters = [] if pin_gagal else cluster_blockers(parsed_runs)
     singles = [c for c in clusters if c["support"] == 1]
     targeted = {}
     fiktif = []
@@ -2386,6 +2899,10 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
         final = _terapkan_batas_unclear(
             final, "blind self-review T4b: TAMBAH_VERIFIKASI",
             warnings_global)
+    # Pin diff gagal memaksa UNCLEAR penuh di N=3 juga (alasan di
+    # warnings_global, ikut baris ringkasan + per-run).
+    if pin_gagal:
+        final = "UNCLEAR"
     # Basis tiap pemblokir terkonfirmasi (round-4: setiap pemblokir di
     # agregat harus punya basis — majority atau targeted_verification
     # dengan verification_id; pemblokir tanpa basis berarti log rusak).
@@ -2407,6 +2924,13 @@ def run_flow(spec_path, preflight_path, backend, model, project, version,
     konoha_after, konoha_error_after = _konoha_snapshot()
     konoha = _konoha_fields(konoha_before, konoha_after,
                             konoha_error_after or konoha_error_before)
+    # Konsumsi nonce SEBELUM log final (sama seperti jalur N=1;
+    # pin diff gagal tidak mengonsumsi, pemulihan operator utuh).
+    if kanonis and not pin_gagal and not _klaim_selesai_kanonis(
+            packet_out, packet_sha, data_kan):
+        return _menunggu_kanonis(packet_out, packet_sha, 3,
+                                 rubric_name, rubric_hash,
+                                 diff_sha256=diff_sha)
     run_ids = _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
                         project, version, backend, model, packet_sha, packet_chars,
                         rubric_hash, cost_unit, pf_info, warnings_global, log_path,
@@ -2499,6 +3023,8 @@ def _log_runs(parsed_runs, verdict_files_used, per_run_costs, group_id,
             rec["disiplin"] = disiplin
         if self_review is not None:
             rec["self_review"] = self_review
+        if parsed.get("kanonis") is not None:
+            rec["kanonis"] = parsed["kanonis"]
         _log_record(rec, log_path)
         print(f"run {i + 1}/{len(parsed_runs)}: verdict {parsed['verdict']} "
               f"(judge menulis: {parsed['judge_verdict']}) — "
@@ -3735,8 +4261,8 @@ def _self_test_body(_env_asli, _fake_cli_name=None):
         # dilemahkan: asersi di bawah tidak berubah.
         _env_live = dict(_env_asli)
         _cli_konfig = _env_asli.get("KONOHA_CLI")
-        _cli_default = Path(_env_asli.get("HOME", str(Path.home()))) / ".npm-global" / "bin" / "konoha"
-        if not _cli_konfig and not (_cli_default.is_file() and os.access(_cli_default, os.X_OK)):
+        # Eksplisit-env-saja: tanpa KONOHA_CLI tidak ada discovery.
+        if not _cli_konfig:
             if _fake_cli_name:
                 _env_live["KONOHA_CLI"] = _fake_cli_name
         pr_live = subprocess.run(
@@ -4319,6 +4845,347 @@ def _self_test_body(_env_asli, _fake_cli_name=None):
                "unverified": False, "bukti_ids": []}]}] * 3,
               [], {})[0] == "UNCLEAR")
 
+    # Wiring kanonis T1-T3: nonce terbit -> retry sekali -> konjungsi.
+    with tempfile.TemporaryDirectory() as _dk:
+        _spec_k = write_spec(_dk)
+        _pf_k = write_pf(_dk, "pf.json", good_pf)
+        _pkt_k = str(Path(_dk) / "paket.txt")
+        _log_k = str(Path(_dk) / "runs.jsonl")
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [], [], 1, log_path=_log_k,
+                             kanonis=True)
+        check("kanonis menunggu -> nonce terbit",
+              _code == 3 and len(_s["kanonis"]["nonces"]) == 1
+              and Path(_pkt_k + ".kanonis.json").is_file())
+        _nonce_k = _s["kanonis"]["nonces"][0]
+        _sha_k = hashlib.sha256(
+            Path(_pkt_k).read_bytes()).hexdigest()[:12]
+        _prosa = write_verdict(_dk, "prosa.txt", valid_txt)
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [_prosa], [], 1,
+                             log_path=_log_k, kanonis=True)
+        check("kanonis prosa lama -> retry sekali",
+              _code == 3 and _s["stage"] == "menunggu-retry-kanonis"
+              and Path(_s["retry_file"]).is_file())
+        _bersih = write_verdict(
+            _dk, "bersih.txt",
+            "CATATAN:\n"
+            f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n"
+            "AKHIR CATATAN\n"
+            f"JUDGE-OUT/1 PAKET {_sha_k} RUN {_nonce_k}\n"
+            "TEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI\n")
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [_bersih], [], 1,
+                             log_path=_log_k, kanonis=True)
+        check("kanonis bersih sesudah retry -> VALID konjungsi",
+              _code == 0 and _s["verdict"] == "VALID"
+              and read_log(_log_k)[-1]["kanonis"]["gabung_verdict"]
+              == "VALID")
+        # N1: keputusan final mengonsumsi nonce — replay verdict
+        # bersih yang sama tidak VALID lagi, nonce segar diterbitkan
+        # (ronde baru: anggaran retry segar pula).
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [_bersih], [], 1,
+                             log_path=_log_k, kanonis=True)
+        check("kanonis replay sesudah final -> menunggu nonce segar",
+              _code == 3 and _s["stage"] == "menunggu-kanonis"
+              and _s["kanonis"]["nonces"][0] != _nonce_k)
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [_prosa], [], 1,
+                             log_path=_log_k, kanonis=True)
+        check("kanonis ronde baru prosa -> retry sekali lagi",
+              _code == 3 and _s["stage"] == "menunggu-retry-kanonis")
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [_prosa], [], 1,
+                             log_path=_log_k, kanonis=True)
+        check("kanonis prosa sesudah retry habis -> UNCLEAR",
+              _code == 2 and _s["verdict"] == "UNCLEAR")
+        # N6b menang-blokir, disesuaikan N1: final UNCLEAR di atas
+        # mengonsumsi nonce, jadi ronde segar dulu (menunggu ->
+        # retry format sekali -> retry habis) sebelum sel menang.
+        _blokir = write_verdict(_dk, "blokir.txt", blocker_txt)
+        _code1, _s1 = run_flow(_spec_k, _pf_k, "manual", "manual",
+                               "UJI", "vX", _pkt_k, [_blokir], [], 1,
+                               log_path=_log_k, kanonis=True)
+        _code2, _s2 = run_flow(_spec_k, _pf_k, "manual", "manual",
+                               "UJI", "vX", _pkt_k, [_blokir], [], 1,
+                               log_path=_log_k, kanonis=True)
+        _code, _s = run_flow(_spec_k, _pf_k, "manual", "manual", "UJI",
+                             "vX", _pkt_k, [_blokir], [], 1,
+                             log_path=_log_k, kanonis=True)
+        check("kanonis rejected + lama pemblokir -> TIDAK VALID "
+              "menang-blokir (N6b, ronde segar N1)",
+              _code1 == 3 and _s1["stage"] == "menunggu-kanonis"
+              and _code2 == 3
+              and _s2["stage"] == "menunggu-retry-kanonis"
+              and _code == 1 and _s["verdict"] == "TIDAK VALID"
+              and read_log(_log_k)[-1]["kanonis"]["rejected"] is True
+              and read_log(_log_k)[-1]["kanonis"]["gabung_verdict"]
+              == "TIDAK VALID")
+        # N1: skema sidecar ketat (duplikat antar-run, bool, asing).
+        _sha_full_k = hashlib.sha256(Path(_pkt_k).read_bytes()).hexdigest()
+        for _obj_k in (
+                {"paket_sha12": _sha_k, "nonces": ["0" * 16] * 3,
+                 "percobaan": 0},
+                {"paket_sha12": _sha_k, "nonces": ["0" * 16],
+                 "percobaan": True},
+                {"paket_sha12": _sha_k, "nonces": ["0" * 16, "1" * 16],
+                 "percobaan": 0},
+                {"paket_sha12": _sha_k, "nonces": ["0" * 16],
+                 "percobaan": 0, "asing": 1}):
+            Path(_pkt_k + ".kanonis.json").write_text(
+                json.dumps(_obj_k), encoding="utf-8")
+            check("kanonis sidecar tak sah ditolak _muat",
+                  _muat_kanonis(_pkt_k, _sha_full_k) is None)
+        # N1: perubahan n paket sama tidak me-reset anggaran retry.
+        Path(_pkt_k + ".kanonis.json").write_text(json.dumps(
+            {"paket_sha12": _sha_k, "nonces": ["0" * 16],
+             "percobaan": 1}), encoding="utf-8")
+        _data_k = _terbitkan_kanonis(_pkt_k, _sha_full_k, 3)
+        check("kanonis n tumbuh: 3 nonce berbeda, percobaan tetap 1",
+              len(set(_data_k["nonces"])) == 3
+              and _data_k["percobaan"] == 1)
+
+    # Lokus PEMBLOKIR kanonis gate-verified (--kanonis-diff): terbukti
+    # di baris berubah diff operator -> TIDAK VALID; tanpa diff /
+    # lokus fiktif / lokus baris konteks tetap UNCLEAR; 3/3 terbukti
+    # membentuk klaster mayoritas N=3.
+    with tempfile.TemporaryDirectory() as _dg:
+        _spec_g = write_spec(_dg)
+        _pf_g = write_pf(_dg, "pf.json", good_pf)
+        _diff_g = str(Path(_dg) / "gate.diff")
+        Path(_diff_g).write_text(
+            "diff --git a/scripts/angka.py b/scripts/angka.py\n"
+            "--- a/scripts/angka.py\n+++ b/scripts/angka.py\n"
+            "@@ -10,2 +10,2 @@\n konteks\n-lama\n+baru\n",
+            encoding="utf-8")
+
+        def _verdict_blok(d, nama, sha, nonce, berkas, baris=11):
+            return write_verdict(
+                d, nama,
+                "CATATAN:\n"
+                f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n"
+                "AKHIR CATATAN\n"
+                f"JUDGE-OUT/1 PAKET {sha} RUN {nonce}\n"
+                f"TEMUAN T1 K-DATA-01 PEMBLOKIR {berkas} {baris} "
+                f"{baris} | salah\n"
+                "KONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI\n")
+
+        # Derivasi baris-berubah-saja (P16): konteks baris 10 tidak
+        # masuk rentang; hanya baris berubah 11 kedua sisi.
+        check("lokus gate derivasi baris berubah saja",
+              _lokus_gate(_diff_g)[1]
+              == {"scripts/angka.py": [(11, 11)]})
+        for _nama, _berkas, _diff, _harap, _baris in (
+                ("terbukti", "scripts/angka.py", _diff_g, "TIDAK VALID",
+                 11),
+                ("konteks", "scripts/angka.py", _diff_g, "UNCLEAR", 10),
+                ("fiktif", "fiktif.py", _diff_g, "UNCLEAR", 11),
+                ("tanpa-diff", "scripts/angka.py", None, "UNCLEAR", 11)):
+            _pkt_g = str(Path(_dg) / f"paket-{_nama}.txt")
+            _log_g = str(Path(_dg) / f"runs-{_nama}.jsonl")
+            _kw = {"kanonis_diff_path": _diff} if _diff else {}
+            _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual",
+                                 "UJI", "vX", _pkt_g, [], [], 1,
+                                 log_path=_log_g, kanonis=True, **_kw)
+            _sha_g = hashlib.sha256(
+                Path(_pkt_g).read_bytes()).hexdigest()[:12]
+            _vf = _verdict_blok(_dg, f"v-{_nama}.txt", _sha_g,
+                                _s["kanonis"]["nonces"][0], _berkas,
+                                baris=_baris)
+            _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual",
+                                 "UJI", "vX", _pkt_g, [_vf], [], 1,
+                                 log_path=_log_g, kanonis=True, **_kw)
+            check(f"kanonis lokus {_nama} -> {_harap}",
+                  _s["verdict"] == _harap
+                  and read_log(_log_g)[-1]["kanonis"]["gabung_verdict"]
+                  == _harap)
+        _pkt_g = str(Path(_dg) / "paket-n3.txt")
+        _log_g = str(Path(_dg) / "runs-n3.jsonl")
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [], [], 3, log_path=_log_g,
+                             kanonis=True, kanonis_diff_path=_diff_g)
+        _sha_g = hashlib.sha256(
+            Path(_pkt_g).read_bytes()).hexdigest()[:12]
+        _vfs = [_verdict_blok(_dg, f"v3-{i}.txt", _sha_g,
+                              _s["kanonis"]["nonces"][i],
+                              "scripts/angka.py") for i in range(3)]
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, _vfs, [], 3, log_path=_log_g,
+                             kanonis=True, kanonis_diff_path=_diff_g)
+        check("kanonis lokus terbukti 3/3 -> TIDAK VALID mayoritas",
+              _code == 1 and _s["verdict"] == "TIDAK VALID")
+        # Pin diff sidecar (N2c): sha256 diff terpin saat nonce
+        # terbit; diff ditukar / hilang di tahap verdict -> UNCLEAR
+        # eksplisit; "" adalah galat konfigurasi, bukan tanpa-diff.
+        _diff_b = str(Path(_dg) / "gate-b.diff")
+        Path(_diff_b).write_text(
+            Path(_diff_g).read_text(encoding="utf-8").replace(
+                "scripts/angka.py", "fiktif.py"), encoding="utf-8")
+        for _nama, _diff_verdict, _berkas in (
+                ("ditukar", _diff_b, "fiktif.py"),
+                ("hilang", None, "scripts/angka.py")):
+            _pkt_g = str(Path(_dg) / f"paket-pin-{_nama}.txt")
+            _log_g = str(Path(_dg) / f"runs-pin-{_nama}.jsonl")
+            _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual",
+                                 "UJI", "vX", _pkt_g, [], [], 1,
+                                 log_path=_log_g, kanonis=True,
+                                 kanonis_diff_path=_diff_g)
+            _sha_g = hashlib.sha256(
+                Path(_pkt_g).read_bytes()).hexdigest()[:12]
+            _vf = _verdict_blok(_dg, f"v-pin-{_nama}.txt", _sha_g,
+                                _s["kanonis"]["nonces"][0], _berkas)
+            _kw = {"kanonis_diff_path": _diff_verdict} \
+                if _diff_verdict else {}
+            _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual",
+                                 "UJI", "vX", _pkt_g, [_vf], [], 1,
+                                 log_path=_log_g, kanonis=True, **_kw)
+            check(f"kanonis pin diff {_nama} -> UNCLEAR eksplisit",
+                  _code == 2 and _s["verdict"] == "UNCLEAR"
+                  and read_log(_log_g)[-1]["kanonis"]
+                  ["diff_pin_status"] in ("tidak-cocok", "hilang"))
+        _pkt_g = str(Path(_dg) / "paket-pin-sidecar.txt")
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [], [], 1,
+                             log_path=str(Path(_dg) / "runs-pin.jsonl"),
+                             kanonis=True, kanonis_diff_path=_diff_g)
+        check("kanonis pin diff tersimpan di sidecar",
+              json.loads(Path(_pkt_g + ".kanonis.json").read_text(
+                  encoding="utf-8"))["diff_sha256"]
+              == hashlib.sha256(Path(_diff_g).read_bytes()).hexdigest())
+        try:
+            run_flow(_spec_g, _pf_g, "manual", "manual", "UJI", "vX",
+                     str(Path(_dg) / "paket-pin-kosong.txt"), [], [], 1,
+                     log_path=str(Path(_dg) / "runs-pin-kosong.jsonl"),
+                     kanonis=True, kanonis_diff_path="")
+            check('kanonis --kanonis-diff "" -> galat konfigurasi', False)
+        except ValueError:
+            check('kanonis --kanonis-diff "" -> galat konfigurasi', True)
+        # Regresi EGM N2d: kutipan KORUPSI_TEMPELAN + pin diff gagal
+        # (diff ditukar) wajib UNCLEAR eksplisit exit 2 tanpa jeda
+        # sanggah — bukan crash UnboundLocalError sanggah_batas_unclear
+        # (inisialisasinya dulu hanya di dalam blok sanggah yang
+        # dilewati guard pin_gagal).
+        _pkt_g = str(Path(_dg) / "paket-pin-korupsi.txt")
+        _log_g = str(Path(_dg) / "runs-pin-korupsi.jsonl")
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [], [], 1, log_path=_log_g,
+                             kanonis=True, kanonis_diff_path=_diff_g)
+        _sha_g = hashlib.sha256(
+            Path(_pkt_g).read_bytes()).hexdigest()[:12]
+        _vf = write_verdict(
+            _dg, "v-pin-korupsi.txt",
+            "CATATAN:\n"
+            f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n"
+            "T1 — [K-TEST-03] [EV-01] Memblokir. X salah. "
+            "kutipan: \"golden 7/8\"\n"
+            "AKHIR CATATAN\n"
+            f"JUDGE-OUT/1 PAKET {_sha_g} RUN "
+            f"{_s['kanonis']['nonces'][0]}\n"
+            "TEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI\n")
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [_vf], [], 1,
+                             log_path=_log_g, kanonis=True,
+                             kanonis_diff_path=_diff_b)
+        check("kanonis pin diff ditukar + korupsi -> UNCLEAR exit 2 "
+              "tanpa sanggah (bukan crash)",
+              _code == 2 and _s["verdict"] == "UNCLEAR"
+              and _s["stage"] == "selesai"
+              and read_log(_log_g)[-1]["kanonis"]["diff_pin_status"]
+              == "tidak-cocok"
+              and not Path(_pkt_g + ".sanggah-1.txt").exists())
+        # Race add-pin INT1c (blocker D9): snapshot verdict tanpa pin
+        # + tanpa diff, lalu tahap menunggu konkuren mem-pin diff
+        # (nonce sama) SEBELUM klaim final/retry. Klaim membandingkan
+        # diff_sha256 kini vs snapshot di dalam lock, jadi verdict
+        # tidak final dan anggaran retry tidak terkonsumsi; sisipan
+        # deterministik di parse_kanonis = proses operator konkuren.
+        _pin_g = hashlib.sha256(Path(_diff_g).read_bytes()).hexdigest()
+        _parse_asli = judge_out.parse_kanonis
+
+        def _sisip_pin(_pkt, _n):
+            def _bungkus(*_a, **_k):
+                _terbitkan_kanonis(
+                    _pkt, hashlib.sha256(
+                        Path(_pkt).read_bytes()).hexdigest(), _n,
+                    diff_sha256=_pin_g)
+                return _parse_asli(*_a, **_k)
+            return _bungkus
+
+        _pkt_g = str(Path(_dg) / "paket-race-pin.txt")
+        _log_g = str(Path(_dg) / "runs-race-pin.jsonl")
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [], [], 1, log_path=_log_g,
+                             kanonis=True)
+        _sha_g = hashlib.sha256(
+            Path(_pkt_g).read_bytes()).hexdigest()[:12]
+        _vf = write_verdict(
+            _dg, "v-race-pin.txt",
+            "CATATAN:\n"
+            f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n"
+            "AKHIR CATATAN\n"
+            f"JUDGE-OUT/1 PAKET {_sha_g} RUN "
+            f"{_s['kanonis']['nonces'][0]}\n"
+            "TEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI\n")
+        judge_out.parse_kanonis = _sisip_pin(_pkt_g, 1)
+        try:
+            _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual",
+                                 "UJI", "vX", _pkt_g, [_vf], [], 1,
+                                 log_path=_log_g, kanonis=True)
+        finally:
+            judge_out.parse_kanonis = _parse_asli
+        _sc = json.loads(Path(_pkt_g + ".kanonis.json").read_text(
+            encoding="utf-8"))
+        check("kanonis race add-pin final: menunggu, nonce tak terkonsumsi",
+              _s["verdict"] is None
+              and _s["stage"] == "menunggu-kanonis"
+              and not _sc.get("selesai") and _sc["percobaan"] == 0
+              and _sc.get("diff_sha256") == _pin_g)
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [_vf], [], 1,
+                             log_path=_log_g, kanonis=True)
+        check("kanonis race add-pin lanjut tanpa diff -> UNCLEAR hilang",
+              _code == 2 and _s["verdict"] == "UNCLEAR"
+              and not json.loads(Path(_pkt_g + ".kanonis.json")
+                                 .read_text(encoding="utf-8"))
+              .get("selesai"))
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [_vf], [], 1,
+                             log_path=_log_g, kanonis=True,
+                             kanonis_diff_path=_diff_g)
+        check("kanonis race add-pin pulih diff terpin -> VALID",
+              _code == 0 and _s["verdict"] == "VALID")
+        _pkt_g = str(Path(_dg) / "paket-race-pin-retry.txt")
+        _log_g = str(Path(_dg) / "runs-race-pin-retry.jsonl")
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [], [], 1, log_path=_log_g,
+                             kanonis=True)
+        _vf_rusak = write_verdict(
+            _dg, "v-race-pin-rusak.txt",
+            "prosa bebas tanpa blok\n"
+            f"Rubrik: rubric_v1.2.yaml sha256 {rhash}\n")
+        judge_out.parse_kanonis = _sisip_pin(_pkt_g, 1)
+        try:
+            _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual",
+                                 "UJI", "vX", _pkt_g, [_vf_rusak], [], 1,
+                                 log_path=_log_g, kanonis=True)
+        finally:
+            judge_out.parse_kanonis = _parse_asli
+        _sc = json.loads(Path(_pkt_g + ".kanonis.json").read_text(
+            encoding="utf-8"))
+        check("kanonis race add-pin retry: menunggu, percobaan tak terkonsumsi",
+              _s["stage"] == "menunggu-kanonis"
+              and _sc["percobaan"] == 0 and not _sc.get("selesai"))
+        _code, _s = run_flow(_spec_g, _pf_g, "manual", "manual", "UJI",
+                             "vX", _pkt_g, [_vf_rusak], [], 1,
+                             log_path=_log_g, kanonis=True,
+                             kanonis_diff_path=_diff_g)
+        check("kanonis race add-pin retry + diff terpin -> retry sah",
+              _s["stage"] == "menunggu-retry-kanonis"
+              and json.loads(Path(_pkt_g + ".kanonis.json")
+                             .read_text(encoding="utf-8"))["percobaan"]
+              == 1)
+
     print(f"self-test: OK (run_judge: {len(checks)} pemeriksaan — preflight, "
           f"menunggu-verdict, N=1, N=3 (a/b/c/d), verifikasi tertarget "
           f"(konfirmasi/tolak/ambigu/locus/fiktif/kelas-lain), "
@@ -4333,7 +5200,9 @@ def _self_test_body(_env_asli, _fake_cli_name=None):
           f"T-48 pesan UNCLEAR, T-49 probe usage ketat, T-50 konfig "
           f"tanpa menulis baris log baru), v14-fix4 (T-54 stage=... ke stderr untuk "
           f"semua jalur exit 3), §17 (sentinel+gema, kutipan korup+sanggah, "
-          f"disiplin, T4b))")
+          f"disiplin, T4b), konjungsi kanonis (tahap menunggu, satu retry "
+          f"format, blok bersih, prosa sesudah retry habis, lokus gate "
+          f"baris-berubah + pin diff sidecar))")
     return 0
 
 
@@ -4380,8 +5249,8 @@ def main():
     ap = _UsageExit3Parser(description=__doc__)
     ap.add_argument("spec", nargs="?", help="berkas spesifikasi JSON (format build_packet.py)")
     ap.add_argument("--preflight", help="berkas JSON masukan preflight.py")
-    ap.add_argument("--backend", default="kiro-web",
-                    choices=["kiro-web", "manual"])
+    ap.add_argument("--backend", default="muse-subagent",
+                    choices=["muse-subagent", "manual", "kiro-web"])
     ap.add_argument("--model", default="unknown")
     ap.add_argument("--project", default="unknown")
     ap.add_argument("--version", default="unknown")
@@ -4428,6 +5297,20 @@ def main():
                     help="jawaban sanggah mekanis Q1(c) untuk temuan "
                          "KORUPSI_TEMPELAN (N=1); satu berkas per temuan "
                          "korup, sesuai urutan prompt sanggah yang tercetak")
+    ap.add_argument("--kanonis", action="store_true",
+                    help="mode konjungsi parser kanonis JUDGE-OUT/1 T3: "
+                         "gate menerbitkan nonce per run, template "
+                         "placeholder, satu retry format; VALID hanya "
+                         "parser lama DAN kanonis VALID")
+    ap.add_argument("--kanonis-diff", default=None,
+                    help="unified diff gate (berkas operator di luar "
+                         "paket) untuk pembuktian lokus PEMBLOKIR "
+                         "kanonis: lokus terbukti di hunk -> TIDAK "
+                         "VALID; tanpa ini pemblokir kanonis "
+                         "berakhir UNCLEAR. Sha256-nya dipin di "
+                         "sidecar nonce; tahap verdict wajib diff "
+                         "yang sama persis (beda/hilang -> UNCLEAR). "
+                         "Hanya sah bersama --kanonis")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -4454,7 +5337,9 @@ def main():
                            reuse_packet=args.reuse_packet,
                            disiplin_path=args.disiplin,
                            self_review_path=args.self_review,
-                           sanggah_files=args.sanggah_verdict_file)
+                           sanggah_files=args.sanggah_verdict_file,
+                           kanonis=args.kanonis,
+                           kanonis_diff_path=args.kanonis_diff)
     except (ValueError, RuntimeError, FileNotFoundError,
             subprocess.TimeoutExpired, OSError) as exc:
         # TimeoutExpired yang lolos ke sini tetap mendapat pesan bersih,

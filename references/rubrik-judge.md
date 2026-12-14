@@ -656,17 +656,19 @@ baru supaya drift model terdeteksi.
 - EGM hanya menerima diff + kriteria penerimaan, tanpa narasi agen.
   Konteks segar adalah nilai utamanya — jangan beri tahu apa yang agen
   "tadinya maksud".
-- **Konoha-first evidence gathering [ADA]:** pengumpulan bukti untuk
-  paket memakai tool Konoha (`token_efficient_grep` mengembalikan hanya
-  baris yang cocok, bukan dump berkas mentah) — helper
-  `scripts/konoha_usage.py` (snapshot savings + grep + cek kenaikan
-  panggilan harian) + aturan Konoha-first di SKILL.md. Hari berjalan
-  harus kehitung (`today_calls` > 0 bila ada kerja pencarian hari
-  itu). Pencatatan delta panggilan ke baris run log (field
-  `konoha_today_calls`, `konoha_today_tokens`, `konoha_calls_delta`,
-  `konoha_error` — yang terakhir berisi pesan galat bila snapshot gagal,
-  `null` bila berhasil)
-  sudah dipasang di `run_judge.py` (v1.3).
+- **Historical note:** evidence gathering formerly used a retired
+  search tool and a daily snapshot counter. That flow is retired;
+  standalone Muse search/read tools are the operating path.
+- **Pengumpulan bukti hemat token (opsional) [ADA]:** Konoha
+  bersifat opsional hanya bila disebut eksplisit dan bukan backend
+  default; ia bukan bagian clone ini. Jalur mandiri normal adalah
+  grep mentah dan baca berkas biasa. Helper
+  `scripts/konoha_usage.py` dikonfigurasi lewat env `KONOHA_CLI` /
+  `KONOHA_MCP_HELPER` bila operator menyediakannya; snapshot yang
+  tidak terkonfigurasi dilewati tercatat di field run log
+  (`konoha_today_calls`, `konoha_today_tokens`,
+  `konoha_calls_delta`, `konoha_error`), dengan field angka `null`
+  bila dilewati.
 
 **Sumber kesalahan yang paling mungkin lolos dari semua lapis:**
 1. **Kesalahan berkorelasi (risiko terbesar untuk domain JLPT).** Agen,
@@ -1849,7 +1851,7 @@ yang kini diimplementasikan sebagai KERANGKA di `run_judge.py`
   notification-policy.md` (Q8 — aturan operasi: notifikasi hanya
   bila ada hasil yang bisa diverifikasi; "selesai" hanya bila semua
   gerbang lolos; "hijau" hanya bila ada log lengkap dengan tree SHA;
-  "VALID" hanya bila Opus menulis VALID; notifikasi yang salah harus
+  "VALID" hanya bila judge Muse mandiri menulis VALID; notifikasi yang salah harus
   dikoreksi) [REKOMENDASI].
 - Dimensi 7 Q10(a) (pemilihan tujuan) tidak punya spesifikasi
   pengukuran — retrospektif tanpa skor [REKOMENDASI].

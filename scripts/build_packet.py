@@ -143,6 +143,26 @@ def _terkait_akar(target_real, komponen_leksikal, akar):
     return False
 
 
+def _cek_bentuk_path(text, label):
+    # Lane N5d: cek leksikal bentuk path (direktori telanjang /
+    # trailing-slash) dipisah supaya pra-cek sections/battery_file
+    # menjalankannya SEBELUM is_dir(). Dulu is_dir() kena lebih dulu
+    # untuk bentuk telanjang (".", "..", "./", "../", "/", "//",
+    # "/.", "/..") sehingga Python menjawab "… adalah direktori"
+    # sedangkan Rust (cek_path_baca) menjawab "path direktori
+    # ditolak" / "path berakhiran '/' ditolak" — validitas sama-sama
+    # tolak, frasa alasan beda 16/16 (EGM N5c). Urutan cabang sama
+    # dengan Rust: komponen akhir '.'/'..' dulu, baru '/' di ujung.
+    # Direktori nyata tanpa bentuk itu (mis. "dir") tetap kena
+    # is_dir() sesudahnya dengan frasa "… adalah direktori", yang
+    # kini juga dicerminkan Rust di read_text_strict.
+    if text in (".", "..", "/") or text.rstrip("/").split("/")[-1:] in \
+            [[".."], ["."]]:
+        raise ValueError(f"{label}: path direktori ditolak: {text!r}")
+    if text.endswith("/") and text != "/":
+        raise ValueError(f"{label}: path berakhiran '/' ditolak: {text!r}")
+
+
 def _cek_jalur_baca_aman(path, label):
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError(f"{label}: path harus str/PathLike, bukan "
@@ -156,9 +176,7 @@ def _cek_jalur_baca_aman(path, label):
     text = "".join(text)  # snapshot str polos
     if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
         raise ValueError(f"{label}: path memuat surrogate lone")
-    if text in (".", "..", "/") or text.rstrip("/").split("/")[-1:] in \
-            [[".."], ["."]]:
-        raise ValueError(f"{label}: path direktori ditolak: {text!r}")
+    _cek_bentuk_path(text, label)
     if not os.path.isabs(text):
         try:
             Path.cwd()
@@ -167,8 +185,6 @@ def _cek_jalur_baca_aman(path, label):
                              f"path relatif: {text!r}")
     if not text or "\x00" in text:
         raise ValueError(f"{label}: path kosong/null byte ditolak: {text!r}")
-    if text.endswith("/") and text != "/":
-        raise ValueError(f"{label}: path berakhiran '/' ditolak: {text!r}")
     real = os.path.realpath(text)
     if any(real == p or real.startswith(p + "/")
            for p in _SYSTEM_PREFIXES):
@@ -312,7 +328,12 @@ def rubric_sha256(path=None):
         except ValueError as exc:
             if not any(k in str(exc) for k in
                        ("symlink", "sistem", "hardlink", "surrogate",
-                        "path harus", "__fspath__", "bukan bytes")):
+                        "path harus", "__fspath__", "bukan bytes",
+                        # lane N5b: alasan trailing-slash/direktori
+                        # jangan ditelan jadi "tidak ditemukan" —
+                        # Rust menolak dengan frasa yang sama
+                        # (paritas alasan diff_test/09).
+                        "berakhiran '/'", "path direktori ditolak")):
                 raise ValueError(
                     "berkas rubrik tidak ditemukan: "
                     f"{Path(_teks_awal)}")
@@ -675,6 +696,9 @@ def _build_raw(spec):
             # tapi pesan "kosong" lebih jelas daripada "direktori".
             if sec["file"] == "":
                 raise ValueError("section file kosong")
+            # Lane N5d: bentuk telanjang/trailing-slash dulu (frasa
+            # sama dengan Rust), baru is_dir() untuk direktori nyata.
+            _cek_bentuk_path(sec["file"], "section file")
             if Path(sec["file"]).is_dir():
                 raise ValueError(f"section file adalah direktori: {sec['file']!r}")
             _heading = sec.get("heading")
@@ -727,6 +751,9 @@ def _build_raw(spec):
             # M-3 (v1.4 fix25c, EGM sapuan penuh fix24): battery_file
             # direktori dulu meledak IsADirectoryError di read_text;
             # Rust menolak bersih ("tidak bisa membaca ...").
+            # Lane N5d: bentuk telanjang/trailing-slash dulu (frasa
+            # sama dengan Rust), baru is_dir() untuk direktori nyata.
+            _cek_bentuk_path(_bf, "battery_file")
             try:
                 _bf_dir = Path(_bf).is_dir()
             except OSError as exc:

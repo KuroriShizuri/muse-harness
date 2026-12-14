@@ -105,9 +105,18 @@ jaminan pohon kini). Format entri mendukung `cmd`+`expect` /
 `file`+`regex`+`min`. `merge_gate.py invariants <dir>`
 menjalankan invariants.yaml atas satu direktori.
 
-Asumsi kepercayaan (C-5): `_cek_invariant` menjalankan perintah
-shell (`shell=True`) dari `invariants.yaml` — aman selama berkas itu
-dipercaya sebagai berkas kanonis.
+Asumsi kepercayaan (C-5, diperbarui K1c-1): `_cek_invariant`
+menjalankan perintah shell (`shell=True`) dari berkas invarian
+UTAMA saja (default kanonis, atau `--invariants` eksplisit pilihan
+operator) — aman selama berkas itu dipercaya sebagai berkas
+kanonis/operator. Union `post` atas `merged/invariants.yaml`
+(tulisan kanvas yang sedang diverifikasi, belum tepercaya) HANYA
+menjalankan entri `file`/`regex`: entri `cmd` merged yang baru/
+berbeda dari berkas utama = INVARIAN-GAGAL eksplisit tanpa
+eksekusi, dan entri `cmd` yang identik persis terwakili run utama
+(tidak dijalankan ulang). Operator yang menyetujui `cmd` merged
+baru (mis. update angka `expect`) menjalankannya lewat
+`--invariants merged/invariants.yaml` eksplisit.
 
 ## Self-test
 

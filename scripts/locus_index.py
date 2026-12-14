@@ -2382,6 +2382,13 @@ def self_test():
 
         # M2: scanner linear — baris kurung 32k tidak kuadratik
         # (regex lama 8-10 detik), roundtrip tetap persis.
+        # Jam cek durasi (N7d): ambang utama process_time (detik
+        # CPU, ambang sama <2) agar beban eksternal mesin bersama
+        # tidak membuat merah palsu (N7c: CPU 0,09 dtk tapi wall
+        # 2,39 dtk di load belasan); regresi kuadratik tetap
+        # menaikkan CPU. Wall perf_counter longgar <20 (10x)
+        # sebagai anti-hang; keduanya tercatat di nama cek.
+        # Pola sama untuk loop linear EGM5/6/7/8 di bawah.
         import time
         for name, sample in [
                 ("kurung buka 32k", "[" * 32768),
@@ -2393,12 +2400,15 @@ def self_test():
                 ("===+spasi 32k", "===" + " " * 32768 + "x"),
                 ("penanda literal dalam 5k",
                  "L1" + "[" * 5000 + "|" + "]" * 5000)]:
-            t0 = time.perf_counter()
+            cpu0 = time.process_time()
+            wall0 = time.perf_counter()
             esc = escape_line(sample)
             back = unescape_line(esc)
-            elapsed = time.perf_counter() - t0
-            check(f"M2 {name} linear (<2 dtk) + roundtrip",
-                  elapsed < 2.0 and back == sample)
+            cpu = time.process_time() - cpu0
+            wall = time.perf_counter() - wall0
+            check(f"M2 {name} linear (CPU<2 dtk, wall<20) "
+                  f"+ roundtrip [cpu={cpu:.3f} wall={wall:.3f}]",
+                  cpu < 2.0 and wall < 20.0 and back == sample)
 
         # Minor: temuan duplikat didedup.
         rep = verify([dict(base), dict(base), dict(base)])
@@ -3008,18 +3018,23 @@ def self_test():
                 break
         check("EGM5 exhaustive <=4 alfabet token/pola injektif "
               "+ roundtrip", exhaustive_ok)
+        # Semua cek linearitas di bawah: process_time (CPU, ambang
+        # sama) + wall longgar 10x anti-hang (pola N7d).
         # Scanner netralisasi linear pada run u/token/mentah.
         import time as _time
         for name, sample in [
                 ("run u 32k", bs + "u" * 32768),
                 ("token literal 8k", (bs + "u202e") * 8000),
                 ("RLO mentah 32k", rlo * 32768)]:
-            t0 = _time.perf_counter()
+            cpu0 = _time.process_time()
+            wall0 = _time.perf_counter()
             esc = escape_line(sample)
             back = unescape_line(esc)
-            check(f"EGM5 {name} linear (<2 dtk) + roundtrip",
-                  _time.perf_counter() - t0 < 2.0
-                  and back == sample)
+            cpu = _time.process_time() - cpu0
+            wall = _time.perf_counter() - wall0
+            check(f"EGM5 {name} linear (CPU<2 dtk, wall<20) "
+                  f"+ roundtrip [cpu={cpu:.3f} wall={wall:.3f}]",
+                  cpu < 2.0 and wall < 20.0 and back == sample)
 
         # --- Ronde 7 (EGM6): ESC/ANSI mentah bisa menghapus/
         # menimpa label asli; netralkan semua C0 kecuali tab,
@@ -3233,12 +3248,15 @@ def self_test():
                 ("token literal u001b 8k",
                  (bs + "u001b") * 8000),
                 ("CSI timpa 8k", (esc_ch + "[6D") * 8000)]:
-            t0 = _time.perf_counter()
+            cpu0 = _time.process_time()
+            wall0 = _time.perf_counter()
             esc = escape_line(sample)
             back = unescape_line(esc)
-            check(f"EGM6 {name} linear (<2 dtk) + roundtrip",
-                  _time.perf_counter() - t0 < 2.0
-                  and back == sample)
+            cpu = _time.process_time() - cpu0
+            wall = _time.perf_counter() - wall0
+            check(f"EGM6 {name} linear (CPU<2 dtk, wall<20) "
+                  f"+ roundtrip [cpu={cpu:.3f} wall={wall:.3f}]",
+                  cpu < 2.0 and wall < 20.0 and back == sample)
 
         # --- Ronde 8 (EGM7): pemisah paragraf U+2028/U+2029
         # memulai paragraf bidi baru yang arahnya ditetapkan
@@ -3427,12 +3445,15 @@ def self_test():
                 ("token literal u2028 8k",
                  (bs + "u2028") * 8000),
                 ("RLM+label 8k", (rlm_ch + "|L001") * 8000)]:
-            t0 = _time.perf_counter()
+            cpu0 = _time.process_time()
+            wall0 = _time.perf_counter()
             esc = escape_line(sample)
             back = unescape_line(esc)
-            check(f"EGM7 {name} linear (<2 dtk) + roundtrip",
-                  _time.perf_counter() - t0 < 2.0
-                  and back == sample)
+            cpu = _time.process_time() - cpu0
+            wall = _time.perf_counter() - wall0
+            check(f"EGM7 {name} linear (CPU<2 dtk, wall<20) "
+                  f"+ roundtrip [cpu={cpu:.3f} wall={wall:.3f}]",
+                  cpu < 2.0 and wall < 20.0 and back == sample)
         # Minor span-hash: manifest total_lines tidak cocok
         # berkas nyata (sha benar) ditolak exit 2 seluruhnya,
         # bukan hash span kosong/terpotong exit 0; manifest
@@ -3707,12 +3728,15 @@ def self_test():
                  (bs + "ufff9") * 8000),
                 ("anotasi+label 8k",
                  (iaa_ch + ias_ch + "[" + iat_ch + "|") * 8000)]:
-            t0 = _time.perf_counter()
+            cpu0 = _time.process_time()
+            wall0 = _time.perf_counter()
             esc = escape_line(sample)
             back = unescape_line(esc)
-            check(f"EGM8 {name} linear (<2 dtk) + roundtrip",
-                  _time.perf_counter() - t0 < 2.0
-                  and back == sample)
+            cpu = _time.process_time() - cpu0
+            wall = _time.perf_counter() - wall0
+            check(f"EGM8 {name} linear (CPU<2 dtk, wall<20) "
+                  f"+ roundtrip [cpu={cpu:.3f} wall={wall:.3f}]",
+                  cpu < 2.0 and wall < 20.0 and back == sample)
 
 
     print(f"self-test: OK (locus_index: {len(checks)} pemeriksaan — "

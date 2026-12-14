@@ -4971,21 +4971,41 @@ def self_test():
                                       brier=0.25))["status"]
           == "CONTINUE")
 
+    # Timing kompleksitas = process_time (detik CPU, ambang sama)
+    # + wall longgar 10x anti-hang (pola N7d): wall-clock ketat
+    # gagal palsu di bawah beban paralel (weighted 20k wall 6,3 dtk
+    # vs CPU 0,32 dtk); kuadratik ~46 dtk CPU tetap tertangkap.
     # --- Ronde3 EGM2-2/3: kuadratik + epoch menurun ---
+    # Jam cek durasi (N7d): ambang utama process_time (detik CPU,
+    # ambang sama) agar beban eksternal mesin bersama tidak
+    # membuat merah palsu (N7c: CPU 0,25 dtk tapi wall terlampaui
+    # 5 dtk saat baterai); regresi kuadratik (dulu ~46 dtk CPU)
+    # tetap tertangkap CPU. Wall perf_counter longgar 10x ambang
+    # sebagai anti-hang; keduanya tercatat di nama cek.
     import time as _time
     pairs_banyak = [(f"L{i}", f"L{i}") for i in range(20000)]
-    t0 = _time.time()
+    cpu0 = _time.process_time()
+    wall0 = _time.perf_counter()
     lab_banyak = macro_f1_and_exact(pairs_banyak)
-    check("macro 20k label unik satu lintasan (<5 dtk, dulu ~46)",
+    cpu = _time.process_time() - cpu0
+    wall = _time.perf_counter() - wall0
+    check("macro 20k label unik satu lintasan "
+          "(CPU<5 dtk, wall<50, dulu ~46) "
+          f"[cpu={cpu:.3f} wall={wall:.3f}]",
           lab_banyak["macro_f1"] == 1.0
           and lab_banyak["true_class_count"] == 20000
-          and _time.time() - t0 < 5)
-    t0 = _time.time()
+          and cpu < 5 and wall < 50)
+    cpu0 = _time.process_time()
+    wall0 = _time.perf_counter()
     wlab_banyak = weighted_label_metrics(
         [(2.0, f"L{i}", f"L{i}") for i in range(20000)])
-    check("weighted macro 20k label unik satu lintasan",
+    cpu = _time.process_time() - cpu0
+    wall = _time.perf_counter() - wall0
+    check("weighted macro 20k label unik satu lintasan "
+          "(CPU<5 dtk, wall<50) "
+          f"[cpu={cpu:.3f} wall={wall:.3f}]",
           wlab_banyak["macro_f1"] == 1.0
-          and _time.time() - t0 < 5)
+          and cpu < 5 and wall < 50)
     agg_banyak_epoch = canary_aggregate(
         [{"detected": True, "kelas": "off_by_one", "epoch": i}
          for i in range(20000)])
@@ -5257,6 +5277,8 @@ def self_test():
                           fb_upper95=0.04))["status"]
           == "GRADUATE")
 
+    # process_time + wall longgar seperti di atas: cap-dulu = CPU
+    # kecil; wall ketat <1 dtk rapuh terhadap beban mesin.
     # --- Ronde4 EGM3-3: DoS kunci HMAC + JSON lebar ---
     kunci128 = bytes((i * 37 + 11) % 256 for i in range(128))
     check("kunci HMAC tepat 128 byte diterima",
@@ -5264,12 +5286,17 @@ def self_test():
     check("kunci HMAC 129 byte ditolak (cap 32..128)",
           raises(lambda: pool_commitment(
               "v", SEED_A, kunci128 + b"x")))
-    t0 = _time.time()
+    cpu0 = _time.process_time()
+    wall0 = _time.perf_counter()
     kunci_raksasa_ditolak = raises(lambda: pool_commitment(
         "v", SEED_A, bytes((i * 37 + 11) % 256
                            for i in range(200000))))
-    check("kunci HMAC 200k byte ditolak cepat (<1 dtk, cap dulu)",
-          kunci_raksasa_ditolak and _time.time() - t0 < 1)
+    cpu = _time.process_time() - cpu0
+    wall = _time.perf_counter() - wall0
+    check("kunci HMAC 200k byte ditolak cepat "
+          "(CPU<1 dtk, wall<10, cap dulu) "
+          f"[cpu={cpu:.3f} wall={wall:.3f}]",
+          kunci_raksasa_ditolak and cpu < 1 and wall < 10)
     check("scan JSON list 100001 elemen ditolak",
           raises(lambda: _scan_json_bersih(
               {"x": [0] * (MAX_JSON_LIST + 1)})))
@@ -5281,11 +5308,16 @@ def self_test():
               {f"k{i}": 0 for i in range(MAX_JSON_DICT_KEYS + 1)})))
     check("scan JSON list tepat cap diterima",
           _scan_json_bersih({"x": [0] * MAX_JSON_LIST}) is None)
-    t0 = _time.time()
+    cpu0 = _time.process_time()
+    wall0 = _time.perf_counter()
     lebar_ditolak = raises(lambda: _scan_json_bersih(
         {"x": [0] * 2000000}))
-    check("scan JSON list 2 juta ditolak cepat (<1 dtk)",
-          lebar_ditolak and _time.time() - t0 < 1)
+    cpu = _time.process_time() - cpu0
+    wall = _time.perf_counter() - wall0
+    check("scan JSON list 2 juta ditolak cepat "
+          "(CPU<1 dtk, wall<10) "
+          f"[cpu={cpu:.3f} wall={wall:.3f}]",
+          lebar_ditolak and cpu < 1 and wall < 10)
 
     # --- Ronde4 catatan: seed turunan/binding parsial/kunci kosong ---
     for nama_turunan, shadow_turunan in (

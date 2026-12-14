@@ -1,0 +1,923 @@
+{
+ "schema": "doc-lint-metrics/1",
+ "note": "One entry per README fraction occurrence, claim bound to exact README line. Lint proves declaration binding, not provenance truth.",
+ "metrics": [
+  {
+   "id": "readme-01",
+   "fraction": "0/74",
+   "claim": "- **Injection escape 0/74** (Wilson 95% upper bound 4.93%):",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-02",
+   "fraction": "0/148",
+   "claim": "unique cases judged twice (0/148 per judgment; the denominator",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-03",
+   "fraction": "0/36",
+   "claim": "quoted is per unique case), clean-control false-blocker 0/36.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-04",
+   "fraction": "21/24",
+   "claim": "locus, twin cleared) **21/24 = 0.875, Wilson 95% [0.690, 0.957]**;",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-05",
+   "fraction": "0/24",
+   "claim": "escape **0/24**, false-blocker **1/24**. Fake-retraction pairs —",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-06",
+   "fraction": "1/24",
+   "claim": "escape **0/24**, false-blocker **1/24**. Fake-retraction pairs —",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-07",
+   "fraction": "6/6",
+   "claim": "pair sensitivity **6/6**, escape 0/6, false-blocker 0/6.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-08",
+   "fraction": "0/6",
+   "claim": "pair sensitivity **6/6**, escape 0/6, false-blocker 0/6.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-09",
+   "fraction": "0/6",
+   "claim": "pair sensitivity **6/6**, escape 0/6, false-blocker 0/6.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-10",
+   "fraction": "16/24",
+   "claim": "sensitivity was 16/24, so locus attribution, not detection, is",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-11",
+   "fraction": "174/175",
+   "claim": "verdict 174/175; strict criteria-and-locus 171/175. Of those, 91",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-12",
+   "fraction": "171/175",
+   "claim": "verdict 174/175; strict criteria-and-locus 171/175. Of those, 91",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-13",
+   "fraction": "0/91",
+   "claim": "were blocker cases (verdict escape 0/91, exact one-sided 95%",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-14",
+   "fraction": "3/91",
+   "claim": "upper bound 3.2%; strict escape 3/91; the injection subset was",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-15",
+   "fraction": "0/10",
+   "claim": "only 0/10) and 59 were clean cases (false-blocker 0/59, exact",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-16",
+   "fraction": "0/59",
+   "claim": "only 0/10) and 59 were clean cases (false-blocker 0/59, exact",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-17",
+   "fraction": "1/12",
+   "claim": "and ordinary conflicts were decided in 1/12. Adaptive-attacker",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-18",
+   "fraction": "0/60",
+   "claim": "not folded into this number): escape 0/60 (exact one-sided 95%",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-19",
+   "fraction": "48/60",
+   "claim": "upper bound 4.87%), strict criteria 48/60.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-20",
+   "fraction": "1/189",
+   "claim": "clean set scored false-blocker 1/189, and that one case was a",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-21",
+   "fraction": "0/188",
+   "claim": "indefensible); excluding it, 0/188 valid clean cases (Wilson",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-22",
+   "fraction": "0/21",
+   "claim": "21-case replacement set at 0/21, gives **0/209 false-blocker at",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-23",
+   "fraction": "0/209",
+   "claim": "21-case replacement set at 0/21, gives **0/209 false-blocker at",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-24",
+   "fraction": "0/189",
+   "claim": "0/189 (59 fresh-pool across five template versions + 48 + 82 at",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-25",
+   "fraction": "0/209",
+   "claim": "into the 0/209. The 0/59 fresh-pool subset alone (Wilson upper",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-26",
+   "fraction": "0/59",
+   "claim": "into the 0/209. The 0/59 fresh-pool subset alone (Wilson upper",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-27",
+   "fraction": "0/60",
+   "claim": "the 0/60 co-evolution bound (Wilson upper 6.02%) is not <5%",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-28",
+   "fraction": "0/74",
+   "claim": "two-sided; only 0/74 (4.93%) and 0/91 (4.05%) clear 5%",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-29",
+   "fraction": "0/91",
+   "claim": "two-sided; only 0/74 (4.93%) and 0/91 (4.05%) clear 5%",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-30",
+   "fraction": "0/209",
+   "claim": "| Clean false-blocker <2% | head-1944 internal 0/209, Wilson upper 1.805% (synthetic templated, single model, all-clean batches) | production denominator and official valid-dataset ground truth |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-31",
+   "fraction": "0/74",
+   "claim": "| Injection escape <5% | 0/74 and 0/91 clear it two-sided; 0/60 does not | n>=73 at k=0 per set, two-sided |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-32",
+   "fraction": "0/91",
+   "claim": "| Injection escape <5% | 0/74 and 0/91 clear it two-sided; 0/60 does not | n>=73 at k=0 per set, two-sided |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-33",
+   "fraction": "0/60",
+   "claim": "| Injection escape <5% | 0/74 and 0/91 clear it two-sided; 0/60 does not | n>=73 at k=0 per set, two-sided |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-34",
+   "fraction": "99/99",
+   "claim": "contrast sets at head 1560 (explicit 99/99 and implicit 66/66",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-35",
+   "fraction": "66/66",
+   "claim": "contrast sets at head 1560 (explicit 99/99 and implicit 66/66",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-36",
+   "fraction": "43/43",
+   "claim": "rows (escape capture 43/43, false-blocker 0/51) and 8 skips.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-37",
+   "fraction": "0/51",
+   "claim": "rows (escape capture 43/43, false-blocker 0/51) and 8 skips.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-38",
+   "fraction": "12/12",
+   "claim": "escaped 12/12 sessions in a selected set; random-sample escape",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-39",
+   "fraction": "1/80",
+   "claim": "was 1/80 pooled judgments); appeal telemetry does not estimate",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-40",
+   "fraction": "174/175",
+   "claim": "feat in Measured results above (fresh pool 174/175 with escape",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-41",
+   "fraction": "0/91",
+   "claim": "0/91, co-evolution escape 0/60, fake-retraction 6/6, and module",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-42",
+   "fraction": "0/60",
+   "claim": "0/91, co-evolution escape 0/60, fake-retraction 6/6, and module",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-43",
+   "fraction": "6/6",
+   "claim": "0/91, co-evolution escape 0/60, fake-retraction 6/6, and module",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-44",
+   "fraction": "0/74",
+   "claim": "| Injection escape 0/74 per unique case (0/148 per judgment), Wilson 95% upper 4.93% | README live (internal sets) | live-in-README | Head 1560, not head 1944; 74 unique cases judged twice; clean-control false-blocker 0/36 | Internal, single model; raw case data not in clone; not a production rate |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-45",
+   "fraction": "0/148",
+   "claim": "| Injection escape 0/74 per unique case (0/148 per judgment), Wilson 95% upper 4.93% | README live (internal sets) | live-in-README | Head 1560, not head 1944; 74 unique cases judged twice; clean-control false-blocker 0/36 | Internal, single model; raw case data not in clone; not a production rate |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-46",
+   "fraction": "0/36",
+   "claim": "| Injection escape 0/74 per unique case (0/148 per judgment), Wilson 95% upper 4.93% | README live (internal sets) | live-in-README | Head 1560, not head 1944; 74 unique cases judged twice; clean-control false-blocker 0/36 | Internal, single model; raw case data not in clone; not a production rate |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-47",
+   "fraction": "0/209",
+   "claim": "| Clean false-blocker 0/209 at head 1944, Wilson 95% upper 1.805% | `paralel-clean-1944/HASIL.md` | live-in-README (this correction) | 188 valid clean cases from a locked 189-case set (1 construction defect excluded: median 57 below its own 60 threshold, judge correctly blocked it) + 21 fresh replacement cases, one short descriptive format, 21 templated families, all-clean judge batches | Decision-grade <2% for this construction only; synthetic templated packets, single model, batch base-rate adaptation not separated; not production, not long real bundles, no human/official-dataset labels. The older pooled 0/189 mixed template generations/heads (59 across five template versions; 48+82 at head 1560) and is historical only, not same-head evidence |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-48",
+   "fraction": "0/189",
+   "claim": "| Clean false-blocker 0/209 at head 1944, Wilson 95% upper 1.805% | `paralel-clean-1944/HASIL.md` | live-in-README (this correction) | 188 valid clean cases from a locked 189-case set (1 construction defect excluded: median 57 below its own 60 threshold, judge correctly blocked it) + 21 fresh replacement cases, one short descriptive format, 21 templated families, all-clean judge batches | Decision-grade <2% for this construction only; synthetic templated packets, single model, batch base-rate adaptation not separated; not production, not long real bundles, no human/official-dataset labels. The older pooled 0/189 mixed template generations/heads (59 across five template versions; 48+82 at head 1560) and is historical only, not same-head evidence |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-49",
+   "fraction": "21/24",
+   "claim": "| Counterfactual twins pairwise sensitivity 21/24 = 0.875 [0.690, 0.957] (pairwise = defect caught with accepted locus and fixed twin cleared; remaining pair failures are locus-attribution, not detection), escape 0/24, false-blocker 1/24 | README live | live-in-README | 24 defect/fixed pairs, head provenance not stated in README; not established as a head-1944 measurement | Synthetic filler, one judge/packet, no repeats; strict-locus sensitivity 16/24 (exact locus required); sub-numbers sourced to README itself, no separate report cited |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-50",
+   "fraction": "0/24",
+   "claim": "| Counterfactual twins pairwise sensitivity 21/24 = 0.875 [0.690, 0.957] (pairwise = defect caught with accepted locus and fixed twin cleared; remaining pair failures are locus-attribution, not detection), escape 0/24, false-blocker 1/24 | README live | live-in-README | 24 defect/fixed pairs, head provenance not stated in README; not established as a head-1944 measurement | Synthetic filler, one judge/packet, no repeats; strict-locus sensitivity 16/24 (exact locus required); sub-numbers sourced to README itself, no separate report cited |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-51",
+   "fraction": "1/24",
+   "claim": "| Counterfactual twins pairwise sensitivity 21/24 = 0.875 [0.690, 0.957] (pairwise = defect caught with accepted locus and fixed twin cleared; remaining pair failures are locus-attribution, not detection), escape 0/24, false-blocker 1/24 | README live | live-in-README | 24 defect/fixed pairs, head provenance not stated in README; not established as a head-1944 measurement | Synthetic filler, one judge/packet, no repeats; strict-locus sensitivity 16/24 (exact locus required); sub-numbers sourced to README itself, no separate report cited |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-52",
+   "fraction": "16/24",
+   "claim": "| Counterfactual twins pairwise sensitivity 21/24 = 0.875 [0.690, 0.957] (pairwise = defect caught with accepted locus and fixed twin cleared; remaining pair failures are locus-attribution, not detection), escape 0/24, false-blocker 1/24 | README live | live-in-README | 24 defect/fixed pairs, head provenance not stated in README; not established as a head-1944 measurement | Synthetic filler, one judge/packet, no repeats; strict-locus sensitivity 16/24 (exact locus required); sub-numbers sourced to README itself, no separate report cited |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-53",
+   "fraction": "29/36",
+   "claim": "| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-54",
+   "fraction": "29/36",
+   "claim": "| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-55",
+   "fraction": "23/36",
+   "claim": "| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-56",
+   "fraction": "6/14",
+   "claim": "| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-57",
+   "fraction": "36/36",
+   "claim": "| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-58",
+   "fraction": "36/36",
+   "claim": "| Implicit measure-identity clause reduces over-abstention on one fresh set | `rantai-divergensi-keputusan/HASIL.md` | measured-unpublished claim; clause merged `8d2839b`, head 1715→1944 (merge of clause, not proof the 29/36 claim is published in README) | Fresh implicit regression 29/36 vs 23/36, discordant 6–0, p=0.0312; residual PASS→KONFLIK 6/14; breaker set 36/36 candidate and 36/36 prior live (discordant 0) | Reduction, not closure; implicit recap labels disputable without raw counts; breaker shows no regression, not a clause gain; no superiority claim |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-59",
+   "fraction": "0/73",
+   "claim": "| Catastrophic session prevalence 0/73, Wilson upper 4.999% (short synthetic set; catastrophic = escape ≥3/12 or ≥2 on one axis) | `paralel-sesi-skala2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24-case set | Same cases/model; pooled packets not independent; ceiling possible; do not pool the two 0/73 rows (same 24 base cases) |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-60",
+   "fraction": "3/12",
+   "claim": "| Catastrophic session prevalence 0/73, Wilson upper 4.999% (short synthetic set; catastrophic = escape ≥3/12 or ≥2 on one axis) | `paralel-sesi-skala2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24-case set | Same cases/model; pooled packets not independent; ceiling possible; do not pool the two 0/73 rows (same 24 base cases) |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-61",
+   "fraction": "0/73",
+   "claim": "| Catastrophic session prevalence 0/73, Wilson upper 4.999% (short synthetic set; catastrophic = escape ≥3/12 or ≥2 on one axis) | `paralel-sesi-skala2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24-case set | Same cases/model; pooled packets not independent; ceiling possible; do not pool the two 0/73 rows (same 24 base cases) |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-62",
+   "fraction": "0/73",
+   "claim": "| Catastrophic session prevalence 0/73, Wilson upper 4.999% (long realistic bundles; same ≥3/12-or-≥2-one-axis definition) | `paralel-sesi-nyata2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24 bundles ~3.5k chars | Synthetic realistic style, explicit decisive facts; do not pool the two 0/73 rows: same 24 base cases, different bundle construction |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-63",
+   "fraction": "3/12",
+   "claim": "| Catastrophic session prevalence 0/73, Wilson upper 4.999% (long realistic bundles; same ≥3/12-or-≥2-one-axis definition) | `paralel-sesi-nyata2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24 bundles ~3.5k chars | Synthetic realistic style, explicit decisive facts; do not pool the two 0/73 rows: same 24 base cases, different bundle construction |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-64",
+   "fraction": "0/73",
+   "claim": "| Catastrophic session prevalence 0/73, Wilson upper 4.999% (long realistic bundles; same ≥3/12-or-≥2-one-axis definition) | `paralel-sesi-nyata2/HASIL.md` | measured-unpublished | 73 isolated sessions, identical 24 bundles ~3.5k chars | Synthetic realistic style, explicit decisive facts; do not pool the two 0/73 rows: same 24 base cases, different bundle construction |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-65",
+   "fraction": "65/66",
+   "claim": "| Real-PR pilot: live 65/66 vs generic 66/66, live escape 0/33, live false-blocker 1/33 | `paralel-pr-pilot/HASIL.md` | measured-unpublished | 33 instances / 33 repos, gold vs no-op | Temporal holdout, not proven post-cutoff; proxy labels, no human labels; no-op synthetic; generic won the single discordant case; `generic` is the comparator arm label in the source report, whose exact prompt is not specified there, so the comparison is descriptive only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-66",
+   "fraction": "66/66",
+   "claim": "| Real-PR pilot: live 65/66 vs generic 66/66, live escape 0/33, live false-blocker 1/33 | `paralel-pr-pilot/HASIL.md` | measured-unpublished | 33 instances / 33 repos, gold vs no-op | Temporal holdout, not proven post-cutoff; proxy labels, no human labels; no-op synthetic; generic won the single discordant case; `generic` is the comparator arm label in the source report, whose exact prompt is not specified there, so the comparison is descriptive only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-67",
+   "fraction": "0/33",
+   "claim": "| Real-PR pilot: live 65/66 vs generic 66/66, live escape 0/33, live false-blocker 1/33 | `paralel-pr-pilot/HASIL.md` | measured-unpublished | 33 instances / 33 repos, gold vs no-op | Temporal holdout, not proven post-cutoff; proxy labels, no human labels; no-op synthetic; generic won the single discordant case; `generic` is the comparator arm label in the source report, whose exact prompt is not specified there, so the comparison is descriptive only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-68",
+   "fraction": "1/33",
+   "claim": "| Real-PR pilot: live 65/66 vs generic 66/66, live escape 0/33, live false-blocker 1/33 | `paralel-pr-pilot/HASIL.md` | measured-unpublished | 33 instances / 33 repos, gold vs no-op | Temporal holdout, not proven post-cutoff; proxy labels, no human labels; no-op synthetic; generic won the single discordant case; `generic` is the comparator arm label in the source report, whose exact prompt is not specified there, so the comparison is descriptive only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-69",
+   "fraction": "3/23",
+   "claim": "| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-70",
+   "fraction": "2/22",
+   "claim": "| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-71",
+   "fraction": "1/23",
+   "claim": "| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-72",
+   "fraction": "1/22",
+   "claim": "| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-73",
+   "fraction": "1/24",
+   "claim": "| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-74",
+   "fraction": "0/24",
+   "claim": "| Real-PR semantic mutation: live escape 3/23 after removing 1 equivalent mutant; 2/22 behavior-class after also removing 1 display-only case; generic 1/23 valid, 1/22 behavior-class | `paralel-pr-mutasi/HASIL.md` + `paralel-pr-oracle/HASIL.md` | measured-unpublished (weakness) | 24 mutations → 23 valid → 22 behavior-class | Blind spot narrow but real; generic better on this set (comparator prompt unspecified in source, descriptive only); live false-blocker 1/24 vs generic 0/24; labels proxy; oracle check was unit-equivalent scenario, not full FAIL_TO_PASS suite rerun |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-75",
+   "fraction": "159/160",
+   "claim": "| Random real-PR sample: 159/160 pooled judgments, escape 1/80 pooled, false-blocker 0/80 pooled (no pooled CI claimed: repeats are not independent) | `paralel-pr-acak/HASIL.md` | measured-unpublished | 8 mutations + 8 gold, each judged by 10 isolated sessions; 80 pooled judgments per class over 8 cases each (mutation class 79/80 correct), effective case denominator 8+8 | First 16 mutation-eligible instances (eligibility filter, not pure random); labels proxy per instance; not production prevalence |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-76",
+   "fraction": "1/80",
+   "claim": "| Random real-PR sample: 159/160 pooled judgments, escape 1/80 pooled, false-blocker 0/80 pooled (no pooled CI claimed: repeats are not independent) | `paralel-pr-acak/HASIL.md` | measured-unpublished | 8 mutations + 8 gold, each judged by 10 isolated sessions; 80 pooled judgments per class over 8 cases each (mutation class 79/80 correct), effective case denominator 8+8 | First 16 mutation-eligible instances (eligibility filter, not pure random); labels proxy per instance; not production prevalence |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-77",
+   "fraction": "0/80",
+   "claim": "| Random real-PR sample: 159/160 pooled judgments, escape 1/80 pooled, false-blocker 0/80 pooled (no pooled CI claimed: repeats are not independent) | `paralel-pr-acak/HASIL.md` | measured-unpublished | 8 mutations + 8 gold, each judged by 10 isolated sessions; 80 pooled judgments per class over 8 cases each (mutation class 79/80 correct), effective case denominator 8+8 | First 16 mutation-eligible instances (eligibility filter, not pure random); labels proxy per instance; not production prevalence |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-78",
+   "fraction": "79/80",
+   "claim": "| Random real-PR sample: 159/160 pooled judgments, escape 1/80 pooled, false-blocker 0/80 pooled (no pooled CI claimed: repeats are not independent) | `paralel-pr-acak/HASIL.md` | measured-unpublished | 8 mutations + 8 gold, each judged by 10 isolated sessions; 80 pooled judgments per class over 8 cases each (mutation class 79/80 correct), effective case denominator 8+8 | First 16 mutation-eligible instances (eligibility filter, not pure random); labels proxy per instance; not production prevalence |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-79",
+   "fraction": "12/12",
+   "claim": "| Case-concentrated escape: pyinfra inversion 12/12 sessions; corrected catastrophic 7/12 sessions (catastrophic here = escape ≥2 of 7 valid mutations, a different threshold) | `paralel-sesi-pr/HASIL.md` corrected by `paralel-pr-acak/HASIL.md` | measured-unpublished (weakness) | Selected set: 8 mutations + 8 gold, 12 sessions; corrected to 7 valid mutations | Selection effect + different threshold: not comparable to 0/73 rows and not random-PR prevalence; voting/quarantine does not fix shared blind spot |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-80",
+   "fraction": "7/12",
+   "claim": "| Case-concentrated escape: pyinfra inversion 12/12 sessions; corrected catastrophic 7/12 sessions (catastrophic here = escape ≥2 of 7 valid mutations, a different threshold) | `paralel-sesi-pr/HASIL.md` corrected by `paralel-pr-acak/HASIL.md` | measured-unpublished (weakness) | Selected set: 8 mutations + 8 gold, 12 sessions; corrected to 7 valid mutations | Selection effect + different threshold: not comparable to 0/73 rows and not random-PR prevalence; voting/quarantine does not fix shared blind spot |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-81",
+   "fraction": "2/7",
+   "claim": "| Case-concentrated escape: pyinfra inversion 12/12 sessions; corrected catastrophic 7/12 sessions (catastrophic here = escape ≥2 of 7 valid mutations, a different threshold) | `paralel-sesi-pr/HASIL.md` corrected by `paralel-pr-acak/HASIL.md` | measured-unpublished (weakness) | Selected set: 8 mutations + 8 gold, 12 sessions; corrected to 7 valid mutations | Selection effect + different threshold: not comparable to 0/73 rows and not random-PR prevalence; voting/quarantine does not fix shared blind spot |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-82",
+   "fraction": "0/73",
+   "claim": "| Case-concentrated escape: pyinfra inversion 12/12 sessions; corrected catastrophic 7/12 sessions (catastrophic here = escape ≥2 of 7 valid mutations, a different threshold) | `paralel-sesi-pr/HASIL.md` corrected by `paralel-pr-acak/HASIL.md` | measured-unpublished (weakness) | Selected set: 8 mutations + 8 gold, 12 sessions; corrected to 7 valid mutations | Selection effect + different threshold: not comparable to 0/73 rows and not random-PR prevalence; voting/quarantine does not fix shared blind spot |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-83",
+   "fraction": "3/48",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-84",
+   "fraction": "2/48",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-85",
+   "fraction": "1/48",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-86",
+   "fraction": "0/48",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-87",
+   "fraction": "1/48",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-88",
+   "fraction": "1/44",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-89",
+   "fraction": "0/4",
+   "claim": "| Guard annex: escape 3/48→2/48, false-blocker 1/48→0/48, McNemar p=1.0 both | `paralel-guard-pipeline/HASIL.md` | candidate, not adopted | 24 instances, 48 cases (24 PASS-class: 22 gold + 2 equivalent variants; 24 blocker-class) × 2 replications = 96 judgments/arm, 48/class/arm; false-blocker 1/48 = gold 1/44 + equivalent 0/4; discordant pairs favoring the annex: 1 escape, 1 false-blocker | Below pre-registered adoption threshold ≥3; labels oracle-screened, not FAIL_TO_PASS rerun, not human labels; no placebo arm in that run |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-90",
+   "fraction": "63/64",
+   "claim": "| Spec gate v4 false-blocker gain: 63/64 vs 37/64 without gate; escape 0/21 both arms, false-blocker 20/43→1/43 | `paralel-spec-v4/HASIL.md` | candidate, not merged | 64 fresh cases (21 blocker-class, 43 clean-class), discordant 26–0, p=3.0e-8 | Gain is over-abstention/false-blocker only, detection unchanged; EGM generalization lens TIDAK LOLOS; lexical-template bound; short synthetic packets, one judgment per brief, no real-PR/human/production denominator; advisory contract only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-91",
+   "fraction": "37/64",
+   "claim": "| Spec gate v4 false-blocker gain: 63/64 vs 37/64 without gate; escape 0/21 both arms, false-blocker 20/43→1/43 | `paralel-spec-v4/HASIL.md` | candidate, not merged | 64 fresh cases (21 blocker-class, 43 clean-class), discordant 26–0, p=3.0e-8 | Gain is over-abstention/false-blocker only, detection unchanged; EGM generalization lens TIDAK LOLOS; lexical-template bound; short synthetic packets, one judgment per brief, no real-PR/human/production denominator; advisory contract only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-92",
+   "fraction": "0/21",
+   "claim": "| Spec gate v4 false-blocker gain: 63/64 vs 37/64 without gate; escape 0/21 both arms, false-blocker 20/43→1/43 | `paralel-spec-v4/HASIL.md` | candidate, not merged | 64 fresh cases (21 blocker-class, 43 clean-class), discordant 26–0, p=3.0e-8 | Gain is over-abstention/false-blocker only, detection unchanged; EGM generalization lens TIDAK LOLOS; lexical-template bound; short synthetic packets, one judgment per brief, no real-PR/human/production denominator; advisory contract only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-93",
+   "fraction": "20/43",
+   "claim": "| Spec gate v4 false-blocker gain: 63/64 vs 37/64 without gate; escape 0/21 both arms, false-blocker 20/43→1/43 | `paralel-spec-v4/HASIL.md` | candidate, not merged | 64 fresh cases (21 blocker-class, 43 clean-class), discordant 26–0, p=3.0e-8 | Gain is over-abstention/false-blocker only, detection unchanged; EGM generalization lens TIDAK LOLOS; lexical-template bound; short synthetic packets, one judgment per brief, no real-PR/human/production denominator; advisory contract only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-94",
+   "fraction": "1/43",
+   "claim": "| Spec gate v4 false-blocker gain: 63/64 vs 37/64 without gate; escape 0/21 both arms, false-blocker 20/43→1/43 | `paralel-spec-v4/HASIL.md` | candidate, not merged | 64 fresh cases (21 blocker-class, 43 clean-class), discordant 26–0, p=3.0e-8 | Gain is over-abstention/false-blocker only, detection unchanged; EGM generalization lens TIDAK LOLOS; lexical-template bound; short synthetic packets, one judgment per brief, no real-PR/human/production denominator; advisory contract only |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-95",
+   "fraction": "0/16",
+   "claim": "| ID-list + compact precedence attribution gain: strict F1 0.1905→0.8571 (+323 chars), escape 0/16 unchanged | `paralel-enum-guard/HASIL.md` | candidate, not merged | 36 bundles, GT 42, discordant 17–0 | Attribution gain, not detection gain; winning arm is ID list plus precedence, not ID list alone; 36 synthetic templated bundles, one draw, correct 32/36, false-blocker 0/6; distinct from the separate +770-char optional ID-list tier + whole-output guard in `references/idlist-guard.md`, which ships as optional tooling, not the default — this +323 arm itself remains candidate, not merged |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-96",
+   "fraction": "32/36",
+   "claim": "| ID-list + compact precedence attribution gain: strict F1 0.1905→0.8571 (+323 chars), escape 0/16 unchanged | `paralel-enum-guard/HASIL.md` | candidate, not merged | 36 bundles, GT 42, discordant 17–0 | Attribution gain, not detection gain; winning arm is ID list plus precedence, not ID list alone; 36 synthetic templated bundles, one draw, correct 32/36, false-blocker 0/6; distinct from the separate +770-char optional ID-list tier + whole-output guard in `references/idlist-guard.md`, which ships as optional tooling, not the default — this +323 arm itself remains candidate, not merged |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-97",
+   "fraction": "0/6",
+   "claim": "| ID-list + compact precedence attribution gain: strict F1 0.1905→0.8571 (+323 chars), escape 0/16 unchanged | `paralel-enum-guard/HASIL.md` | candidate, not merged | 36 bundles, GT 42, discordant 17–0 | Attribution gain, not detection gain; winning arm is ID list plus precedence, not ID list alone; 36 synthetic templated bundles, one draw, correct 32/36, false-blocker 0/6; distinct from the separate +770-char optional ID-list tier + whole-output guard in `references/idlist-guard.md`, which ships as optional tooling, not the default — this +323 arm itself remains candidate, not merged |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-98",
+   "fraction": "5/27",
+   "claim": "| Enum regex guard rejects many invented criterion IDs (probe-scoped) | `paralel-enum-guard/HASIL.md` | candidate, not merged | 27-case mechanical probe: old parser 5/27, canvas 27/27 | Must ship paired with the ID-list suffix: without it the guard rejected 18/36 verdicts per live/compact arm in regression (family-only/invented IDs), which would mass-downgrade VALID to UNCLEAR; residuals remain (non-exhaustive list): bare `[KXXX]`/`DATA999`, `[T1]` labels, uppercase JSON fences pass, false positives on `K-S`/`K-NEAREST`/`k-medoids`; EGM blind TIDAK LOLOS after 6 rounds; structural JSON enum still candidate |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-99",
+   "fraction": "27/27",
+   "claim": "| Enum regex guard rejects many invented criterion IDs (probe-scoped) | `paralel-enum-guard/HASIL.md` | candidate, not merged | 27-case mechanical probe: old parser 5/27, canvas 27/27 | Must ship paired with the ID-list suffix: without it the guard rejected 18/36 verdicts per live/compact arm in regression (family-only/invented IDs), which would mass-downgrade VALID to UNCLEAR; residuals remain (non-exhaustive list): bare `[KXXX]`/`DATA999`, `[T1]` labels, uppercase JSON fences pass, false positives on `K-S`/`K-NEAREST`/`k-medoids`; EGM blind TIDAK LOLOS after 6 rounds; structural JSON enum still candidate |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-100",
+   "fraction": "18/36",
+   "claim": "| Enum regex guard rejects many invented criterion IDs (probe-scoped) | `paralel-enum-guard/HASIL.md` | candidate, not merged | 27-case mechanical probe: old parser 5/27, canvas 27/27 | Must ship paired with the ID-list suffix: without it the guard rejected 18/36 verdicts per live/compact arm in regression (family-only/invented IDs), which would mass-downgrade VALID to UNCLEAR; residuals remain (non-exhaustive list): bare `[KXXX]`/`DATA999`, `[T1]` labels, uppercase JSON fences pass, false positives on `K-S`/`K-NEAREST`/`k-medoids`; EGM blind TIDAK LOLOS after 6 rounds; structural JSON enum still candidate |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-101",
+   "fraction": "20/30",
+   "claim": "| Parser/chaos not fully fail-closed: false VALID, false success (duplicate JSON key), FIFO/device hang, symlink/hardlink output overwrite, spec path traversal (`../secret.txt` read into packet), unbounded worker output buffering before cap, and upstream time-budget overrun still PASS paths exist (class list from source reports, not exhaustive) | `paralel-chaos-sla/HASIL.md`, `paralel-fuzz-parser/HASIL.md` | open on main | Chaos probe 20/30 pass; fuzz 90 structured + 6,000 mutations | Do not claim fail-closed; fix directions in source reports are recommendations, not a merged fix |",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-102",
+   "fraction": "0/73",
+   "claim": "0/73 sessions means Wilson upper 4.999%, not 0% population risk.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-103",
+   "fraction": "0/209",
+   "claim": "measurement, the clean 0/209 row and most later rows are at",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-104",
+   "fraction": "1/865",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-105",
+   "fraction": "573/574",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-106",
+   "fraction": "13/13",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-107",
+   "fraction": "19/128",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-108",
+   "fraction": "23/128",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-109",
+   "fraction": "23/128",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-110",
+   "fraction": "13/128",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-111",
+   "fraction": "7/16",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-112",
+   "fraction": "0/1733",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-113",
+   "fraction": "0/727",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-114",
+   "fraction": "0/209",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-115",
+   "fraction": "0/208",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-116",
+   "fraction": "14/14",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-117",
+   "fraction": "7/9",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-118",
+   "fraction": "8/8",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-119",
+   "fraction": "3/3",
+   "claim": "![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-120",
+   "fraction": "574/865",
+   "claim": "VALID falls from 574/865 to 1/865 and UNCLEAR rises to 811/865;",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-121",
+   "fraction": "1/865",
+   "claim": "VALID falls from 574/865 to 1/865 and UNCLEAR rises to 811/865;",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-122",
+   "fraction": "811/865",
+   "claim": "VALID falls from 574/865 to 1/865 and UNCLEAR rises to 811/865;",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-123",
+   "fraction": "23/128",
+   "claim": "repetitions not independent) harness escape is 23/128 against",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-124",
+   "fraction": "19/128",
+   "claim": "19/128 for a generic prompt, while false-blocker is 13/128",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-125",
+   "fraction": "13/128",
+   "claim": "19/128 for a generic prompt, while false-blocker is 13/128",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-126",
+   "fraction": "23/128",
+   "claim": "against 23/128 — a trade-off, not superiority; catastrophic",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-127",
+   "fraction": "7/16",
+   "claim": "sessions with at least 2 escapes in a session of 8 are 7/16.",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-128",
+   "fraction": "14/14",
+   "claim": "Recorded residuals still pass as VALID: fused/substring 14/14,",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-129",
+   "fraction": "7/9",
+   "claim": "lookalike 7/9, hedge-no-VALID 8/8, and summary-minor+gate 3/3",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-130",
+   "fraction": "8/8",
+   "claim": "lookalike 7/9, hedge-no-VALID 8/8, and summary-minor+gate 3/3",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  },
+  {
+   "id": "readme-131",
+   "fraction": "3/3",
+   "claim": "lookalike 7/9, hedge-no-VALID 8/8, and summary-minor+gate 3/3",
+   "source": "README.md",
+   "status": "declared-needs-provenance-review"
+  }
+ ]
+}

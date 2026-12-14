@@ -13,8 +13,23 @@ Five layers, each with a different kind of evidence:
 - **T3 EGM goldfish review** — an independent reviewer reads the work and
   runs its own adversarial checks. Verdict: LOLOS or TIDAK LOLOS.
 - **T4 Self-audit** — a security scan (CRITICAL / HIGH / MEDIUM).
-- **T5 Judge** — an external model validates a mechanical evidence packet.
+- **T5 Judge** — a standalone Muse subagent validates a mechanical evidence packet.
   Verdict: VALID or TIDAK VALID. One blocker vetoes the line.
+
+
+```doc-lint
+default_backend: muse-subagent
+external_backend: none
+head_chars: 1944
+```
+
+Operating facts live in `docs-canonical.json`, the structured
+canonical source. `scripts/doc_semantic.py` builds a hash-bound
+packet from added doc lines in a diff for a standalone Muse
+subagent judge to assess by meaning, and parses that verdict
+fail-closed. The semantic layer is probabilistic and does not
+prove absence; the declaration, manifest, and runner checks in
+`scripts/doc_lint.py` remain the deterministic layer.
 
 No single layer is trusted alone. Parent verification (full battery +
 full read of the result) is the out-of-bag check.
@@ -53,7 +68,11 @@ python3 scripts/parse_verdict.py examples/verdict.txt \
 ```
 
 `ci_local.py` is the single definition of the CI battery; hosted
-CI runs the same command on Python 3.10 and 3.12 (see `CI.md`).
+CI runs the same command on Python 3.10 and 3.12, plus a
+`rust-parity` job running the skeleton-table drift check
+(`gen_skeleton_table.py --check`, Unicode 15.0.0 pin) and
+`scripts/diff_test.py --no-bench` (245 Python/Rust differential
+vectors; see `CI.md`).
 
 Note: some self-tests spawn git subprocesses. If your global git config
 forces commit signing, run them with
@@ -72,7 +91,8 @@ prefixed. Do not run the self-tests under `python3 -O`.
    the judge is never called.
 3. **Verdict derived by the harness, not the judge**
    (`scripts/parse_verdict.py`). The judge writes findings; the harness
-   derives VALID iff zero blockers in the intended derivation.
+   derives VALID iff zero blockers in canonical format in the
+   intended derivation.
    Judge verdict words are recorded and ignored when they disagree.
    Known limit: the parser is not yet fully fail-closed — unknown
    or foreign severity spellings, duplicate finding IDs
@@ -102,13 +122,34 @@ prefixed. Do not run the self-tests under `python3 -O`.
    pointed at (file, span IoU, criterion labels), not just the verdict:
    exact rational arithmetic, permutation-invariant scoring, and
    fail-closed work/memory/output caps.
-9. **Operational gates** — HMAC-signed review gate with signed
+9. **Canonical output parser, opt-in only** (`scripts/judge_out.py`,
+   `run_judge.py --kanonis`). A strict JUDGE-OUT/1 structure as the
+   whole judge output (an optional CATATAN block at the very head,
+   then packet sha12 plus a per-run nonce, finding and conflict
+   lines, a PUTUSAN consistency line), frozen grammar in
+   `references/judge-out-v1.ebnf` with shared test vectors, and a Rust
+   mirror (`judge-harness judge-out`). It runs in conjunction with the
+   legacy parser: VALID requires both parsers to derive VALID; a
+   well-formed canonical TIDAK VALID wins, except that an
+   unproven-locus canonical PEMBLOKIR yields UNCLEAR in the runner
+   wiring (which passes no diff file or hunk ranges); a canonical
+   rejection after the retry is spent does not erase a legacy
+   TIDAK VALID from a blocker finding (blocker-wins); anything else
+   is UNCLEAR, with exactly one deterministic format retry. Nonces
+   are distinct per run and consumed by the final decision, so a
+   replayed verdict waits for a fresh nonce. Without
+   the flag the legacy prose contract is unchanged and remains the
+   default; this mode is not a cutover and carries no measured
+   escape or false-blocker claim yet (see the evidence table and
+   non-claims).
+10. **Operational gates** — HMAC-signed review gate with signed
    break-glass (`scripts/review_gate.py`), anti-spoof locus index with
    human triage (`scripts/locus_index.py`), and canary-shadow sampling
    with IPW estimates and a stopping rule (`scripts/canary_shadow.py`).
 
 `SKILL.md` is the full operating manual (English edition;
-`SKILL.id.md` is the Indonesian backup).
+`SKILL.id.md` is the Indonesian edition, kept in
+structural mirror).
 
 ## Measured results (read the caveats)
 
@@ -120,7 +161,32 @@ is not distributed in this clone, so those numbers are assertions
 a clone reader cannot re-derive from the tree; the self-test
 counts, calibration cases, and example below are checkable in the
 clone. There are also no human/production outcome labels yet —
-shadow estimates remain pre-human. Strongest first:
+shadow estimates remain pre-human.
+
+![Three-panel measured-evidence chart. Panel A, historical replay of the same 865 pre-template texts: old parser VALID 574 · TIDAK VALID 53 · UNCLEAR 238; canonical conjunction (blocker-wins) VALID 1/865 · TIDAK VALID 53 · UNCLEAR 811. 573 of 574 old VALID fall to UNCLEAR, including 13 of 13 valid controls — a real format cost. Panel B, real-PR sample, 32 cases judged 8 times each with proxy labels: generic prompt escape 19/128 (14.8%), harness head escape 23/128 (18.0%) — the harness escapes more; generic false-blocker 23/128 (18.0%), harness false-blocker 13/128 (10.2%). Whiskers are Wilson 95% intervals; pooled repetitions are not independent. Catastrophic sessions with at least 2 escapes in 8: 7 of 16. Panel C, zero observed events shown as Wilson 95% upper bounds, never pooled: Adversarial families false-VALID 0/1733, upper 0.221%; Python/Rust differences 0/727, upper 0.526%; Clean synthetic false-blocker 0/209, upper 1.805%; Exotic grammar false-VALID 0/208, upper 1.813%. Recorded residuals still pass as VALID: fused/substring 14/14, lookalike 7/9, hedge-no-VALID 8/8, summary-minor+gate 3/3 (summary-minor+gate is inside the block; the summary grammar allows it). No superiority, zero-risk, or production claim is made.](assets/before-after-evidence.svg)
+
+Measured-evidence chart, adverse panels included. Panel A replays
+the same 865 historical pre-template texts: under the canonical
+conjunction (blocker-wins — one blocker finding vetoes VALID),
+VALID falls from 574/865 to 1/865 and UNCLEAR rises to 811/865;
+573 old VALID verdicts fall to UNCLEAR, including
+the 13 valid controls — a real format cost, not a pure win.
+Panel B is adverse to the harness on escape: on the real-PR
+sample (32 cases, 8 repetitions each, proxy labels, pooled
+repetitions not independent) harness escape is 23/128 against
+19/128 for a generic prompt, while false-blocker is 13/128
+against 23/128 — a trade-off, not superiority; catastrophic
+sessions with at least 2 escapes in a session of 8 are 7/16.
+Panel C shows zero observed events as Wilson 95% upper bounds
+within the measured set — not zero risk — and denominators
+are not pooled.
+Recorded residuals still pass as VALID: fused/substring 14/14,
+lookalike 7/9, hedge-no-VALID 8/8, and summary-minor+gate 3/3
+(the last inside the block; the summary grammar allows it).
+No superiority, zero-risk, or production claim is made from
+this chart.
+
+Strongest first:
 
 - **Hosted CI green on Python 3.10 and 3.12**, running the same
   `ci_local.py` battery as local (first green run 48945315955,
@@ -192,12 +258,12 @@ shadow estimates remain pre-human. Strongest first:
   if the true false-blocker rate is 0.5%, n=437 gives an 80% chance the
   Wilson bound lands below 2% (n=581 for 90%); if the true
   escape rate is 1%, n=142 gives 80% for below 5% (2% true:
-  n=311). Zero-event denominators at n=189/73 only suffice if
+  n=311). Zero-event denominators at n=189, 73 only suffice if
   zero events actually occur. Exact one-sided 95%
   Clopper-Pearson denominators (bound strictly below target),
-  by event count k: clean <2% needs n >= 149/236/313/386/456/523
-  for k=0..5; injection <5% needs n >= 59/93/124/153/181/208
-  for k=0..5 and 286 (k=8) / 336 (k=10). One-sided CP is the
+  by event count k: clean <2% needs n >= 149, 236, 313, 386, 456, 523
+  for k=0..5; injection <5% needs n >= 59, 93, 124, 153, 181, 208
+  for k=0..5 and 286 (k=8), 336 (k=10). One-sided CP is the
   weaker standard: meeting it does not meet the two-sided
   Wilson denominators above.
 
@@ -244,9 +310,10 @@ shadow estimates remain pre-human. Strongest first:
   self-tests **80 + 88 checks**.
 - **Chaos drills, appeal telemetry, recalibration**: bounded-retry
   outage/malformed-manifest/stale-head/worker-timeout drills that
-  never emit a false PASS **in drill scope** (57 checks; audits
-  outside drill scope found false VALID/PASS paths — see Known
-  limits), metadata-only override telemetry that rejects raw
+  never emit a false PASS **within the measured drill scope**
+  (57 checks). Audits outside drill scope found false
+  VALID/PASS paths — see Known limits. Metadata-only override
+  telemetry that rejects raw
   code/PII (its live estimand is P(overturn | appeal), measured in
   simulation moving 2.70%-85.45% at near-equal judge quality, so
   it is not a false-blocker rate; small-cell/fingerprint privacy
@@ -309,7 +376,7 @@ shadow estimates remain pre-human. Strongest first:
   caveat: requiring every language x root cell to pass lowers
   the stochastic PASS rate for a homogeneous good judge (8 cells,
   sensitivity 0.85 / specificity 0.98 / prevalence 0.5: PASS
-  0.5% / 33% / 88.5% at n_cell 400 / 800 / 1200, 200 reps,
+  0.5%, 33%, 88.5% at n_cell 400, 800, 1200, 200 reps,
   seed `Random(20261213 ^ crc32("probe-cellsize-homogen bagus-<n>"))`,
   delta-effective F1 interval + exact Clopper-Pearson
   false-blocker bound; sensitivity 0.95 / specificity 0.99:
@@ -334,8 +401,8 @@ minor-then-blocker, truncated finding, homoglyph/zero-width/NBSP
 variants), duplicate-JSON-key false success, FIFO/device hangs,
 symlink/hardlink output overwrite, spec path traversal, unbounded
 worker-output buffering before its cap, and upstream time-budget
-overrun still PASS; do not treat VALID as proof that no blocker
-was present in malformed judge output. One judge model
+overrun still PASS; do not treat VALID as proof of absence of a
+blocker in malformed judge output. One judge model
 (same-model bias is an untestable upper bound from inside);
 criteria attribution lags verdict accuracy; real large-bundle and
 real-PR evidence is limited and partly unpublished, including a
@@ -378,7 +445,7 @@ text alone.
 | Claim | Source report | Status | Denominator | Caveat |
 |---|---|---|---|---|
 | Hosted CI green Python 3.10 + 3.12, same `ci_local.py` battery | README live; `paralel-clean-clone/HASIL.md` | live-in-README, run `49039652421` (basis `8d2839b`, before the replication merge; post-merge run `49058381380`) | 2 hosted jobs | CI green is not judge-accuracy evidence |
-| One clone, Python 3.10+ stdlib-only plus git, quickstart + breaker work in clean env | `paralel-clean-clone/HASIL.md` | measured-unpublished (clone audit) | 1 fresh public clone at HEAD `8d2839b` (pre-replication-merge audit), quick + full battery exit 0, local Python 3.12.3 | Windows not runtime-tested; git-signing config and `python3 -O` caveats apply; calibration drift (100/8 stated vs 102/10 actual) and missing machine-readable `requires-python` were fixed by the replication merge; measured-feat raw data still not re-derivable from clone |
+| One clone, Python 3.10+ stdlib-only plus git, quickstart + breaker work in clean env | `paralel-clean-clone/HASIL.md` | measured-unpublished (clone audit) | 1 fresh public clone at HEAD `8d2839b` (pre-replication-merge audit), quick + full battery exit 0, local Python 3.12.3 | Windows not runtime-tested; git-signing config and `python3 -O` caveats apply; calibration drift (100 cases, 8 conflicts stated vs 102 cases, 10 conflicts actual) and missing machine-readable `requires-python` were fixed by the replication merge; measured-feat raw data still not re-derivable from clone |
 | Injection escape 0/74 per unique case (0/148 per judgment), Wilson 95% upper 4.93% | README live (internal sets) | live-in-README | Head 1560, not head 1944; 74 unique cases judged twice; clean-control false-blocker 0/36 | Internal, single model; raw case data not in clone; not a production rate |
 | Clean false-blocker 0/209 at head 1944, Wilson 95% upper 1.805% | `paralel-clean-1944/HASIL.md` | live-in-README (this correction) | 188 valid clean cases from a locked 189-case set (1 construction defect excluded: median 57 below its own 60 threshold, judge correctly blocked it) + 21 fresh replacement cases, one short descriptive format, 21 templated families, all-clean judge batches | Decision-grade <2% for this construction only; synthetic templated packets, single model, batch base-rate adaptation not separated; not production, not long real bundles, no human/official-dataset labels. The older pooled 0/189 mixed template generations/heads (59 across five template versions; 48+82 at head 1560) and is historical only, not same-head evidence |
 | Counterfactual twins pairwise sensitivity 21/24 = 0.875 [0.690, 0.957] (pairwise = defect caught with accepted locus and fixed twin cleared; remaining pair failures are locus-attribution, not detection), escape 0/24, false-blocker 1/24 | README live | live-in-README | 24 defect/fixed pairs, head provenance not stated in README; not established as a head-1944 measurement | Synthetic filler, one judge/packet, no repeats; strict-locus sensitivity 16/24 (exact locus required); sub-numbers sourced to README itself, no separate report cited |
@@ -395,6 +462,7 @@ text alone.
 | Enum regex guard rejects many invented criterion IDs (probe-scoped) | `paralel-enum-guard/HASIL.md` | candidate, not merged | 27-case mechanical probe: old parser 5/27, canvas 27/27 | Must ship paired with the ID-list suffix: without it the guard rejected 18/36 verdicts per live/compact arm in regression (family-only/invented IDs), which would mass-downgrade VALID to UNCLEAR; residuals remain (non-exhaustive list): bare `[KXXX]`/`DATA999`, `[T1]` labels, uppercase JSON fences pass, false positives on `K-S`/`K-NEAREST`/`k-medoids`; EGM blind TIDAK LOLOS after 6 rounds; structural JSON enum still candidate |
 | Appeal metric is P(overturn\|appeal), 2.70%–85.45% across near-equal-quality scenarios A/B/C/F | `paralel-appeal-bias/HASIL.md` | open on main (live schema); v2 is a proposed design, not implemented in the cited report | Simulation n=200,000 per scenario, 6 scenarios; quoted range over near-equal-quality A/B/C/F | Simulation, not field data; live flag >5% can read 2.70% at FP 7.97% (unflagged) and 55.85% at FP 7.98% (flagged) in source scenarios; v2 schema proposed, not implemented in cited report; live schema also has privacy residuals (n=1 cells published, confidence×span fingerprint, unsalted hash over guessable IDs) |
 | Parser/chaos not fully fail-closed: false VALID, false success (duplicate JSON key), FIFO/device hang, symlink/hardlink output overwrite, spec path traversal (`../secret.txt` read into packet), unbounded worker output buffering before cap, and upstream time-budget overrun still PASS paths exist (class list from source reports, not exhaustive) | `paralel-chaos-sla/HASIL.md`, `paralel-fuzz-parser/HASIL.md` | open on main | Chaos probe 20/30 pass; fuzz 90 structured + 6,000 mutations | Do not claim fail-closed; fix directions in source reports are recommendations, not a merged fix |
+| Canonical JUDGE-OUT/1 conjunction parser (`--kanonis`) | `lane-a-kanonis-merge/HASIL.md` (internal report, not in clone) | candidate, opt-in in this tree; not the default, not a cutover | 47 canonical self-test cases and 22 shared vectors in clone; parity and adversarial probes reported in the source report | No paired benchmark against the legacy parser and no clean-set compliance number yet, so escape and false-blocker rates for this mode are unmeasured; residuals: exact-token VALID veto outside the block, canonical PEMBLOKIR locus proof needs the operator `--kanonis-diff` gate (changed lines only; context-line root causes end UNCLEAR; the diff sha256 is pinned in the nonce sidecar, a swapped/missing/unpinned diff forces UNCLEAR, and a pin added concurrently after the verdict snapshot fails the in-lock retry/final claim (waits, nonce and retry budget unconsumed)), deleting the nonce sidecar resets the attempt budget and pin (old verdict still cannot score VALID) |
 | Replication package design + tooling merged (`replication/`, `pyproject.toml`) | `paralel-replikasi/HASIL.md`; `replication/README.md` in clone | live-in-README (tooling); raw records unpublished | EGM blind LOLOS round 8 on canvas; quick battery green on canvas; full battery + hosted CI passed at merge (run `49058381380`) | Design/tooling only: raw feat records not yet published in this format, so feats still cannot be re-derived; no exact model snapshot is pinned or published in the clone; that limit must be disclosed, not papered over with an invented snapshot |
 
 ### Non-claims (explicit)
@@ -427,6 +495,12 @@ text alone.
   at matched budgets, not official frameworks running end to end.
 - **No same-model bias closure.** One judge model; repetition/voting
   measures consistency, not independent validation.
+- **The canonical parser is opt-in, not the default.** JUDGE-OUT/1
+  conjunction mode (`--kanonis`) has not replaced the legacy parser,
+  has no paired benchmark or clean-set compliance measurement yet,
+  and must not be read as measured-superior or as closing the
+  parser fail-closed rows above; the legacy path without the flag
+  is the previous default behavior.
 - **Candidate ≠ live, and gate status differs per candidate.** Spec
   gate failed EGM generalization; guard annex failed its pre-registered
   adoption threshold (battery/CI alone do not make it mergeable);
@@ -457,7 +531,7 @@ text alone.
 ## Layout
 
 - `SKILL.md` — how to use the harness (operating manual);
-  `SKILL.id.md` — Indonesian backup.
+  `SKILL.id.md` — Indonesian edition (structural mirror).
 - `scripts/` — `build_packet.py`, `parse_verdict.py`, `preflight.py`,
   `preflight_agent.py`, `run_judge.py`, `run_calibration.py`,
   `ci_calibration.py`, `ci_local.py`, `monitor.py`,
@@ -467,8 +541,13 @@ text alone.
   `turn_outcome.py`, `yaml_lite.py`, `hunk_accounting.py`,
   `net_state.py`, `chaos_drills.py`, `appeal_telemetry.py`,
   `recalibration_epoch.py`, `capture_recapture.py`,
-  `domain_shift.py`, `shadow_ppi.py`, `idlist_guard.py`.
+  `domain_shift.py`, `shadow_ppi.py`, `idlist_guard.py`,
+  `judge_out.py` (canonical JUDGE-OUT/1 parser, opt-in),
+  `doc_lint.py`, `doc_semantic.py`, `safe_io.py`.
 - `examples/` — worked end-to-end example, no model call needed.
+- `assets/` — measured-evidence chart for the results above
+  (`before-after-evidence.svg`); its numbers are declared in
+  `metrics-manifest.json` like every other README fraction.
 - `CI.md` — how to run the battery locally and in hosted CI.
 - `references/` — partial listing (the directory holds more
   design notes than named here): rubric (`rubrik-judge.md`,
@@ -477,7 +556,9 @@ text alone.
   notes, plus hunk-accounting, net-state, chaos-drills,
   appeal-telemetry, recalibration-epoch, capture-recapture,
   domain-shift, and shadow-ppi design notes, plus
-  `idlist-guard.md` (optional ID-list tier, not the default).
+  `idlist-guard.md` (optional ID-list tier, not the default),
+  `judge-out-v1.ebnf` plus `judge-out-vectors.json` (canonical
+  parser grammar and shared vectors, opt-in mode).
 - `calibration/` — 102 cases + fixtures + README.
 - `replication/` — external replication package design and tooling
   (raw-verdict record schema, validator/analyzer, synthetic example);
@@ -485,7 +566,16 @@ text alone.
   the measured feats above are not published in this format yet.
 - `pyproject.toml` — machine-readable Python requirement
   (`>=3.10`, no dependencies); not an installable package.
-- `runs/` — run log (`runs.jsonl`) and overrides.
+- `metrics-manifest.json` — one declaration entry per README
+  fraction occurrence (binding, not provenance proof; the raw
+  data behind the measured numbers is not distributed here).
+- `docs-canonical.json` — structured canonical criteria read by
+  `doc_semantic.py`; `invariants.yaml` — post-merge invariants
+  checked by `merge_gate.py`.
+- `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE` —
+  history, contribution and security policy, license text.
+- `runs/` — created at runtime (not shipped in the clone): run
+  log (`runs.jsonl`) and overrides.
 - `tools/judge-harness-rs/` — Rust port, differentially tested
   against the Python reference.
 

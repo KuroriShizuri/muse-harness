@@ -24,12 +24,42 @@ tukar komponen, symlink keluar root, /proc terlihat reguler):
   temp O_CREAT|O_EXCL 0o600 di direktori induk yang sudah dibuka
   sebagai fd, fsync, cek ulang target (symlink/hardlink/non-reguler
   ditolak), os.replace(src_dir_fd=, dst_dir_fd=). Induk yang ditukar
-  menjadi symlink sesudah cek tidak mengalihkan tulisan.
+  menjadi symlink sesudah cek tidak mengalihkan tulisan. Gabungan
+  dengan kereta parser-tiga (EGM B1): induk symlink non-sistem hanya
+  sah untuk target BARU (W3, mis. outdir symlink operator); menimpa
+  berkas yang SUDAH ADA lewat induk symlink ditolak, supaya symlink
+  direktori yang ditanam tidak menimpa korban di direktori tujuan.
+  Alias sistem /tmp->/private/tmp dan /var->/private/var (macOS)
+  dikecualikan. Append sama: log yang sudah ada di balik induk
+  symlink non-sistem ditolak, log baru boleh dibuat.
+  Keputusan lane C2 (pola append): append berulang operator ke log
+  yang sudah ada di balik outdir symlink SAH dan append korban lewat
+  symlink tanam TIDAK bisa dibedakan dari path/keadaan berkas saja
+  (operasi mekanisnya identik), jadi kepercayaan tidak ditebak dari
+  heuristik (owner/mtime/format isi — semua bisa dipalsukan proses
+  se-uid). Pemanggil yang path-nya dipin operator sendiri (flag CLI/
+  konfig tepercaya, mis. --log/--out operator) menyatakan itu
+  eksplisit lewat induk_symlink_tepercaya=True pada
+  write_regular_bytes/text dan append_regular_text; hanya itu yang
+  mengizinkan target yang sudah ada di balik induk symlink.
+  Default False = tolak. JANGAN teruskan True untuk path yang
+  diturunkan dari pohon/kanvas tak tepercaya. Opt-in tidak melonggarkan
+  cek lain: symlink/hardlink/non-reguler pada berkas akhir dan
+  prefix /proc,/dev,/sys tetap ditolak.
 - parse_json_strict: kunci duplikat (termasuk escape ekuivalen dan
   tabrakan sesudah normalisasi NFC), NaN/Infinity, integer di luar
-  rentang i64 (paritas Rust), float tak-hingga, nesting dalam,
-  surrogate lone, null byte, BOM ditolak. parse_json_object_strict
-  mewajibkan objek di tingkat atas.
+  rentang i64 (paritas Rust), float tak-hingga atau lebih dari 64
+  karakter (cap kereta parser-tiga), nesting dalam, surrogate lone,
+  null byte, BOM ditolak. parse_json_object_strict mewajibkan objek
+  di tingkat atas.
+- API pemanggil kereta parser-tiga (build_packet, claim, monitor,
+  parse_verdict, dll.) tersedia dengan tanda tangan yang sama:
+  SafeIOError, read_regular_bytes/text(path, max_bytes, label),
+  write_regular_bytes/text(path, data/text, label),
+  append_regular_text(path, text, label), parse_json_strict(data,
+  max_bytes, label). Semantik live yang lebih ketat berlaku untuk
+  semuanya: symlink akhir dan hardlink pada BACA juga ditolak
+  (kereta dulu mengikuti symlink baca), bukan hanya pada tulis.
 
 Semua galat SafeIOError (subclass ValueError).
 """
@@ -150,6 +180,45 @@ def _check_path(path, label):
                           f"{_short(path)!r}")
 
 
+def _kanon_alias_sistem(text):
+    """Samakan alias symlink sistem macOS (/tmp, /var, /etc di bawah
+    /private) supaya perbandingan leksikal-vs-real tidak menganggap
+    alias sistem sebagai symlink tanam."""
+    if text.startswith("/System/Volumes/Data/"):
+        # firmlink macOS: /Users/... == /System/Volumes/Data/Users/...
+        text = text[len("/System/Volumes/Data"):]
+    for a, b in (("/tmp/", "/private/tmp/"),
+                 ("/var/", "/private/var/"),
+                 ("/etc/", "/private/etc/")):
+        if text == a.rstrip("/"):
+            return b.rstrip("/")
+        if text.startswith(a):
+            return b + text[len(a):]
+    return text
+
+
+def _induk_symlink_non_sistem(induk_teks, label):
+    """True bila direktori induk dicapai lewat symlink non-sistem:
+    realpath induk berbeda dari abspath leksikalnya (di luar alias
+    sistem). Dipakai guard B1 pada tulis/append target yang sudah
+    ada; target baru tetap sah (W3)."""
+    leksikal = _abspath(induk_teks, label)
+    real = os.path.realpath(induk_teks)
+    return _kanon_alias_sistem(leksikal) != _kanon_alias_sistem(real)
+
+
+def _tolak_target_ada(induk_teks, label, induk_symlink_tepercaya):
+    """B1+C2: True bila target yang sudah ada di balik induk symlink
+    non-sistem harus ditolak. Opt-in tepercaya wajib bool persis;
+    nilai truthy lain (mis. string konfig) fail-closed ditolak."""
+    if type(induk_symlink_tepercaya) is not bool:
+        raise SafeIOError(
+            f"{label}: induk_symlink_tepercaya harus bool, bukan "
+            f"{type(induk_symlink_tepercaya).__name__}")
+    return (not induk_symlink_tepercaya
+            and _induk_symlink_non_sistem(induk_teks, label))
+
+
 def _check_realpath_system(real, label, path):
     if any(real == p or real.startswith(p + "/")
            for p in _SYSTEM_PREFIXES):
@@ -244,17 +313,9 @@ def read_regular_bytes(path, max_bytes, label="berkas", root=None):
             raise SafeIOError(f"{label}: komponen '.'/'..'/trailing "
                               f"slash ditolak dengan root=: "
                               f"{_short(path)!r}")
-        def _kanon_alias(t):
-            for a, b in (("/tmp/", "/private/tmp/"),
-                         ("/var/", "/private/var/")):
-                if t == a.rstrip("/"):
-                    return b.rstrip("/")
-                if t.startswith(a):
-                    return b + t[len(a):]
-            return t
         rel = os.path.relpath(
-            _kanon_alias(_abspath(path, label)),
-            _kanon_alias(_abspath(root, label)))
+            _kanon_alias_sistem(_abspath(path, label)),
+            _kanon_alias_sistem(_abspath(root, label)))
         return read_under_root(root, rel, max_bytes, label)
     real = os.path.realpath(_path_text(path, label))
     _check_realpath_system(real, label, path)
@@ -380,7 +441,24 @@ def _check_target_fd(dir_fd, name, label, path):
                           f"({_short(path)})")
 
 
-def _write_in_dir_fd(dir_fd, name, data, label, path):
+def _write_in_dir_fd(dir_fd, name, data, label, path,
+                     tolak_target_ada=False):
+    # tolak_target_ada (B1 kereta): induk dicapai lewat symlink
+    # non-sistem, jadi target yang sudah ada adalah berkas di
+    # direktori tujuan symlink — menimpanya ditolak, baik target itu
+    # sudah ada sejak awal maupun muncul sebelum replace.
+    if tolak_target_ada:
+        try:
+            os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise SafeIOError(f"{label} tidak bisa diperiksa "
+                              f"({_short(path)}): {exc.strerror or exc}")
+        else:
+            raise SafeIOError(f"{label}: direktori induk symlink "
+                              f"ditolak untuk target yang sudah ada "
+                              f"({_short(path)})")
     _check_target_fd(dir_fd, name, label, path)
     tmp = None
     fd = None
@@ -407,6 +485,19 @@ def _write_in_dir_fd(dir_fd, name, data, label, path):
         os.fsync(fd)
         os.close(fd)
         fd = None
+        if tolak_target_ada:
+            try:
+                os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise SafeIOError(
+                    f"{label} tidak bisa diperiksa "
+                    f"({_short(path)}): {exc.strerror or exc}")
+            else:
+                raise SafeIOError(
+                    f"{label}: direktori induk symlink ditolak untuk "
+                    f"target yang sudah ada ({_short(path)})")
         _check_target_fd(dir_fd, name, label, path)
         os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         tmp = None
@@ -455,12 +546,15 @@ def write_under_root(root, rel, data, label="keluaran"):
         os.close(dir_fd)
 
 
-def write_regular_bytes(path, data, label="keluaran"):
+def write_regular_bytes(path, data, label="keluaran",
+                        induk_symlink_tepercaya=False):
     """Tulis atomik ke path pin gate; induk symlink sah jalan (P57).
 
     Induk di-realpath sekali (basis tepercaya), rantai realpath
     dibuka dir_fd O_NOFOLLOW, temp+replace di fd itu: induk yang
-    ditukar menjadi symlink sesudah realpath ditolak, bukan diikuti."""
+    ditukar menjadi symlink sesudah realpath ditolak, bukan diikuti.
+    Target yang sudah ada di balik induk symlink non-sistem ditolak
+    kecuali induk_symlink_tepercaya=True (path dipin operator; C2)."""
     path = _path_text(path, label)
     _check_path(path, label)
     data = _cek_bytes(data, label)
@@ -472,7 +566,10 @@ def write_regular_bytes(path, data, label="keluaran"):
                           f"({_short(induk_teks)})")
     dir_fd = _open_dir_chain(induk_real, label)
     try:
-        _write_in_dir_fd(dir_fd, nama, data, label, path)
+        _write_in_dir_fd(
+            dir_fd, nama, data, label, path,
+            tolak_target_ada=_tolak_target_ada(
+                induk_teks, label, induk_symlink_tepercaya))
     finally:
         os.close(dir_fd)
 
@@ -485,12 +582,20 @@ def _encode_text(text, label):
                           "(bukan UTF-8 sah)")
 
 
-def write_regular_text(path, text, label="keluaran"):
-    write_regular_bytes(path, _encode_text(text, label), label)
+def write_regular_text(path, text, label="keluaran",
+                       induk_symlink_tepercaya=False):
+    write_regular_bytes(path, _encode_text(text, label), label,
+                        induk_symlink_tepercaya=induk_symlink_tepercaya)
 
 
-def append_regular_text(path, text, label="log"):
-    """Append hanya ke berkas reguler bukan symlink/hardlink (P57)."""
+def append_regular_text(path, text, label="log",
+                        induk_symlink_tepercaya=False):
+    """Append hanya ke berkas reguler bukan symlink/hardlink (P57).
+
+    Log yang sudah ada di balik induk symlink non-sistem ditolak
+    kecuali induk_symlink_tepercaya=True (outdir/log dipin operator
+    sendiri, append berulang sah; C2). Log baru lewat induk symlink
+    selalu boleh dibuat."""
     path = _path_text(path, label)
     _check_path(path, label)
     data = _encode_text(text, label)
@@ -499,8 +604,33 @@ def append_regular_text(path, text, label="log"):
     _check_realpath_system(induk_real, label, path)
     dir_fd = _open_dir_chain(induk_real, label)
     try:
+        # B1 kereta + C2: append ke log yang SUDAH ADA di balik induk
+        # symlink non-sistem ditolak (korban di direktori tujuan
+        # tidak ditambahi) kecuali pemanggil menyatakan induk itu
+        # dipin operator (induk_symlink_tepercaya=True); membuat log
+        # baru lewat induk symlink tetap sah seperti W3 pada tulis.
+        if _tolak_target_ada(induk_teks, label,
+                             induk_symlink_tepercaya):
+            try:
+                os.stat(nama, dir_fd=dir_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise SafeIOError(
+                    f"{label} tidak bisa diperiksa "
+                    f"({_short(path)}): {exc.strerror or exc}")
+            else:
+                raise SafeIOError(
+                    f"{label}: direktori induk symlink ditolak untuk "
+                    f"target yang sudah ada ({_short(path)})")
         flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT
                  | _O_NOFOLLOW | _O_NONBLOCK | _O_CLOEXEC)
+        if _tolak_target_ada(induk_teks, label,
+                             induk_symlink_tepercaya):
+            # Tutup lomba stat->open: berkas korban yang muncul
+            # sesudah stat di atas tetap ditolak atomik oleh O_EXCL,
+            # bukan ditambahi.
+            flags |= os.O_EXCL
         try:
             fd = os.open(nama, flags, 0o644, dir_fd=dir_fd)
         except OSError as exc:
@@ -573,6 +703,11 @@ def _parse_int_strict(text):
 
 
 def _parse_float_strict(text):
+    # Cap kereta parser-tiga: float sah dari produsen JSON mana pun
+    # jauh di bawah 64 karakter; yang lebih panjang adalah masukan
+    # tak tepercaya yang ditolak bersih, bukan di-parse.
+    if len(text) > 64:
+        raise _BadNumber("float terlalu panjang")
     value = float(text)
     if not math.isfinite(value):
         raise _BadNumber("float tidak hingga")
@@ -752,6 +887,14 @@ def self_test():
         write_regular_text(root / "outdir" / "packet.txt", "BARU\n")
         check("W3 induk symlink sah tertulis di tujuan real",
               (vdir / "packet.txt").read_text(encoding="utf-8") == "BARU\n")
+        # B1 kereta: menimpa target yang SUDAH ADA lewat induk
+        # symlink non-sistem ditolak, korban di tujuan real utuh.
+        rejects("B1 induk symlink target ada ditolak",
+                lambda: write_regular_text(
+                    root / "outdir" / "packet.txt", "x"))
+        check("B1 victim induk utuh",
+              (vdir / "packet.txt").read_text(encoding="utf-8")
+              == "BARU\n")
         # P56 kurungan root
         check("P56 baca ok",
               read_under_root_text(root, "a.txt", 100) == "isi2\n")
@@ -787,6 +930,46 @@ def self_test():
                 lambda: append_regular_text(root / "log-link.jsonl", "x\n"))
         rejects("append hardlink",
                 lambda: append_regular_text(hard, "x\n"))
+        # B1 kereta pada append: log baru lewat induk symlink sah,
+        # append berikutnya ke log yang sudah ada ditolak.
+        append_regular_text(root / "outdir" / "log-baru.jsonl", "{}\n")
+        check("B1 append log baru lewat induk symlink sah",
+              (vdir / "log-baru.jsonl").read_text(encoding="utf-8")
+              == "{}\n")
+        rejects("B1 append log ada lewat induk symlink ditolak",
+                lambda: append_regular_text(
+                    root / "outdir" / "log-baru.jsonl", "{}\n"))
+        check("B1 log korban utuh",
+              (vdir / "log-baru.jsonl").read_text(encoding="utf-8")
+              == "{}\n")
+        # C2: outdir symlink dipin operator -> append berulang sah
+        # hanya dengan opt-in eksplisit; tanpa opt-in tetap ditolak
+        # (di atas), opt-in bukan bool fail-closed, dan opt-in tidak
+        # melonggarkan symlink berkas akhir.
+        append_regular_text(root / "outdir" / "log-baru.jsonl", "{}\n",
+                            induk_symlink_tepercaya=True)
+        append_regular_text(root / "outdir" / "log-baru.jsonl", "{}\n",
+                            induk_symlink_tepercaya=True)
+        check("C2 append berulang operator opt-in sah",
+              (vdir / "log-baru.jsonl").read_text(encoding="utf-8")
+              == "{}\n{}\n{}\n")
+        write_regular_text(root / "outdir" / "packet.txt", "OP\n",
+                           induk_symlink_tepercaya=True)
+        check("C2 write ulang operator opt-in sah",
+              (vdir / "packet.txt").read_text(encoding="utf-8") == "OP\n")
+        rejects("C2 opt-in bukan bool ditolak",
+                lambda: append_regular_text(
+                    root / "outdir" / "log-baru.jsonl", "x\n",
+                    induk_symlink_tepercaya="ya"))
+        check("C2 alias firmlink macOS bukan symlink tanam",
+              _kanon_alias_sistem("/System/Volumes/Data/Users/op/log")
+              == _kanon_alias_sistem("/Users/op/log")
+              and _kanon_alias_sistem("/private/tmp/x")
+              == _kanon_alias_sistem("/tmp/x"))
+        rejects("C2 opt-in symlink akhir tetap ditolak",
+                lambda: append_regular_text(
+                    root / "log-link.jsonl", "x\n",
+                    induk_symlink_tepercaya=True))
     check("json sah", parse_json_strict(b'{"a": [1, 2.5, "x"]}', 100)
           == {"a": [1, 2.5, "x"]})
     rejects("dup key", lambda: parse_json_strict(
@@ -813,6 +996,15 @@ def self_test():
         b'{"a": -9223372036854775808}', 100)["a"] == I64_MIN)
     rejects("float overflow", lambda: parse_json_strict(
         b'{"a": 1e9999}', 100))
+    rejects("float terlalu panjang (kereta)", lambda: parse_json_strict(
+        b'{"a": 1.' + b"0" * 100 + b"}", 1000))
+    check("float normal sah", parse_json_strict(
+        b'{"a": 0.123456789012345678}', 100)["a"]
+        == 0.123456789012345678)
+    check("float tepat 64 char sah", parse_json_strict(
+        b'{"a": 0.' + b"1" * 62 + b"}", 1000)["a"] > 0)
+    rejects("float 65 char ditolak", lambda: parse_json_strict(
+        b'{"a": 0.' + b"1" * 63 + b"}", 1000))
     rejects("nesting dalam", lambda: parse_json_strict(
         b"[" * 100000 + b"]" * 100000, 1000000))
     rejects("null mentah", lambda: parse_json_strict(b'{"a": "x\x00y"}', 100))

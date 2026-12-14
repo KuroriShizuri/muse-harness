@@ -92,8 +92,8 @@ Perbaikan fix1 (EGM F-J13B-1/4/5): label kelas TIDAK LAGI bocor ke paket
 kasus); pool false-blocker diputuskan 50 (§10 diperbarui);
 `parse_verdict.py` mengeluarkan `conflict_decision`.
 
-Masih ada (lihat manifest kanvas B `MANIFEST-judge-v13-calib.md` di
-`~/workspace/tmp/` + manifest fix1):
+Masih ada (lihat manifest kanvas B `MANIFEST-judge-v13-calib.md` +
+manifest fix1; arsip operator, tidak disertakan di clone):
 - notes batch-1 membocorkan label (17/17) — author-facing saja, notes
   tidak masuk ke paket, jadi judge tidak pernah melihatnya.
 - batch-1 tanpa field `jenis`/`holdout` — di merge, beri eksplisit

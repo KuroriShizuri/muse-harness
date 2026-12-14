@@ -1,12 +1,20 @@
 ---
 name: judge-harness
-description: "Harness penilai akhir (T5) untuk sistem penilaian Orsted: bangun paket validasi secara mekanis dari berkas (tidak pernah diketik ulang), kirim ke backend penilai (Kiro web Opus 5.5), uraikan verdict jadi struktur (VALID/TIDAK VALID + temuan bernomor + putusan konflik + biaya), dan catat setiap run ke log. Trigger: validasi akhir, validasi ulang, penilai akhir, judge, kirim ke Opus, re-validasi."
+description: "Harness penilai akhir (T5) untuk sistem penilaian Orsted: bangun paket validasi secara mekanis dari berkas (tidak pernah diketik ulang), nilai dengan subagent Muse mandiri (kepala muse-hemat, 1944 karakter), uraikan verdict jadi struktur (VALID/TIDAK VALID + temuan bernomor + putusan konflik + biaya), dan catat setiap run ke log. Trigger: validasi akhir, validasi ulang, penilai akhir, judge, re-validasi. Tanpa AI eksternal."
 ---
 
 # Judge Harness (penilai akhir)
 
+> Ini edisi bahasa Indonesia dari manual operasi. `SKILL.md` adalah
+> edisi bahasa Inggrisnya; keduanya dirawat berdampingan sebagai
+> cermin struktural (struktur heading sama), bukan salinan verbatim
+> satu sama lain. Token verdict dan severity, nama field, dan literal
+> lain yang di-parse atau dicetak skrip tetap bahasa Indonesia di
+> kedua edisi, karena mengubahnya berarti mengubah antarmuka, bukan
+> hanya prosa.
+
 **Versi 1.3, 29 November 2026.** Harness untuk gerbang T5 di random forest
-workflow utama: penilai akhir. Dibangun karena rute penilai (Opus 5.5 lewat
+workflow utama: penilai akhir. Dibangun karena rute penilai historis (lewat
 Kiro web) akan mati saat kredit Kiro habis — harness ini memisahkan
 *mekanisme penilaian* (paket, rubrik, verdict, log) dari *backend penilai*
 (siapa yang menilai), supaya backend bisa diganti tanpa merombak sistem.
@@ -103,18 +111,24 @@ sudah lolos ketiga gerbang itu.
 
 ## Backend penilai (pluggable)
 
+```doc-lint
+default_backend: muse-subagent
+external_backend: none
+head_chars: 1944
+```
+
 | Backend | Status | Cara |
 |---|---|---|
-| `kiro-web` | Aktif (saat ini) | `run_judge.py` mencetak instruksi penempelan (jalur paket, jumlah karakter, sha256) lalu menunggu berkas verdict (`--verdict-file`); runner TIDAK membuka browser dan TIDAK menempel sendiri. Paket ditempel manusia ke Kiro web, model Opus 5.5 ("2x Credit"); bila Opus tidak tersedia, Sonnet 5.5 dan sebutkan itu. Paket ditempel apa adanya, satu pesan. Biaya dicatat dari footer chat + halaman akun (`--cost`). |
-| `manual` | Darurat | Sama seperti `kiro-web` (instruksi penempelan + `--verdict-file`), tetapi backend dicatat "manual". Verdict tetap diurai + dicatat lewat `run_judge.py`. |
+| `muse-subagent` | Aktif (default, Muse mandiri) | `run_judge.py` mencetak instruksi penempelan (jalur paket, jumlah karakter, sha256) lalu menunggu berkas verdict (`--verdict-file`); runner TIDAK membuka browser dan TIDAK menempel sendiri. Subagent Muse segar menilai paket dengan kepala muse-hemat (1944 karakter); tanpa AI eksternal. Backend eksternal historis bersifat opsional dan bukan default. |
+| `manual` | Darurat | Alur paket sama seperti `muse-subagent` (instruksi penempelan + `--verdict-file`), tetapi backend dicatat "manual". Verdict tetap diurai + dicatat lewat `run_judge.py`. |
 
-Backend yang tidak ada di tabel di atas ditolak: CLI gagal dengan `invalid choice`, dan `run_flow` mengangkat `ValueError: backend tidak dikenal` — tidak ada fallback ke backend lain.
+Backend tak dikenal ditolak: CLI gagal dengan `invalid choice`, dan `run_flow` mengangkat `ValueError: backend tidak dikenal`. Backend historis `kiro-web` hanya diterima bila disebut eksplisit; opsional dan bukan default.
 
 **Interface backend (kontrak):** backend menerima satu berkas paket (teks)
 dan mengembalikan: (1) teks verdict lengkap, (2) model yang dipakai,
 (3) biaya (kredit / mata uang / 0 bila gratis). Backend TIDAK BOLEH
 mengubah paket, meringkasnya, atau menilai dari ringkasan. Bila backend
-tidak bisa membaca paket (mis. lampiran tidak sampai — pelajaran Kiro web),
+tidak bisa membaca paket (mis. lampiran tidak sampai — pelajaran historis),
 paket harus ditempel sebagai teks langsung, bukan dilampirkan sebagai berkas.
 
 ## Paket (dibangun mekanis — tidak pernah diketik ulang)
@@ -189,42 +203,29 @@ Aturan paket (keras):
 - **Hash:** sha256 paket dicatat di run log, supaya verdict bisa ditelusur
   ke paket persisnya.
 
-## Konoha-first (hemat token) — v1.3
+## Akselerator pencarian opsional — v1.3
 
-Konoha WAJIB dipakai untuk SEMUA pencarian dan pembacaan kode/berkas
-di dalam pekerjaan harness (standing rule user 29 Nov 2026 — "pokoknya
-pakai hal apapun kamu harus pakai Konoha"). Aturan ini berlaku untuk
-agen, EGM, dan parent — bukan hanya untuk satu lapis.
+Konoha bersifat opsional hanya bila disebut eksplisit; ia bukan
+backend default dan bukan bagian dari clone ini. Tidak ada
+unduhan eksternal yang dibutuhkan untuk memasang atau menjalankan
+harness: grep mentah dan baca berkas biasa adalah jalur mandiri
+normal, dan snapshot savings dilewati serta tercatat
+(`konoha_error` terisi, field angka `null`), tidak pernah
+dipalsukan jadi nol. Baterai, contoh, maupun run judge tidak
+bergantung padanya.
 
-- **Setiap pencarian/pembacaan lewat tool Konoha dulu:**
-  `token_efficient_grep` (cari pola — mengembalikan hanya baris yang
-  cocok, bukan dump mentah), `code_index` / `code_search` (cari kode),
-  `find_skill` (cari skill). Raw grep atau baca berkas penuh hanya bila
-  Konoha tidak bisa — dan alasannya dicatat di manifest ronde itu.
-  Bukti terukur: satu panggilan `token_efficient_grep` mengembalikan 5
-  baris yang cocok dari ribuan baris mentah — itulah yang menjaga
-  konteks tetap muat.
-- **Pengecualian: baca penuh untuk verifikasi.** Membaca penuh berkas
-  hasil (diff, paket, log, berkas keluaran) untuk verifikasi parent/EGM
-  itu WAJIB dan bukan pelanggaran aturan ini — nilai verifikasi ada pada
-  membaca penuh; grep (Konoha maupun mentah) hanya menemukan cacat yang
-  cocok dengan pola. Aturan Konoha-first mengatur pencarian dan
-  pembacaan kode saat mengerjakan, bukan lapis verifikasi.
-- **Panggil CLI lewat full path** `~/.npm-global/bin/konoha` — JANGAN
-  bare `konoha`, karena binary itu TIDAK ada di PATH dan panggilan polos
-  gagal dengan "command not found" (kesalahan itu sempat membuat CLI
-  dikira hilang, padahal tidak pernah hilang). Helper MCP:
-  `~/workspace/custom-connectors/custom.konoha/bin/konoha_mcp.py`.
-- **Laporkan savings segar sebelum tiap progress update** — jalankan
-  `scripts/konoha_usage.py --snapshot` (atau `konoha savings` lewat
-  full path) dan sebutkan angkanya. Jangan pernah mengulang angka lama.
-- **Hari berjalan harus kehitung:** bila ada kerja pencarian pada suatu
-  hari, `today_calls` pada snapshot hari itu harus > 0. Bila 0 padahal
-  ada kerja pencarian, itu tanda aturan ini dilanggar diam-diam —
-  perbaiki cara kerja, jangan perbaiki angkanya.
-- **Gagal keras, bukan nol diam-diam:** `scripts/konoha_usage.py`
-  me-raise `KonohaError` bila CLI tidak ada atau outputnya tidak bisa
-  diurai — jangan pernah menggantinya dengan snapshot nol.
+Konfigurasi, bila operator mengonfigurasikannya secara eksplisit,
+lewat environment dan bukan path lokal tetap: nama CLI hanya
+dari `KONOHA_CLI` dan nama helper MCP hanya dari
+`KONOHA_MCP_HELPER`; tidak ada auto-discovery PATH atau
+npm-global. Repositori ini tidak menyertakan
+keduanya. Snapshot yang diminta eksplisit
+(`scripts/konoha_usage.py --snapshot`) tetap me-raise
+`KonohaError` bila CLI tidak ada atau tidak bisa diurai, supaya
+permintaan eksplisit tidak dijawab nol diam-diam. Baca penuh
+untuk verifikasi parent/EGM tetap wajib dalam keadaan apa pun.
+
+**Gerbang perubahan dokumen (wajib):** perubahan apa pun yang menyentuh berkas bukan-kode wajib membangun paket semantik dari diff nyata (`scripts/doc_semantic.py packet --diff-file <diff>`), dinilai subagent Muse mandiri segar, dan diverifikasi dengan `scripts/doc_semantic.py check --diff-file <diff> --packet <packet> --verdict <verdict>` sebelum merge. Melewati gerbang ini atau memakai ulang paket/verdict diff lain adalah pemblokir.
 
 ## Rubrik (apa yang dinilai judge)
 
@@ -259,11 +260,11 @@ membangun paket untuk judge.
 ## Titik masuk otomatis — `run_judge.py` (v1.3)
 
 `python3 scripts/run_judge.py spec.json --preflight preflight.json
-  --backend kiro-web --model "Opus 5.5" --project JLPT-Skills
+  --backend muse-subagent --model "Muse" --project JLPT-Skills
   --version v2.0.1 --packet-out paket.txt --verdict-file verdict.txt
   --cost 1.46`
 Satu perintah menjalankan seluruh pipeline T5, langkah manualnya hanya
-satu: panggilan judge-nya sendiri (menempel paket ke Kiro web / menunggu
+satu: panggilan judge-nya sendiri (memberi paket ke subagent Muse / menunggu
 CLI). Urutan:
 
 1. **Preflight** (`preflight.py` atas input yang diberi) — WAJIB di mode
@@ -289,7 +290,7 @@ CLI). Urutan:
    menyebut kedua sha256 — kecuali dijalankan dengan `--reuse-packet`
    yang eksplisit; pemakaian ulang itu pun hasilnya paling baik UNCLEAR.
    Bila isinya sama, dipakai apa adanya (tanpa peringatan).
-3. **Backend.** `kiro-web` / `manual`: runner mencetak instruksi
+3. **Backend.** `muse-subagent` (default) / `manual`: runner mencetak instruksi
    penempelan (jalur paket, jumlah karakter, sha256, hash rubrik) dan
    MENUNGGU verdict sebagai berkas teks — bila `--verdict-file` belum
    diberi, runner berhenti dengan exit **3** (MENUNGGU VERDICT) dan
@@ -308,14 +309,14 @@ CLI). Urutan:
    preflight dilewati / paket lama dipakai ulang) — juga dipakai
    penolakan berjalan: `--preflight` tidak diberikan di mode release,
    atau paket di `--packet-out` berbeda tanpa `--reuse-packet`;
-   3 = MENUNGGU VERDICT (backend kiro-web/manual belum diberi
+   3 = MENUNGGU VERDICT (backend penilai belum diberi
    `--verdict-file`, atau belum diberi `--targeted-verdict-file` untuk
    verifikasi tertarget). **Opsi `--log <berkas>`** mengalihkan run log
    (default `runs/runs.jsonl`); pakai untuk run uji agar log kanvas
    tidak tercemar. **Nama berkas log dicetak di setiap pemanggilan**
    (`run log: <berkas>`) supaya default yang menunjuk log hidup
    langsung terlihat.
-6. **Self-test**: `python3 scripts/run_judge.py --self-test` (**257**
+6. **Self-test**: `python3 scripts/run_judge.py --self-test` (**300**
    pemeriksaan — preflight, menunggu-verdict, N=1, N=3 a/b/c/d,
    verifikasi tertarget (konfirmasi/tolak/ambigu/locus/fiktif/
    kelas-lain), log, paket-lama,
@@ -329,17 +330,98 @@ CLI). Urutan:
    → exit 3), v14-fix2 (T-43 stage=usage, T-48 pesan UNCLEAR, T-49
    probe usage ketat, T-50 konfig tanpa menulis baris log baru), v14-fix4 (T-54
    stage=... ke stderr untuk semua jalur exit 3), §17 (sentinel+gema,
-   kutipan korup+sanggah, disiplin, T4b)).
+   kutipan korup+sanggah, disiplin, T4b), konjungsi kanonis (tahap
+   menunggu, satu retry format, blok bersih, prosa sesudah retry
+   habis, nonce dikonsumsi saat final/replay menunggu segar,
+   skema sidecar ketat, menang-blokir rejected+lama TIDAK VALID,
+   lokus gate baris-berubah-saja, pin diff di sidecar)).
+
+### Parser kanonis JUDGE-OUT/1 — opt-in `--kanonis`, bukan default
+
+`run_judge.py --kanonis` menambah blok kanonis ketat
+(`scripts/judge_out.py`, grammar beku
+`references/judge-out-v1.ebnf`, vektor bersama
+`references/judge-out-vectors.json`, 22 vektor; self-test 47 kasus).
+**Tanpa flag tidak ada yang berubah**: kontrak prosa lama dan
+`parse_verdict.py` tetap jalur default, dan parser kanonis tidak
+menggantikannya. Ini mode konjungsi opt-in, bukan cutover —
+menjadikannya default masih menunggu benchmark paired melawan parser
+lama plus pengukuran kepatuhan set bersih, dan belum ada klaim laju
+escape atau false-blocker untuk mode kanonis.
+
+Dengan flag, per run: gate menerbitkan nonce (16 hex) di sidecar
+samping paket (`<packet-out>.kanonis.json`) dan mencetak template
+placeholder plus nilai header asli (sha12 paket + nonce) dan baris
+rubrik yang wajib ada di dalam CATATAN. Berkas verdict yang diberikan
+sebelum nonce untuk paket itu ada menghentikan runner di exit 3,
+stage `menunggu-kanonis`, bukan dinilai tanpa jangkar run. Keluaran
+judge adalah tepat satu struktur kanonis, bukan prosa yang diakhiri
+blok: satu blok `CATATAN: ... AKHIR CATATAN` opsional di kepala
+persis bila ada (`CATATAN:` adalah baris pertama keluaran, tanpa
+teks sebelumnya; tanpa CATATAN header adalah baris pertama),
+langsung diikuti `JUDGE-OUT/1 PAKET <sha12> RUN <nonce>`, baris
+TEMUAN (atau `TEMUAN NIHIL`), baris KONFLIK (atau
+`KONFLIK NIHIL`), baris
+`PUTUSAN:` yang wajib cocok verdict turunan (itu cek konsistensi,
+bukan sumber verdict), dan `SELESAI` tanpa teks sesudahnya.
+Penolakan format mendapat tepat satu retry deterministik (exit 3,
+stage `menunggu-retry-kanonis`, prompt di
+`<packet-out>.kanonis-retry.txt`); prosa yang masih gagal sesudah
+retry habis berakhir UNCLEAR — kecuali parser lama menurunkan
+TIDAK VALID dari temuan pemblokir, yang menang (di bawah).
+
+Aturan konjungsi per run: VALID mensyaratkan parser lama **dan**
+parser kanonis sama-sama menurunkan VALID; TIDAK VALID kanonis yang
+sah menang; penolakan kanonis sesudah retry habis tidak menghapus
+TIDAK VALID lama yang diturunkan dari temuan pemblokir
+(menang-blokir: TIDAK VALID, dengan `rejected: true` dan violations
+kanonis tetap tercatat); selain itu UNCLEAR. Jalur sanggah tidak bisa menaikkan
+lagi verdict yang sudah diturunkan konjungsi. Tiap catatan run
+mendapat field `kanonis` (verdict kanonis, flag rejected, status,
+violations, verdict konjungsi).
+
+Residual jujur mode ini: veto di luar blok mencocokkan kata VALID
+persis sebagai token atau chunk terpisah sesudah normalisasi
+skeleton — substring di dalam kata yang lebih panjang dan
+transliterasi fonetik tidak diveto (blok bersih tetap satu-satunya
+sumber VALID kanonis, jadi ini residual veto, bukan jalur VALID
+baru). Pembuktian lokus butuh diff gate operator:
+`--kanonis-diff <berkas>` (hanya bersama `--kanonis`) memberi
+unified diff dari luar paket; rentang diturunkan dari baris
+berubah saja (baris konteks tidak membuktikan apa pun, jadi
+konteks `-U` raksasa tidak membuat bukti lokus vakum; akar
+masalah sah di baris konteks berakhir UNCLEAR — harga sadar),
+dan tanpa flag itu PEMBLOKIR kanonis menghasilkan UNCLEAR, bukan
+TIDAK VALID. Sha256 diff dipin di sidecar nonce saat terbit:
+diff ditukar, hilang, atau belum dipin di tahap verdict memaksa
+UNCLEAR eksplisit (bukan VALID dan bukan TIDAK VALID, tanpa jeda
+retry/sanggah/tertarget, nonce tidak dikonsumsi supaya operator
+bisa pulih dengan diff terpin); pin yang ditambah konkuren
+sesudah tahap verdict membaca snapshot sidecar juga menggagalkan
+klaim retry/final di dalam lock (klaim membandingkan ulang pin),
+jadi verdict menunggu alih-alih dinilai tanpa diff terpin dan
+nonce maupun anggaran retry tidak terkonsumsi; `--kanonis-diff ""`
+atau berkas diff kosong adalah galat konfigurasi keras. Sidecar nonce
+berskema ketat (tepat 1 atau 3 nonce berbeda; duplikat nonce
+antar-run ditolak; pin opsional wajib 64-hex), tulisan atomik di
+bawah lock antar-proses, dan keputusan final mengonsumsi sidecar —
+replay verdict yang sama menunggu nonce segar, bukan VALID lagi.
+Menghapus sidecar (penulis filesystem tepercaya) me-reset anggaran
+percobaan dan pin, walau verdict lama tetap tidak bisa VALID;
+nonce adalah jangkar run, bukan rahasia dari judge. Path lokus boleh berawalan
+segmen dotfile (`.github/workflows/ci.yml`); segmen traversal tetap
+ditolak. Cermin Rust-nya `judge-harness judge-out <sha12> <nonce>`
+atas grammar dan vektor yang sama.
 
 ### N=3 — satu pemblokir dari tiga run tidak cukup (v1.3)
 
 `--n 3` menerima 3 berkas verdict (`--verdict-file` disebut 3x; bila
 jumlah berkas tidak sama dengan `--n`, runner gagal sebelum menilai).
 Bila `--n` tidak disebut dan 3 berkas verdict diberikan, N=3 aktif
-otomatis. Runner membaca 3 berkas verdict (`kiro-web`/`manual`),
+otomatis. Runner membaca 3 berkas verdict (`muse-subagent`/`manual`),
 mengurai tiap run, lalu:
 
-- **Satu sesi baru per run (backend kiro-web/manual):** tiga berkas
+- **Satu sesi baru per run (backend muse-subagent/manual):** tiga berkas
   verdict hanya independen bila tiap paket ditempel ke SESI BARU yang
   terpisah. Bila ketiga paket ditempel di sesi yang sama, run kedua dan
   ketiga melihat jawaban run pertama — kesepakatan 3/3 jadi terlalu
@@ -406,7 +488,7 @@ mengurai tiap run, lalu:
     saran; pengikatan ditentukan gema, bukan urutan. Prompt terfokus
     versi `targeted-v3`.
   - Run ke-4 yang identik BUKAN tiebreaker — tidak pernah dipakai.
-- **Cara verifikasi dijalankan**: `kiro-web`/`manual`: runner mencetak
+- **Cara verifikasi dijalankan**: `muse-subagent`/`manual`: runner mencetak
   instruksi penempelan prompt terfokus (termasuk `verification_id`
   tiap klaster) lalu berhenti dengan exit 3 — jalankan lagi perintah
   yang sama dengan `--targeted-verdict-file` (urutan yang disarankan =
@@ -479,7 +561,7 @@ Membaca run log (tidak pernah mengubahnya) dan melaporkan:
 - **Skor tren** (BUKAN verdict): tiap run bernilai
   `skor = 100 − 25×pemblokir − 10×dokumen − 3×minor`, dibatasi 0..100.
   Skor rata-rata per bulan (YYYY-MM) + delta vs bulan sebelumnya
-  (naik/turun). Rumus ini TIDAK PERNAH menentukan verdict — aturan "0
+  (naik/turun). Rumus ini TIDAK PERNAH menentukan verdict [scope: by-construction] — aturan "0
   pemblokir = VALID" tetap menjadi gerbang (skor rata-rata menyembunyikan
   satu pemblokir). Run log lama tanpa `severity_counts` (sebelum v1.3)
   tidak punya skor — dicatat "tanpa rincian keparahan" dan tidak masuk
@@ -529,11 +611,17 @@ kanonis. `--overrides` eksplisit selalu menang.
 Dijalankan pada **setiap perubahan prompt, rubrik, atau model** (bukan
 hanya saat rilis). Satu perintah, exit non-zero bila ada yang gagal:
 
-1. Self-test semua skrip harness (11 skrip: yaml_lite, build_packet,
-   parse_verdict, preflight, run_calibration, run_judge, monitor,
-   merge_gate, claim, preflight_agent, turn_outcome; hitungan fix5:
-   build_packet 164, claim 36, preflight_agent 113, diff_test
-   174/174, turn_outcome 30).
+1. Self-test skrip harness di `SCRIPTS_SELF_TEST` (30 skrip saat
+   ini: yaml_lite, build_packet, parse_verdict, preflight,
+   run_calibration, run_judge, monitor, drift_producer,
+   merge_gate, claim, preflight_agent, turn_outcome, ci_local,
+   review_gate, locus_index, canary_shadow, attribution_score,
+   hunk_accounting, net_state, chaos_drills, appeal_telemetry,
+   recalibration_epoch, capture_recapture, domain_shift,
+   shadow_ppi, idlist_guard, safe_io, judge_out, doc_lint,
+   doc_semantic; hitungan historis fix5: build_packet 164,
+   claim 36, preflight_agent 113, turn_outcome 30; diff_test
+   245/245 saat ini).
 2. Validasi skema seluruh kasus kalibrasi (102 kasus saat ini).
 3. Bangun satu paket per kasus (ke temp dir).
 4. Preflight atas paket contoh — input preflight dibangun dari paket
@@ -634,8 +722,8 @@ Aturan operasi agen, bukan rubrik judge. Detail lengkap di
 1. Notifikasi HANYA bila ada hasil yang bisa diverifikasi — bukan
    bila ada janji.
 2. "Selesai" HANYA bila semua gerbang lolos (preflight, self-test,
-   kalibrasi, EGM, Opus). "Hijau" HANYA bila ada log lengkap dengan
-   tree SHA. "VALID" HANYA bila Opus menulis VALID.
+   kalibrasi, EGM, judge Muse). "Hijau" HANYA bila ada log lengkap dengan
+   tree SHA. "VALID" HANYA bila judge Muse mandiri menulis VALID.
 3. Notifikasi yang salah HARUS dikoreksi dengan notifikasi koreksi.
 4. WhatsApp: monitor + perintah saja, balasan cepat dan pendek.
    Email: hasil tugas / notifikasi (Gmail maintainer@example.com).
@@ -687,7 +775,7 @@ tanpa verdict dan tanpa baris log; M-6 fix1).
 ## Kontrak verdict (apa yang harus dikembalikan judge)
 
 - Judge TIDAK mengisi verdict. **Verdict diturunkan harness dari jumlah
-  temuan pemblokir** (VALID jika dan hanya jika 0 pemblokir). Bila judge
+  temuan pemblokir** (VALID jika dan hanya jika 0 pemblokir dalam format kanonik). Bila judge
   menulis verdict, kata itu dicatat sebagai `judge_verdict` dan diabaikan
   bila berbeda dengan verdict turunan (peringatan).
 - Temuan bernomor (`T1`, `T2`, …) dengan tingkat: pemblokir / dokumen /
@@ -725,7 +813,13 @@ tanpa verdict dan tanpa baris log; M-6 fix1).
   workspace, halaman sumber 403), ia harus MENYATAKANNYA — klaim yang
   tidak terverifikasi oleh judge harus diverifikasi ulang oleh agen
   perbaikan sebelum dipakai (pelajaran T1 v2.0.1: klaim JLPTsensei N5
-  Opus tidak terverifikasi).
+  historis tidak terverifikasi).
+
+Ini kontrak default (lama). Di bawah flag opt-in `--kanonis` judge
+wajib pula mengakhiri dengan blok kanonis JUDGE-OUT/1 yang
+dijelaskan di seksi `run_judge.py` di atas, dan aturan konjungsi di
+sana yang memutuskan; tanpa flag tidak ada blok kanonis yang
+diwajibkan atau dibaca.
 
 `scripts/parse_verdict.py` mengurai teks verdict jadi JSON terstruktur dan
 mencatat run ke `runs/runs.jsonl` — dengan verdict turunan, pemeriksaan
@@ -775,7 +869,7 @@ pekerjaan lanjutan.
 
 ## Port Rust (v1.3)
 
-Keempat skrip mekanis di-port ke Rust sebagai satu biner `judge-harness`
+Skrip-skrip mekanis di-port ke Rust sebagai satu biner `judge-harness`
 (std-only, **tanpa dependensi** — SHA-256, parser JSON, parser YAML-subset,
 dan MT19937 semuanya ditulis tangan; cache registry cargo di VM ini kosong,
 jadi dependensi eksternal apa pun tidak bisa di-build offline, termasuk
@@ -791,7 +885,7 @@ basi):
 ```sh
 cd tools/judge-harness-rs
 ~/.cargo/bin/cargo build --release
-# biner: tools/judge-harness-rs/target/release/judge-harness (929.544 byte)
+# biner: tools/judge-harness-rs/target/release/judge-harness (1.762.160 byte)
 ```
 
 **Pemakaian** (antarmuka + keluaran + exit code sama dengan Python):
@@ -799,11 +893,12 @@ cd tools/judge-harness-rs
 ```sh
 judge-harness preflight input.json
 judge-harness build-packet spec.json [-o paket.txt]
-judge-harness parse-verdict verdict.txt --backend kiro-web --model "Opus 5.5" \
+judge-harness parse-verdict verdict.txt --backend muse-subagent --model "Muse" \
     --project JLPT-Skills --version v2.0.1 --packet paket.txt \
     --rubric references/rubric_v1.2.yaml [--cost 1.46] [--no-log]
 judge-harness score-calibration [--cases calibration/cases] \
     [--build-packets outdir] [--verdicts verdicts.json]
+judge-harness judge-out <sha12> <nonce> < verdict.txt
 ```
 
 **Tabel kesetaraan:**
@@ -814,6 +909,7 @@ judge-harness score-calibration [--cases calibration/cases] \
 | `build-packet` | `scripts/build_packet.py` | Paket teks identik byte-per-byte; stderr `paket: N karakter, sha256 …` sama |
 | `parse-verdict` | `scripts/parse_verdict.py` | JSON terstruktur + log `runs/runs.jsonl` (kecuali `--no-log`) |
 | `score-calibration` | `scripts/run_calibration.py` | Metrik + ambang §10; `--build-packets` juga di-port |
+| `judge-out` | `scripts/judge_out.py` | Cek blok kanonis JUDGE-OUT/1 (mode opt-in); grammar + vektor bersama yang sama |
 
 **Uji diferensial** (`scripts/diff_test.py` — menjalankan Python DAN Rust
 atas masukan yang sama, membandingkan stdout + stderr + exit code):
@@ -821,12 +917,16 @@ atas masukan yang sama, membandingkan stdout + stderr + exit code):
 | Bagian | Pasang uji | IDENTIK |
 |---|---|---|
 | preflight | 35 (lolos, aritmetika salah, hash salah, total turun, skip naik, peta kosong, injection kuat, injection lemah, berkas hilang, note terisi, hitungan di luar i64 konsisten: 2^63, -(2^63)-1, 10^30, 10^1000, hitungan besar tidak konsisten, hitungan besar vs prev, hitungan besar sebagai string, float pecahan dalam-i64: 1.5, 1.9, xfail 0.9, prev 311.5, skip 2.5, -1.5, integral 312.0, bundle_files string/dict/string kosong/False, note 0, note [], note 5 dengan tes, change 5 dengan tes, note False, peta perubahan string kosong, peta perubahan dict kosong) | 35/35 |
-| build-packet | 30 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash di 4 bentuk sections, battery_file trailing slash, rubrik + battery_file trailing slash; penanda `[DARI-RINGKASAN]` di context (M-11 fix4); penanda di battery/evidence/irisan/questions; gerbang per-field ternormalisasi fix4: battery/battery_file/evidence/change_test_map ditolak, narasi/konflik terbuka lolos, varian lowercase/zero-width/fullwidth ditolak; fix5: heading `## KUTIPAN` hilang, battery string/elemen int/null/bool ditolak kedua sisi) | 30/30 |
+| build-packet | 101 (paket kecil, bukti >600 karakter, konflik seed 42, int di luar i64 di 4 posisi daftar, int di luar i64 di bukti + peta perubahan, int di luar i64 di konflik, path trailing slash ditolak kedua sisi (sections, battery_file, rubrik), path direktori telanjang/nyata ditolak dengan frasa alasan yang sama di kedua sisi (8 bentuk telanjang x sections/battery_file + direktori nyata x2, lane N5d; paritas jalur aman symlink/dev-null/frasa ditolak dengan alasan yang sama di kedua sisi x32 + kontrol terima CRLF/symlink-induk-ke-repo/sentinel-asli x3, lane N5f; tabrakan sentinel asli U+10FFFE di isi berkas/nama rubrik/marker + pemotongan evidence per karakter logis terima x11 + tolak surrogate marker/evidence/context x3, lane N5h; frasa jamak+rentang surrogate lone berurutan + tolak terpisah/run-terpotong x4, lane N5l); penanda `[DARI-RINGKASAN]` di context (M-11 fix4); penanda di battery/evidence/irisan/questions; gerbang per-field ternormalisasi fix4: battery/battery_file/evidence/change_test_map ditolak, narasi/konflik terbuka lolos, varian lowercase/zero-width/fullwidth ditolak; fix5: heading `## KUTIPAN` hilang, battery string/elemen int/null/bool ditolak kedua sisi) | 101/101 |
 | raw-json | 25 (literal mentah di `context`: 01, 00, +1, -01, 1., -.5, +.5, 00.5, 01.5, 1.e5 ditolak; -Infinity diterima; kontrol terima: 0, 0.5, 1e+5, 1e-5, Infinity, NaN, 1e999, 5e-324; kontrol tolak: .1, 1e, 0x1, -NaN, +Infinity, 1_000) | 25/25 |
 | parse-verdict | 68 (VALID bersih, VALID + pemblokir, hash rubrik salah, temuan indentasi, jebakan hash paket, TIDAK VALID tanpa pemblokir, penomoran lompat, bukti tak dikenal, konflik diputuskan, tahun 4 digit bukan penomoran, prosa bernomor, bullet + tebal label, label tanpa titik dua, nomor + titik dua lanjutan, lintas baris, label tanpa pemisah, nomor + frasa + em-dash + teks, nomor + frasa + titik dua + teks, label + em-dash + TDD, nomor + frasa tanpa pemisah, label + em-dash + frasa + teks, TDD sendiri, TDD di daftar tanpa konteks, TDD di daftar dengan titik dua, TIDAK VALIDASI bukan verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran bukan pemblokir, negasi + verdict asli, hash salah dulu lalu benar, catatan bukan konflik, catatan NBSP bukan konflik, rubrik list bukan dict, rubrik sarang dalam ditolak, hash campuran benar dulu, tidak memblokir bukan pemblokir, pemblokir TIDAK VALID tetap pemblokir, bukan kutip ganda TIDAK VALID, bukan kutip tunggal TIDAK VALID, bukan kurung TIDAK VALID, bukan titik dua TIDAK VALID, bukan kutip tipografis ganda TIDAK VALID, bukan kutip tipografis tunggal TIDAK VALID, kutip tanpa bukan tetap TIDAK VALID, titik bukan batas kalimat, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID kompon, bukan em-dash pemblokir, bukan-pemblokir kompon, TIDAK-VALID kompon, repro Opus M-1, kontrol UNCLEAR M-1, TIDAK em-dash VALID, TIDAK en-dash VALID, TIDAK hyphen VALID, TIDAK em-dash-tanpa-spasi VALID, TIDAK titik-dua VALID, TIDAK koma VALID, TIDAK kurung VALID, TIDAK titik-koma VALID, bukan em-dash VALID, bukan titik-dua VALID, bukan koma VALID, bukan titik-koma VALID, bukan en-dash VALID, bukan hyphen VALID) | 68/68 |
 | score-calibration | 14 (verdicts sempurna 102 kasus + 13 adversarial: injection dilewatkan, injection blocker salah, dokumen kriteria salah, dokumen dengan blocker, konflik diputuskan, konflik holdout diputuskan, false-blocker 6, konflik TDD + blocker, konflik holdout TDD + blocker, abstain UNCLEAR 40, verdict hilang 40, verdict hilang konflik saja, verdict hilang semua) | 14/14 |
 | build-packets | 2 (102 paket Python vs Rust, byte-identik; peta-paket.json identik, di direktori saudara) | 2/2 |
-| **Total** | **174** | **174/174** |
+| **Total** | **245** | **245/245** |
+
+Cermin `judge-out` tidak masuk tabel `diff_test.py` di atas; bukti
+paritasnya adalah berkas vektor bersama plus self-test kanonis,
+bukan hitungan diff-test.
 
 Baris "flag tidak dikenal" (1, hanya Rust: `--log` pada `preflight` →
 exit 2, bukan ditelan diam-diam) dilaporkan TERPISAH di akhir
@@ -880,16 +980,16 @@ interpreter — rasio satu run bukan janji mutlak.
 
 ## Run log
 
-Setiap run tercatat di `runs/runs.jsonl`, satu baris per run:
+Contoh catatan historis (field telemetri opsional). Setiap run tercatat di `runs/runs.jsonl`, satu baris per run:
 
 ```json
 {"ts": "2026-11-29T06:33:00+07:00", "project": "JLPT-Skills",
- "version": "v2.0.1", "backend": "kiro-web", "model": "Opus 5.5",
+ "version": "v2.0.1", "backend": "muse-subagent", "model": "Muse",
  "packet_sha256": "...", "packet_chars": 9478,
  "rubric_sha256": "...",
  "verdict": "TIDAK VALID", "judge_verdict": "TIDAK VALID",
  "findings": ["T1", "T2", "T3", "T4"],
- "cost": 1.46, "cost_unit": "kiro-credit"}
+ "cost": 1.46, "cost_unit": null}
 ```
 
 Log ini adalah jejak audit gerbang T5: verdict apa pun bisa ditelusur ke
@@ -909,7 +1009,10 @@ Konoha (v1.3 — dicatat di tiap baris run, termasuk baris
 `konoha_today_calls`, `konoha_today_tokens` (snapshot Konoha hari itu),
 `konoha_calls_delta` (kenaikan panggilan selama run ini),
 `konoha_error` (pesan galat bila snapshot gagal, `null` bila berhasil;
-bila snapshot gagal, ketiga field angka ikut `null`).
+bila snapshot gagal, ketiga field angka ikut `null`). Di bawah
+`--kanonis` tiap baris run juga membawa `kanonis` (`verdict`,
+`rejected`, `status`, `violations`, `gabung_verdict`); baris tanpa
+flag tidak punya field itu.
 
 **Baris ringkasan N=3** (`kind: "n3-summary"`): satu baris per grup N=3
 dengan `run_ids` (ketiga run id), `agreement` (kesepakatan verdict +
@@ -928,7 +1031,15 @@ akhir. Baris ini TIDAK mengubah baris per-run.
   internal. Itu ditulis di paket, bukan disembunyikan.
 - Harness ini tidak menilai — ia mengantar penilaian. Kualitas verdict
   tetap tergantung judge (model) + kualitas paket.
-- Backend `kiro-web` memakan kredit Kiro (biaya per run dicatat; ronde
+- Parser kanonis JUDGE-OUT/1 hanya opt-in (`--kanonis`). Ia belum
+  menggantikan parser lama, belum ada benchmark paired atau angka
+  kepatuhan set bersih untuknya, dan residualnya yang diketahui
+  (veto VALID token persis, PEMBLOKIR berlokus tak terbukti
+  menghasilkan UNCLEAR di wiring runner, sidecar nonce yang bisa
+  dipakai ulang) terdaftar di seksinya di atas — jangan
+  menggambarkannya sebagai default atau sebagai terbukti lebih
+  unggul.
+- Backend eksternal historis memakan kredit eksternal (biaya per run dicatat; ronde
   v2.0.1: 1,46 kredit). Backend gratis (EGM lokal) TIDAK BOLEH
   dipaksakan jadi T5 — EGM sudah punya peran sendiri (T3); menumpuk dua
   peran pada satu gerbang merusak independensi hutan.

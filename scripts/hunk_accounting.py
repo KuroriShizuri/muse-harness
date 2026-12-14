@@ -1423,12 +1423,21 @@ new file mode 100644
     many = "".join(
         f"diff --git a/f{i}.py b/f{i}.py\n--- a/f{i}.py\n+++ b/f{i}.py\n"
         f"@@ -1,0 +1,1 @@\n+x{i}\n" for i in range(3000))
+    # Jam cek durasi (N7f, pola N7d): ambang utama process_time
+    # (detik CPU, ambang sama <5) agar beban eksternal mesin
+    # bersama tidak membuat merah palsu; regresi kuadratik
+    # tetap menaikkan CPU. Wall perf_counter longgar <50 (10x)
+    # sebagai anti-hang; keduanya tercatat di nama cek.
     import time as _time
-    _t0 = _time.monotonic()
+    _cpu0 = _time.process_time()
+    _wall0 = _time.perf_counter()
     man_m, ok = partition(parse_diff(many), budget_lines=1)
-    check("B3 partisi 3000 unit budget1 near-linear",
+    _cpu = _time.process_time() - _cpu0
+    _wall = _time.perf_counter() - _wall0
+    check("B3 partisi 3000 unit budget1 near-linear "
+          f"(CPU<5 dtk, wall<50) [cpu={_cpu:.3f} wall={_wall:.3f}]",
           ok and man_m["partition_count"] == 3000
-          and _time.monotonic() - _t0 < 5)
+          and _cpu < 5 and _wall < 50)
     # first-fit segment tree = first-fit naif pada kasus campur
     man_ff, ok = partition(parse_diff(many[:0] + _DIFF_MULTI),
                            budget_lines=2, budget_tokens=1000)
@@ -1442,12 +1451,16 @@ new file mode 100644
     check("tie partisi delete+create deterministik thd permutasi",
           man_dc_a["partitions"] == man_dc_b["partitions"])
     # resolve banyak berkas x banyak label tidak kuadratik
-    _t0 = _time.monotonic()
+    _cpu0 = _time.process_time()
+    _wall0 = _time.perf_counter()
     cov_many = parse_prompt(
         "".join(f"F{i + 1}:L001|x\n" for i in range(3000)),
         parse_diff(many))
-    check("B3 resolve prompt 3000x3000 near-linear",
-          len(cov_many) == 3000 and _time.monotonic() - _t0 < 5)
+    _cpu = _time.process_time() - _cpu0
+    _wall = _time.perf_counter() - _wall0
+    check("B3 resolve prompt 3000x3000 near-linear "
+          f"(CPU<5 dtk, wall<50) [cpu={_cpu:.3f} wall={_wall:.3f}]",
+          len(cov_many) == 3000 and _cpu < 5 and _wall < 50)
 
 
     # CLI + guard_output + FIFO lewat berkas sungguhan

@@ -2,6 +2,717 @@
 
 Riwayat perubahan skill judge-harness. Entri terbaru di atas.
 
+## 2026-12-15 — gabungan delta skeleton/CI INT11 di atas pohon INT13 (lane INT14)
+
+Dry-run integrasi: delta INT11 terhadap INT7 (16 berkas:
+skeleton homoglyph + gen_skeleton_table + wiring CI INT2g)
+diterapkan 3-arah basis INT7 ke salinan pohon INT13 (race
+pin×lock INT7 + dokumen INT9). Overlap kedua sisi tepat
+6 berkas (CHANGELOG, CI.md, README, SKILL.md, SKILL.id.md,
+scripts/ci_local.py); 10 berkas lain fast-forward sisi INT11
+byte-per-byte. CI.md/README/SKILL EN/ID/ci_local mendarat
+bersih tanpa konflik: wiring quick gabungan 8 langkah
+(drift skeleton + run_judge + monitor + turn_outcome +
+2 smoke --help + doc_lint + doc_semantic), SKILL EN/ID
+hitungan run_judge 300 berdampingan daftar 30 skrip
+SCRIPTS_SELF_TEST + diff_test 245/245 saat ini + biner
+1.762.160 byte. Satu konflik CHANGELOG 1 hunk diselesaikan
+union urutan INT14 > INT11 > INT13 > INT9 > INT7 > INT6 >
+INT1c > INT4 > INT1 > INT5 > INT3; entri lama tidak diedit
+(angka biner 1.145.856 + quick 7/7 di entri INT13 dan quick
+6/6 di entri INT11 adalah konteks pohon masing-masing,
+tersusul entri ini). Hitungan terukur gabungan: quick 8/8
+(run_judge 300, monitor 119, turn_outcome 30, doc_lint OK,
+doc_semantic 93), self-test ci_local 42, judge_out 47,
+probe sapu interleaving pin×lock 42/42, homoglyph A5
+escape 29/56 sama persis baseline INT7 dengan FP 0/30 dan
+beda paritas Py/Rust 0, varian workflow 8/8, diff_test
+245/245 IDENTIK atas biner rebuild segar 1.762.160 byte,
+tamper 1 entri tabel membuat quick FAILED 1/8 bernama drift
+skeleton (pulih sha identik). Baterai penuh + EGM
+level-merge + hosted CI gerbang parent sebelum merge;
+residual INT11/INT13 berlaku apa adanya (homoglyph A5/A6
+terbuka, opt-in `--kanonis` tetap bukan cutover);
+rekonsiliasi parser struktural + dokumen kanonik lane
+paralel milik parent sekali di akhir.
+
+## 2026-12-15 — delta skeleton INT2 + wiring CI INT2c/INT2e + parser INT2g di atas gabungan INT7 (lane INT11)
+
+Dry-run urutan benar sesudah temuan INT8 (delta CI tanpa skeleton
+INT2 membuat quick merah drift): delta penuh INT2g terhadap basis
+N5j (16 berkas) diterapkan sekali ke salinan pohon INT7
+(INT6+INT1c). Seluruh berkas kode mendarat bersih lewat patch
+(skeleton_table.rs + gen_skeleton_table.py baru, judge_out
+Python/Rust, idlist_guard, ci_local, `mod skeleton_table` di
+main.rs INT7); 6 hunk reject hanya dokumen konteks 241/ukuran
+biner lama, di-union manual mempertahankan angka INT7
+(diff_test 245/245, run_judge 300, vektor bersama 22) dan
+ukuran biner rebuild segar pohon gabungan 1.762.160 byte
+(SKILL EN/ID). Entri INT2g/INT2e/INT2c/INT2 mendarat di atas
+entri N5j, di bawah garis INT7; angka 241/1.761.936 di entri
+historis itu konteks pohon INT2, tersusul entri ini.
+Verifikasi: gen_skeleton_table --check cocok (homoglyph INT7
+kompatibel tabel INT2), ci_local --quick 6/6, self-test
+ci_local 42 check, judge_out 47, diff_test 245/245 IDENTIK
+atas biner rebuild segar, sapuan paritas skeleton
+13.974 + sampel fuzz 6.922 + vektor 22 beda Python/Rust 0,
+tamper 1 entri tabel membuat quick FAILED 1/6 dan tamper
+`if:` langkah skeleton membuat self-test merah (keduanya
+pulih sha identik). Residual homoglyph kelas A5/A6 tetap
+terbuka apa adanya (escape 29/56, sama persis baseline INT7,
+paritas beda 0) — penutupannya lane A6 terpisah, belum masuk
+garis ini.
+
+## 2026-12-14 — gabungan delta dokumen INT9 di atas pohon INT7 (lane INT13)
+
+Dry-run integrasi: delta dokumen (diff pohon INT9 vs pohon
+INT6, 26 berkas: doc standalone + grafik + backend default
+muse-subagent) diterapkan 3-arah basis INT6 ke salinan pohon
+INT7 (race pin×lock INT1c di atas INT6). Overlap kedua sisi
+tepat 5 berkas (CHANGELOG, README, SKILL.md, SKILL.id.md,
+scripts/run_judge.py); 21 berkas lain fast-forward sisi
+dokumen. README/SKILL EN/ID/run_judge mendarat bersih tanpa
+konflik: hitungan run_judge 300 berdampingan daftar 30 skrip
+SCRIPTS_SELF_TEST + diff_test 245/245 saat ini, wording pin
+tanpa kuantifier absolut sisi dokumen utuh, race pin×lock
+run_judge utuh dengan backend default muse-subagent sisi
+dokumen. Satu konflik CHANGELOG 1 hunk diselesaikan union
+urutan INT13 > INT9 > INT7 > INT6 > INT1c > INT4 > INT1 >
+INT5 > INT3; entri lama tidak diedit (angka run_judge 295 di
+entri INT9 adalah konteks pohon INT6 saat itu, tersusul
+entri ini). Hitungan terukur gabungan: probe sapu
+interleaving pin×lock 42/42, self-test run_judge 300,
+judge_out 47, doc_lint OK, doc_semantic 93, quick 7/7,
+diff_test 245/245 IDENTIK atas biner rebuild segar
+1.145.856 byte. Baterai penuh + EGM level-merge + hosted CI
+gerbang parent sebelum merge; residual INT7/INT9 berlaku
+apa adanya; opt-in `--kanonis` tetap, bukan cutover.
+
+## 2026-12-14 — gabungan delta dokumen INT5c di atas pohon INT6 (lane INT9)
+
+Dry-run integrasi: delta dokumen (diff pohon INT5c vs pohon
+INT3, 26 berkas: doc standalone G2 + minor G5 + grafik O5 +
+fix provenance INT5c) diterapkan 3-arah ke salinan pohon INT6
+(delta N5l di atas INT4). Overlap kedua sisi 7 berkas
+(CHANGELOG, CI.md, README.md, SKILL.md, SKILL.id.md,
+scripts/diff_test.py, scripts/run_judge.py); README dan
+diff_test mendarat bersih, 5 konflik 1-hunk diselesaikan
+union: entri CHANGELOG INT6 di atas INT5, CI.md 245 vektor
+dengan wording doc, SKILL EN/ID daftar 30 skrip
+SCRIPTS_SELF_TEST dengan diff_test 245/245 saat ini
+(hitungan historis fix5 dipertahankan), run_judge docstring
++ gerbang pin INT6 dengan backend default muse-subagent
+sisi doc. Temuan interaksi: wording pin INT6 di SKILL EN/ID
+memicu doc_lint absolute-claim; ditulis ulang tanpa
+kuantifier absolut, semantik sama, doc_lint tidak
+dilemahkan. Angka INT6 menang di dokumen gabungan:
+tripwire 245, run_judge 295, biner 1.145.856 byte; sisa 241
+di berkas tripwire nol. Hitungan terukur gabungan: quick
+7/7, doc_lint OK, doc_semantic 93, diff_test 245/245
+IDENTIK, judge_out 47. Baterai penuh + EGM level-merge +
+hosted CI gerbang parent sebelum merge; residual INT5c/INT6
+berlaku apa adanya; opt-in `--kanonis` tetap, bukan cutover.
+
+## 2026-12-14 — delta INT1c (race pin×lock D9) di atas gabungan INT6 (lane INT7)
+
+Dry-run integrasi: delta INT1c (diff pohon INT1c vs pohon INT4,
+5 berkas: klaim retry/final membandingkan `diff_sha256` kini vs
+snapshot di dalam lock, 5 vektor self-test interleaving,
+hitungan run_judge 295 -> 300) diterapkan ke salinan pohon INT6
+(delta N5l di atas INT4). Overlap delta dengan INT6 tepat
+4 berkas (CHANGELOG fuzz 2 offset 21, entri INT1c mendarat di
+bawah entri INT6 tepat di atas entri INT4; README/SKILL.md/
+SKILL.id.md bersih tanpa offset/fuzz, angka N5l 245 +
+biner 1.145.856 utuh berdampingan hitungan 300);
+scripts/run_judge.py identik byte-per-byte pohon INT1c; nol
+reject, nol sentuhan kode manual, satu-satunya sentuhan manual
+adalah entri ini di puncak (entri INT6/INT1c/INT4 di bawah
+tersusul, tidak diedit — angka 241/1.145.616 di entri INT1c
+adalah konteks pohon INT4 saat itu). Hitungan terukur
+gabungan: probe sapu interleaving INT1c 42/42, self-test
+run_judge 300, diff_test 245/245 IDENTIK atas biner rebuild
+segar 1.145.856 byte, quick 5/5. Baterai penuh + EGM
+level-merge + hosted CI gerbang parent sebelum merge;
+residual INT6/INT1c berlaku apa adanya (termasuk A13 symlink
+catatan rendah); opt-in `--kanonis` tetap, bukan cutover.
+
+## 2026-12-14 — delta N5l (frasa jamak surrogate) di atas gabungan INT4 (lane INT6)
+
+Dry-run integrasi: delta N5l (diff pohon N5l vs pohon N5j,
+8 berkas: gerbang run surrogate kontigu di main.rs, vektor
+diff_test 98-101, tripwire 241 -> 245) diterapkan ke salinan
+pohon INT4 (INT1 P16c + INT3 appeal K2c/timing di atas N5j).
+Overlap delta dengan INT4 tepat 4 berkas (CHANGELOG fuzz 2
+offset 68, entri N5l mendarat tepat di atas entri N5j;
+README/SKILL.md/SKILL.id.md offset 12 tanpa fuzz, isi P16c
+utuh); ci.yml/CI.md/diff_test.py/main.rs identik byte-per-byte
+pohon N5l; nol reject, nol sentuhan kode manual, satu-satunya
+sentuhan manual adalah entri ini di puncak (entri INT4/INT1/
+INT3/K2/N5l di bawah tersusul, tidak diedit). Biner rebuild
+segar 1.145.856 byte (dari 1.145.616), sinkron SKILL EN/ID;
+tripwire 245 sinkron README/CI.md/workflow/SKILL EN/ID/
+diff_test, sisa angka 241 di berkas tripwire nol. Hitungan
+terukur gabungan: probe surrogate N5l 33/33, diff_test
+245/245 IDENTIK. Baterai penuh + EGM level-merge + hosted CI
+gerbang parent sebelum merge; residual INT4/N5l berlaku apa
+adanya; opt-in `--kanonis` tetap, bukan cutover.
+
+## 2026-12-14 — race add-pin pin×lock tertutup (lane INT1c, blocker D9)
+
+Di atas pohon gabungan INT4. Cek pin tahap verdict membaca
+snapshot sidecar di luar lock; tahap menunggu konkuren bisa
+mem-pin diff (pemulihan belum-dipin, nonce sama) sesudah
+snapshot itu, dan klaim final lama hanya membandingkan nonces —
+verdict bersih tanpa diff bisa VALID final di atas pin yang baru
+masuk, nonce ikut terkonsumsi. `_klaim_selesai_kanonis` dan
+`_tandai_retry_kanonis` kini membandingkan juga `diff_sha256`
+kini vs snapshot di dalam lock: pin bertambah/berubah sejak
+snapshot menggagalkan klaim (jalur menunggu segar, nonce +
+anggaran retry tidak terkonsumsi; verdict berikutnya membaca pin
+dan berakhir UNCLEAR "hilang" tanpa diff terpin, pulih dengan
+diff terpin). Sapu interleaving pin×lock×retry×klaim 42/42
+(pre-fix 22/42), probe INT1b 68/69 (D9 lolos; sisa A13 symlink
+catatan rendah), self-test run_judge 300 (295 + 5 vektor
+interleaving final/retry), judge_out 47, idlist_guard 75,
+diff_test 241/241 (biner 1.145.616 byte, sumber Rust tidak
+disentuh), quick 5/5. Opt-in `--kanonis` tetap, bukan cutover.
+
+## 2026-12-14 — gabungan INT1 (P16c) + INT3 (appeal K2c + timing N7d/N7f) (lane INT4)
+
+Dry-run integrasi: delta INT3 (diff pohon INT3 vs pohon N5j,
+7 berkas: appeal K2c + timing 13 situs `cpu < thr and
+wall < 10*thr`, tanpa K2e cpu-saja) diterapkan ke salinan
+pohon INT1 (P16c di atas N5j). Overlap kedua delta tepat
+1 berkas (CHANGELOG, fuzz 2); keenam berkas kode/dokumen
+identik byte-per-byte dengan pohon INT3, berkas P16c identik
+dengan pohon INT1; nol reject, nol sentuhan kode manual,
+satu-satunya sentuhan manual adalah entri ini di puncak.
+Ukuran biner tidak berubah (sumber Rust tidak disentuh
+kedua delta): 1.145.616 byte, rebuild segar sha256 identik
+INT1/N5j. Hitungan terukur gabungan: probe pin 11/11 +
+61/61, probe lokus/cap 51/51, appeal 120, timing 13 situs
+probe 4/4, run_judge 295 (quick 5/5), diff_test 241/241.
+Entri INT1/INT3 di bawah tersusul, tidak diedit. Baterai
+penuh + EGM level-merge + hosted CI gerbang parent sebelum
+merge; residual P16c/K2c/N7f/N5j berlaku apa adanya.
+
+## 2026-12-14 — gabungan lokus/pin P16c di atas pohon N5j (lane INT1)
+
+Dry-run integrasi: delta P16c (diff pohon P16c vs pohon N7,
+7 berkas) diterapkan ke salinan pohon gabungan N5j
+(P17+N5b+N5d+N5f+N5h). `run_judge.py`/`judge_out.py` basis N5j
+identik N7 sehingga delta lokus/pin mendarat bersih; satu-satunya
+reject mekanis hunk hitungan self-test idlist_guard (formula N5j
+sudah memuat +10 kasus CLI adapter K1-3) diselesaikan manual
+15 -> 18, total terukur idlist_guard 75. Entri P16c mendarat tepat
+di atas entri N7 (fuzz 2, offset 141) dan hitungannya disinkronkan
+ke pohon ini. Ukuran biner tidak berubah (sumber Rust tidak
+disentuh delta): 1.145.616 byte, rebuild segar terkonfirmasi.
+Hitungan terukur gabungan: run_judge 295, judge_out 47,
+idlist_guard 75, diff_test 241/241. Opt-in `--kanonis` tetap,
+bukan cutover; residual entri P16c + N5j berlaku apa adanya.
+
+## Unreleased — gabungan doc standalone + grafik README di atas INT3 (lane INT5)
+
+Dry-run integrasi: delta doc standalone (basis live `4ada3c9`,
+pohon G2) + minor G5 (wording cermin struktural, gerbang heading
+EN/ID di `doc_lint`, Layout README lengkap) + grafik bukti O5
+(`assets/before-after-evidence.svg` + alt/caption + entri
+metrics-manifest) diterapkan ke pohon INT3 (appeal K2c + timing
+N7d/N7f di atas N5j). Angka kanonis/paritas/timing INT3 menang:
+17 konflik timing canary/locus/hunk/net diselesaikan ke pola
+INT3 `cpu < thr and wall < 10*thr`, bukan CPU-saja sisi doc;
+daftar scripts README dan `ci_calibration` union kedua sisi
+(`judge_out` + `doc_lint`/`doc_semantic`). Minor INT3b:
+`references/appeal-telemetry.md` self-test 111 -> 120
+pemeriksaan. Entri historis tidak diedit. Baterai penuh + EGM
+level-merge + hosted CI gerbang parent sebelum merge.
+
+## 2026-12-14 — gabungan appeal K2c + timing N7d/N7f di atas N5j (lane INT3)
+
+Dry-run integrasi: delta appeal K2c (basis live `4ada3c9`, 3 berkas)
+diterapkan ke pohon gabungan N5j (P17+N5b+N5d+N5f+N5h) TANPA delta
+timing K2e (CPU-saja; EGM K2f: redundan dan lebih lemah). Tiga belas
+situs timing canary/locus/hunk/net memakai pola N7d+N7f
+`cpu < thr and wall < 10*thr` (CPU ambang lama persis, wall longgar
+anti-hang, tercatat `[cpu=... wall=...]`). Keenam berkas kode/dokumen
+identik byte-per-byte dengan pohon lane sumbernya; satu-satunya
+sentuhan manual adalah urutan entri CHANGELOG ini. Entri historis
+tidak diedit. Baterai penuh + EGM level-merge + hosted CI gerbang
+parent sebelum merge.
+
+## 2026-12-14 — appeal telemetry v2 + konsumsi kanonis.status (lane K2)
+
+`appeal_telemetry.py` naik ke skema v2 denominator eligible
+(event per temuan: appealed/audit acak non-appeal/IPW
+terstratifikasi/ESS/supresi sel kecil anti-differencing;
+EGM blind ronde 22 LOLOS di kanvas asal, basis 8d2839b) dan
+mengonsumsi `kanonis.status` secara ortogonal-advisory:
+event v2 wajib `kanonis_status`
+OK|PARSE_FAIL|INCONSISTENT|NOT_RUN; non-OK = abstain,
+appeal/audit atasnya ditolak dan dikeluarkan dari
+denominator estimator (hitungan global ter-supresi saja);
+campuran OK+NOT_RUN dan NOT_RUN+non-OK ditolak (non-OK
+membuktikan kanonis jalan; NOT_RUN menyatakan tidak).
+Modul tidak mengimpor jalur keputusan dan tidak mengeluarkan verdict — overturned
+adalah label telemetri, tidak dapat menaikkan verdict
+konjungsi kanonis/sanggah. Self-test 120 pemeriksaan.
+Residual: denominator diatestasi produsen, MNAR tak
+teridentifikasi tanpa audit, baterai penuh + hosted CI
+gerbang parent sebelum merge.
+
+## 2026-12-14 — frasa jamak surrogate berurutan (lane N5l)
+
+Minor EGM N5k atas gabungan N5j: >=2 surrogate lone berurutan di
+field naratif ditolak Python dengan frasa jamak + rentang posisi
+("can't encode characters in position 1-2"), Rust masih tunggal
+per surrogate pertama. Gerbang keluaran build-packet di main.rs
+kini menghitung run surrogate terkode yang kontigu dan
+mencerminkan frasa Python persis (jamak+rentang bila run >=2,
+tunggal bila terpisah karakter lain/sentinel asli). Vektor
+diff_test 98-101 (ganda/triple jamak, terpisah tunggal, run
+terpotong batas evidence 600): tripwire 241 -> 245 (build-packet
+97 -> 101 spec), angka disinkronkan di README, CI.md, workflow
+CI, SKILL.md + SKILL.id.md. Ukuran biner rebuild segar
+1.145.856 byte (dari 1.145.616), disinkronkan di SKILL EN/ID.
+
+## 2026-12-15 — parser self-check ci.yml diperkeras (lane INT2g)
+
+Review EGM atas INT2e menemukan 16 mutasi gate-mati yang tetap
+hijau: gating sebagai kunci pertama langkah (`- if: false`),
+kunci berkutip/berspasi (`"if":`, `if :`), decoy `run:` bersarang
+di `env:`/`with:`/block scalar, kunci duplikat, dan komentar
+dedent yang memotong blok job. Sapuan mutasi lanjutan (70 varian)
+menemukan kelas sejenis: kunci eksplisit/merge, kunci berkutip
+ber-escape, duplikat `steps:`/header berkutip, dokumen YAML
+kedua. Parser teks `workflow_has_skeleton_step()` kini mengenali
+semua ejaan gating itu, mengunci indentasi baris `run:` persis di
+level kunci langkah, mengabaikan komentar saat mencari akhir
+blok job, menghitung duplikat header/`steps:`/`run:`, dan gagal
+tertutup untuk ejaan kunci yang tidak bisa dipastikan dari teks.
+Tiap kelas dipin sebagai check mutasi internal self-test atas
+workflow sintetis (42 check). Regresi: 54 mutasi probe EGM 0
+bypass; sapuan 70 varian 0 bypass 0 false-positive.
+
+## 2026-12-14 — self-check langkah skeleton di ci.yml (lane INT2e)
+
+Self-test `ci_local.py` kini memeriksa `.github/workflows/ci.yml`:
+langkah `gen_skeleton_table.py --check` harus ada di job
+`rust-parity` tanpa `if:`/`continue-on-error` di langkah maupun
+job. Menghapus/mengomentari/menggating langkah itu — gerbang
+pengikat kelas pin — kini menggagalkan baterai penuh, bukan
+hilang diam-diam. Wording entri INT2c di bawah diluruskan:
+cek adalah perintah pertama, tapi kegagalannya tidak
+menghentikan perintah berikutnya (hasil akhir tetap merah).
+
+## 2026-12-14 — gerbang drift tabel skeleton ke CI (lane INT2c)
+
+`gen_skeleton_table.py --check` ter-wire ke CI: masuk
+`ci_local.py` full + quick (perintah pertama; kegagalan tidak
+menghentikan perintah berikutnya, hasil akhir tetap merah) dan
+langkah tak-bersyarat job `rust-parity` workflow CI sebelum
+diff_test. Tabel skeleton digenerate dari Unicode terpin
+15.0.0 (Python 3.12) + homoglyph `judge_out.py`; edit tangan 1
+entri tabel atau ubah homoglyph tanpa regenerasi kini
+menggagalkan CI, begitu pula menaikkan Python job rust-parity
+melewati pin atau menaikkan pin tanpa regenerasi. Di interpreter
+yang unicodedata-nya != pin (kaki matriks Python 3.10, Unicode
+lebih tua) ci_local melewati cek ini dengan pemberitahuan keras
+— bukan diam, bukan merah palsu di pohon bersih — dan job
+rust-parity terpin adalah gerbang pengikatnya. Dokumentasi:
+CI.md (bagian gerbang drift), CONTRIBUTING, README, docstring
+generator. Probe: tamper 1 entri tabel -> ci_local --quick
+merah; pohon bersih -> hijau; diff_test tetap 241/241.
+
+## 2026-12-14 — gabungan P5b skeleton di atas N5j (lane INT2)
+
+Dry-run integrasi: delta P5b (diff pohon P5b terhadap pohon
+N7, 9 berkas — tabel skeleton Unicode 15.0.0, CATATAN tepat
+8000, berkas berakhir titik, EGM P5c LOLOS) diterapkan ke
+salinan pohon N5j (P17 + klaster build). Apply bersih tanpa
+reject: CHANGELOG fuzz 2 offset 141 (entri P5b mendarat tepat
+di atas entri N7), idlist_guard offset 13 (union gate K1-3 +
+berkas titik), main.rs memuat `mod skeleton_table` di samping
+judge_out P17 + spec lenient-surrogate. Sinkron mekanis
+dokumen: vektor bersama 17 -> 22 (SKILL EN/ID + README),
+ukuran biner SKILL EN/ID -> 1.761.936 byte (rebuild segar
+pohon gabungan). Verifikasi: paritas skeleton sapuan Unicode
+13.974 + sampel fuzz P5 6.922 + vektor 22 beda Python/oracle
+0, false-VALID 0, crash 0, probe batas 24/24; self-test
+judge_out 47, idlist_guard 72; diff_test 241/241 IDENTIK;
+ci_local --quick 5/5. Pin Unicode 15.0.0 terbawa dari P5b:
+naik versi wajib regenerasi tabel + sapuan ulang.
+
+## 2026-12-14 — gabungan P17 + klaster build N5b/N5d/N5f/N5h (lane N5j)
+
+Dry-run integrasi parity: delta kumulatif N5f+N5h (diff pohon
+N5h terhadap pohon N5d, 11 berkas) diterapkan ke salinan pohon
+gabungan K1g (P17+N5b+N5d). Sembilan berkas mendarat bersih
+(doc overlap CHANGELOG/README/SKILL EN/ID + main.rs kena
+offset/fuzz saja; entri N5h/N5f mendarat tepat di antara entri
+P17 dan N5d; main.rs memuat judge_out P17 sekaligus spec
+build-packet lenient-surrogate N5f). Satu-satunya reject mekanis
+hunk ukuran biner SKILL EN/ID (basis delta 1.007.576 byte pohon
+N5d, gabungan K1g 1.094.720) diselesaikan manual ke hasil
+rebuild segar pohon gabungan ini 1.145.616 byte. Tripwire
+diff_test 192 -> 241 (build-packet 48 -> 97 spec), angka
+disinkronkan di README, CI.md, workflow CI, SKILL.md +
+SKILL.id.md. Entri historis P17/K1g/N5f/N5h tidak diedit.
+Baterai penuh + EGM level-merge tetap gerbang parent; D2 veto
+belum masuk.
+
+## 2026-12-14 — gabungan P17 + klaster build N5b/N5d (lane K1g)
+
+Dry-run gabungan yang sebelumnya belum ada: patch N5b lalu N5d
+diterapkan ke salinan pohon P17 (C2+K1d+N7) — kedua patch bersih
+tanpa reject (doc overlap CHANGELOG/README/SKILL EN/ID kena
+offset/fuzz saja); patch N5d sendirian memang gagal karena
+basisnya N5b, bukan live. Union manual hanya urutan entri
+CHANGELOG (blok N5d/N5b naik sesudah entri P17) dan ukuran biner
+SKILL EN/ID ke hasil rebuild segar pohon gabungan 1.094.720 byte
+(biner N5d saja 1.007.576, tanpa judge_out P17). Merah diff_test
+trailing-slash K1f (171/174) tertutup: shard vektor 07–09 +
+31–48 (bare/nyata) 21/21 OK di pohon N5d maupun gabungan,
+tripwire total 192, `ci_local --quick` 5/5. Baterai penuh +
+diff_test 192 penuh atas gabungan + EGM level-merge tetap
+gerbang parent; D2 veto belum masuk.
+
+## 2026-12-14 — integrasi kanonis-plus di atas C2+K1d (lane P17)
+
+Urutan matriks P1 (C2 safe_io -> K1d merge_gate/idlist -> N7
+kanonis-plus; klaster build + D2 belum masuk). Overlap nyata hanya
+`scripts/idlist_guard.py` (union gate JSON ketat K1d dengan grammar
+dotfile T5d dari N7, self-test 72 = 56+16) dan CHANGELOG ini;
+berkas N7 lain disjoint dari C2+K1d. Hitungan pohon gabungan:
+run_judge 284, judge_out 47, idlist_guard 72, merge_gate 216,
+safe_io 76. Wiring kanonis tetap opt-in `--kanonis`.
+
+## 2026-12-14 — tabrakan sentinel U+10FFFE + truncate logis (lane N5h)
+
+Blocker EGM N5g atas lane N5f: pengodean surrogate sentinel
+(U+10FFFE + 3 hex, sentinel asli spec digandakan) hanya berlaku
+untuk teks spec — teks bukan-spec yang masuk paket tidak
+digandakan, sehingga isi section/battery_file dan nama berkas
+rubrik yang memuat U+10FFFE asli + "000"/"7ff" ditolak Rust saja
+sebagai surrogate, sentinel ganda asli dilipat hilang diam-diam,
+dan `truncate_evidence` Rust menghitung char terkode (surrogate
+di batas 600 lolos terbelah pengodeannya; evidence tepat 600
+berakhir sentinel asli dipotong + penanda). Kini semua teks yang
+masuk paket terkode sama: isi berkas (section/battery_file) dan
+nama rubrik digandakan sentinel aslinya saat masuk, marker
+start/end dicari di ruang logis Python (marker surrogate tidak
+false-match pola sentinel asli + hex di berkas), dan
+hitung/potong/belah karakter (`truncate_evidence`, `str_list`
+per karakter) bekerja per unit logis (pasangan sentinel asli =
+1, surrogate terkode = 1). Vektor diff_test baru 84-97 (11 terima
++ 3 tolak): build-packet 83 -> 97 spec (25 terima + 72 tolak),
+total tripwire 227 -> 241; angka disinkronkan di README, CI.md,
+workflow CI, SKILL.md + SKILL.id.md. Ukuran biner SKILL
+diperbarui ke hasil rebuild segar 1.061.928 byte.
+
+## 2026-12-14 — paritas jalur aman symlink/dev-null + frasa (lane N5f)
+
+Catatan non-blocker EGM N5e atas lane N5d: Rust masih MENERIMA
+symlink-ke-berkas dan `/dev/null` di sections/battery_file yang
+Python tolak fail-closed (P59), dan 46/261 probe EGM beda frasa
+(berkas hilang, symlink rusak, kosong/null, surrogate, rubrik).
+Kini Rust mencerminkan `_cek_jalur_baca_aman` Python penuh di
+sections/battery_file/rubrik (walk komponen asli: symlink akhir,
+symlink induk keluar akar izin, target sistem /proc,/dev,/sys,
+non-reguler FIFO/device, hardlink, '..' sesudah symlink) dengan
+urutan + frasa alasan persis Python, termasuk normalisasi display
+path rubrik tidak ditemukan dan prefiks FileNotFoundError.
+Surrogate lone di spec diterima parser khusus build-packet terkode
+sentinel (seperti json.loads Python) lalu ditolak di situs path
+dengan frasa Python; surrogate di field naratif ditolak frasa
+UnicodeEncodeError saat keluaran. Pra-validasi sections kini
+sebelum rubrik seperti Python; newline universal CRLF/CR dibaca
+sama. Vektor diff_test baru 49-83 (32 tolak + 3 kontrol terima):
+build-packet 48 -> 83 spec (14 terima + 69 tolak), total tripwire
+192 -> 227 (raise eksplisit, bukan assert); angka disinkronkan di
+README, CI.md, workflow CI, SKILL.md + SKILL.id.md. Ukuran biner
+SKILL diperbarui ke hasil rebuild segar 1.058.280 byte.
+
+## 2026-12-14 — paritas frasa direktori telanjang + ukuran biner SKILL (lane N5d)
+
+Temuan non-blocker EGM N5c atas lane N5b: bentuk direktori
+telanjang (`.`, `..`, `./`, `../`, `/`, `//`, `/.`, `/..`) di
+sections/battery_file ditolak kedua sisi tapi frasa alasan beda
+16/16 — pra-cek `is_dir()` Python kena sebelum
+`_cek_jalur_baca_aman` ("… adalah direktori"), Rust menjawab
+"path direktori ditolak"/"path berakhiran '/' ditolak"; direktori
+nyata (`dir`) juga beda frasa. Kini Python menjalankan cek
+leksikal bentuk path (`_cek_bentuk_path`, diekstrak dari
+`_cek_jalur_baca_aman`) sebelum `is_dir()`, dan Rust
+`read_text_strict` mencerminkan frasa `is_dir()` Python untuk
+direktori nyata — kedua sisi tetap fail-closed, frasa kini
+identik. Vektor diff_test baru 31–48 (8 bentuk telanjang ×
+sections/battery_file + direktori nyata ×2, tiap bentuk vektor
+sendiri): build-packet 30 → 48 spec (11 terima + 37 tolak),
+total tripwire 174 → 192; angka disinkronkan di README, CI.md,
+workflow CI, SKILL.md + SKILL.id.md. Ukuran biner di SKILL
+diperbarui dari angka basi 929.544 byte ke hasil rebuild segar
+1.007.576 byte.
+
+## 2026-12-14 — paritas trailing-slash Rust + job rust-parity CI (lane N5b)
+
+Audit CI (lane N5) menemukan paritas Rust rusak diam-diam di
+live: `diff_test` 171/174 — Python menolak path trailing-slash
+fail-closed lewat `_cek_jalur_baca_aman` (safe_io P59: `berkas/`,
+`berkas/.`, `berkas//`, `berkas/./` di sections/battery_file/
+rubrik), Rust masih menormalisasi seperti pathlib lama (fix26a)
+dan menerima. Keputusan semantik: sisi fail-closed yang menang.
+Rust `build_packet.rs` kini menolak bentuk itu dengan frasa
+alasan yang sama (`path direktori ditolak` untuk komponen akhir
+`.`/`..`, `path berakhiran '/' ditolak` untuk `/` di ujung);
+`normalize_path_like_pathlib` dihapus. Python `rubric_sha256`
+tidak lagi menelan alasan itu jadi "tidak ditemukan". Vektor
+diff_test 07–09 pindah dari terima ke tolak (build-packet
+11 terima + 19 tolak, total tetap 174), tiap vektor mengunci
+satu situs + satu cabang alasan.
+
+Hosted CI mendapat job `rust-parity` terpisah (ubuntu-24.04,
+Python 3.12, toolchain stable, `diff_test.py --no-bench` —
+flag baru untuk melewati benchmark median-5x di CI) supaya
+paritas tidak bisa rusak tanpa ketahuan lagi. Sekalian:
+`fail-fast: false`, concurrency cancel-in-progress,
+`workflow_dispatch`, pin `ubuntu-24.04`, job Python 30 menit +
+`CI_SELFTEST_SCRIPT_TIMEOUT=600`, `diff_test.build_rust`
+mencari cargo di PATH (fallback `~/.cargo/bin`) dan membangun
+dengan `--locked --offline`. CI.md tidak lagi menduplikasi
+YAML workflow. `konoha_usage`/`compare_harness` sengaja tetap
+di luar hosted CI (butuh Konoha live / menjalankan baterai
+lain) — didokumentasikan di CI.md.
+
+## 2026-12-14 — lokus gate + pin diff di atas kanonis-plus (lane P16c)
+
+Port N2+N2c+N2e+P16 ke pohon N7 (nonce ketat/lock N1):
+`--kanonis-diff` memberi diff gate operator di luar paket untuk
+pembuktian lokus PEMBLOKIR kanonis, rentang diturunkan dari baris
+berubah saja (konteks/`-U` raksasa tidak membuktikan; akar sah di
+baris konteks -> UNCLEAR, harga sadar) dengan cap sanity rentang
+gate 9.999.999 di adapter. Sha256 diff dipin di sidecar
+(`diff_sha256` masuk skema ketat N1, wajib 64-hex; cek/tulis pin
+di dalam lock antar-proses; retry/klaim-selesai/n-berubah dalam
+ronde mempertahankan pin): diff ditukar/hilang/belum-dipin di
+tahap verdict -> UNCLEAR eksplisit exit 2 tanpa jeda
+retry/sanggah/tertarget dan tanpa mengonsumsi nonce (pemulihan
+operator dengan diff terpin/verdict sama tetap jalan);
+`--kanonis-diff ""`/berkas kosong = galat konfigurasi. Field
+asing/kunci ganda di sidecar kini ditolak skema ketat (nonce
+segar). Hitungan terukur: run_judge 295, judge_out 47,
+idlist_guard 75 di pohon gabungan INT1 (65 di pohon N7+P16c;
++10 kasus CLI adapter K1-3 dari sisi N5j). Residual: irisan
+sebagian span-5000, gate
+tepercaya dalam cap, pooling nomor dua sisi, hapus sidecar
+me-reset anggaran+pin; opt-in `--kanonis` tetap, bukan cutover.
+
+## 2026-12-14 — asersi timing CPU-time hunk/net_state (lane N7f)
+
+Audit semua asersi wall-clock tersisa di pohon N7d: empat situs
+in-process murni di `hunk_accounting.py` (partisi 3000 unit +
+resolve prompt 3000x3000) dan `net_state.py` (patch-remove
+10002/20003 + 200 patch atas 50k baris) kini memakai pola N7d —
+`process_time` ambang utama sama persis (<5 dtk CPU) plus wall
+`perf_counter` longgar 10x (<50) anti-hang, tercatat
+`[cpu=... wall=...]`. Situs subprocess/I-O/hang tidak
+dikonversi (semantiknya wall): `merge_gate.py` 3 (cap `yes`,
+timeout grup, ReDoS worker), `attribution_score.py` 3
+(symlink /dev/zero, FIFO tanpa penulis, FIFO berpenulis
+timeout), `chaos_drills.py` 2 (worker timeout + cucu lepas
+grup) — `process_time` induk tidak menghitung wait anak.
+Hasil fungsional dan hitungan cek tidak berubah
+(hunk_accounting 80, net_state 88).
+
+## 2026-12-14 — asersi timing CPU-time locus/canary (lane N7d)
+
+Baterai penuh N7c merah 1/3 hanya karena dua asersi wall-clock
+di bawah beban mesin bersama (CPU 0,09/0,25 dtk, wall terinflasi
+10-25x; hasil fungsional benar). Sembilan situs timing
+in-process di `locus_index.py` (5 loop linear, 20 cek) dan
+`canary_shadow.py` (macro/weighted 20k + 2 cap, 4 cek) kini
+memakai `process_time` sebagai ambang utama dengan ambang CPU
+sama persis seperti ambang wall lama (2/5/1 dtk) plus wall
+`perf_counter` longgar 10x ambang sebagai anti-hang; keduanya
+tercatat di nama cek (`[cpu=... wall=...]`). Regresi kuadratik
+lama (8-10/46 dtk CPU) tetap tertangkap ambang CPU; hasil
+fungsional dan hitungan cek tidak berubah (locus 484, canary
+574, run_judge 284). Situs wall di skrip lain tidak disentuh.
+
+## 2026-12-14 — skeleton veto Rust identik Python + 2 false-reject (lane P5b)
+
+Fuzz P5 menemukan paritas Rust gagal di skeleton veto CATATAN
+(false-VALID Rust 157 dari sapuan Unicode 13.974) karena aproksimasi
+NFKD/combining/Alphabetic tangan. Skeleton Rust kini tabel
+per-codepoint digenerate dari unicodedata Python
+(`tools/judge-harness-rs/gen_skeleton_table.py` ->
+`src/skeleton_table.rs`, Unicode dipin 15.0.0): NFKD penuh,
+combining/Cf/Co/Cn/Cs/Mn/Me dibuang, Mc ccc=0 -> spasi, homoglyph
++ alfanumerik/upper Python, Hangul jamo identitas + suku kata
+terdekomposisi algoritmik ke jamo. Dua false-reject disamakan ke
+EBNF di Python+Rust: catatan isi gabungan tepat 8000 codepoint
+diterima (sebelumnya efektif 7.999), berkas berakhir titik
+(`a.`, `a/b.`, `.github/ci.`) diterima selama segmennya bukan
+`.`/`..` (adapter idlist ikut). Vektor bersama 17 -> 22.
+Verifikasi: sapuan Unicode 13.974 beda Python/oracle 0,
+sampel fuzz P5 6.922 beda 0, probe batas 24/24, judge_out 47,
+idlist_guard 62. Naik versi Unicode wajib regenerasi tabel +
+sapuan ulang sebelum merge.
+
+## 2026-12-14 — kanonis-plus: nonce ketat + menang-blokir + docs + dotfile (lane N7)
+
+Integrasi empat kandidat di atas lane A (opt-in `--kanonis` tetap,
+bukan cutover default): (1) sidecar nonce berskema ketat — tepat 1
+atau 3 nonce berbeda (duplikat antar-run ditolak), tulisan atomik
+`safe_io`, lock antar-proses, keputusan final mengonsumsi sidecar
+sehingga replay menunggu nonce segar, anggaran retry awet saat n
+berubah; (2) menang-blokir — TIDAK VALID lama dari temuan pemblokir
++ kanonis `rejected` sesudah retry habis kini TIDAK VALID (sebelumnya
+UNCLEAR), `rejected`/violations tetap tercatat; (3) docs SKILL
+EN/ID + README tersinkron ke mode kanonis opt-in; (4) grammar lokus
+menerima segmen dotfile awal (`.github/workflows/ci.yml`,
+`.gitignore`) sebagai superset, traversal tetap ditolak, cermin
+Rust + EBNF + 4 vektor bersama (17 total). Hitungan terukur pohon
+gabungan: run_judge 284, judge_out 47, idlist_guard 62. Residual:
+menghapus sidecar me-reset anggaran percobaan (verdict lama tetap
+tidak VALID); veto VALID token-persis dan PEMBLOKIR berlokus tak
+terbukti -> UNCLEAR di wiring runner tetap seperti lane A;
+benchmark paired + kepatuhan set bersih tetap syarat cutover.
+
+## 2026-12-14 — K1c-1: union merged hanya file/regex, gate idlist JSON ketat
+
+EGM blind lane k1c atas K1-2: union `post` menjalankan entri
+`cmd` shell dari `merged/invariants.yaml` (tulisan kanvas belum
+tepercaya) — eksekusi arbitrer di mesin koordinator sebelum merge
+disetujui, plus cmd kanonis tersalin jalan dua kali. Kini union
+merged hanya menjalankan entri `file`/`regex`; entri `cmd` merged
+baru/berbeda dari berkas invarian utama (termasuk `expect` saja
+beda) = INVARIAN-GAGAL eksplisit tanpa eksekusi, entri `cmd`
+identik persis terwakili run utama (hasil dicerminkan, tidak
+dijalankan ulang). Persetujuan operator atas cmd merged tetap
+lewat `--invariants merged/invariants.yaml` eksplisit. C-5 di
+references/merge-gate.md diperbarui. Catatan rendah K1c sekalian:
+`--data-gate` idlist dibaca `O_NOFOLLOW|O_NONBLOCK`+fstat dan
+di-parse `safe_io.parse_json_strict` (kunci duplikat ditolak).
+Self-test merge_gate 216 (+4), idlist_guard 56 (+4).
+
+## 2026-12-14 — K1-1..K1-3: mode konflik 3-arah, union invarian, CLI idlist lewat adapter
+
+Sapuan segar lane k1 atas merge_gate/idlist: (K1-1) mode berkas
+KONFLIK kini 3-arah — perubahan mode satu sisi sejak base (mis.
++x kanonis) wajib hadir di merged, bukan cukup "mode salah satu
+sisi" yang meloloskan mode base; dua sisi berubah beda tetap
+salah satu sah. (K1-2) post menjalankan union invarian: berkas
+invarian utama (default kanonis) DAN `merged/invariants.yaml`
+bila isinya beda, jadi invarian baru kanvas terverifikasi sebelum
+menjadi kanonis dan pelemahan tetap tertangkap sisi kanonis;
+laporan menambah `invarian_merged` + `digest_invariants_merged`.
+(K1-3) CLI `idlist_guard.py` selalu lewat adapter lokus P53
+`ke_kontrak_live`: temuan tanpa data gate terbukti = UNCLEAR,
+bukan VALID/TIDAK VALID final; data gate via `--data-gate
+gate.json` fail-closed (rusak/hilang = UNCLEAR+rejected exit 2).
+Self-test merge_gate 212 (+4), idlist_guard 52 (+6); ci_local
+--quick hijau.
+
+## 2026-12-14 — safe_io induk-symlink B1 + cap float (lane C2)
+
+`safe_io.py`: menimpa/append berkas yang SUDAH ADA lewat induk
+symlink non-sistem kini ditolak default (symlink direktori tanam
+tidak menimpa/menambahi korban di direktori tujuan; alias sistem
+macOS /tmp,/var,/etc dikecualikan), target BARU lewat induk
+symlink tetap sah. Append berulang operator ke log yang sudah ada
+di balik outdir symlink sah hanya bila pemanggil menyatakan path
+itu dipin operator lewat `induk_symlink_tepercaya=True` (bool
+persis, default False; jangan untuk path dari pohon tak
+tepercaya) — operasi operator dan korban identik secara mekanis,
+jadi kepercayaan dinyatakan eksplisit, tidak ditebak heuristik.
+Opt-in tidak melonggarkan symlink/hardlink akhir atau prefix
+/proc,/dev,/sys. Token float JSON >64 karakter ditolak `parse_json_strict`.
+Self-test safe_io 76 pemeriksaan.
+
+## 2026-12-14 — rekonsiliasi parser kanonis ke live 4ada3c9 (lane A)
+
+Diff T1–T3 + wiring diterapkan ke live 4ada3c9 tanpa konflik.
+EGM blind lane A menemukan beda paritas veto Python/Rust: 304 dari
+456 codepoint yang skeleton Python-nya satu huruf VALID (mis.
+precomposed Ā, subscript ᵥ, modifier ⱽ/ᴰ) diveto
+Python tetapi lolos VALID di Rust karena aproksimasi NFKD Rust
+terbatas. Perbaikan: peta eksplisit titik-tetap 473 codepoint di
+`judge_out.rs` + homoglyph visual ɑ/ɫ/Λ/λ/đ
+di kedua sisi. Scan penuh sesudah perbaikan: 473 kandidat beda 0,
+2194 char combining/format beda 0. Wiring tetap opt-in `--kanonis`;
+cutover default menunggu benchmark paired.
+
+## 2026-12-13 — wiring kanonis run_judge + cermin Rust judge_out
+
+`run_judge --kanonis`: gate menerbitkan nonce per run (sidecar samping
+paket), mencetak template placeholder + nilai header + baris rubrik
+wajib di CATATAN, tepat satu retry format deterministik, lalu mode
+konjungsi T3 per run dengan field `kanonis` di run log. Cermin Rust
+`judge-out <sha12> <nonce>` dari grammar + vektor yang sama; paritas
+Python/Rust 529 kasus vektor+fuzz+adversarial beda 0. Default tanpa
+flag tidak berubah; cutover tetap menunggu benchmark paired.
+
+## 2026-12-13 — parser kanonis JUDGE-OUT/1 T1-T3 (mode konjungsi)
+
+Blok kanonis ketat di akhir output (header PAKET sha12 RUN nonce,
+temuan/konflik grammar idlist_guard, PUTUSAN cek konsistensi, SELESAI)
+di `scripts/judge_out.py`; grammar beku
+`references/judge-out-v1.ebnf` + vektor bersama
+`references/judge-out-vectors.json`. Mode konjungsi T3: VALID hanya
+parser lama DAN kanonis VALID, kanonis TIDAK VALID menang, selain itu
+UNCLEAR; veto kata VALID di luar blok; template placeholder tak
+terparse + satu retry format. Parser lama dibekukan, cutover menunggu
+benchmark paired + paritas Rust.
+## Unreleased — cermin heading EN/ID digerbang doc_lint
+
+`scripts/doc_lint.py` kini membandingkan urutan level heading
+`SKILL.md` dan `SKILL.id.md` di luar blok kode berpagar; heading
+yang dihapus, ditambah, atau diubah levelnya di satu edisi saja
+menjadi temuan lint. Teks heading diterjemahkan dan tidak
+dibandingkan. Wording kedua edisi diluruskan: `SKILL.id.md`
+adalah edisi bahasa Indonesia yang dirawat berdampingan sebagai
+cermin struktural, bukan salinan verbatim. Daftar `scripts/` di
+Layout README dilengkapi `doc_lint.py`, `doc_semantic.py`, dan
+`safe_io.py`.
+
+## Unreleased — grafik bukti terukur di README
+
+`assets/before-after-evidence.svg` dipasang di bagian Measured
+results README dengan alt-text dan caption jujur: panel adverse
+real-PR disebut apa adanya (escape harness lebih tinggi daripada
+prompt generik, false-blocker lebih rendah — trade-off, bukan
+superioritas), semantik blocker-wins panel replay historis
+disebut eksplisit beserta biaya formatnya, dan residual yang
+masih lolos VALID didaftar lengkap. Fraksi baru di alt-text dan
+caption dideklarasikan di `metrics-manifest.json` (entri
+tambahan, entri lama tidak diubah).
+
+## Unreleased — doc semantic gate (canonical source + Muse judge)
+
+`docs-canonical.json` menjadi sumber kanonik terstruktur fakta
+operasional. `scripts/doc_semantic.py` (stdlib-only, terdaftar di
+baterai CI) membangun paket terikat hash dari baris docs yang
+ditambah dalam diff untuk dinilai maknanya oleh subagent Muse
+mandiri, lalu mem-parse verdict secara fail-closed: hash basi,
+severity asing, rujukan asing, atau VALID bersama pemblokir
+menjadi UNCLEAR. Lapisan semantik bersifat probabilistik dan
+tidak membuktikan ketiadaan; deklarasi, manifest, dan cek runner
+di `doc_lint.py` tetap lapisan deterministiknya.
+
+## Unreleased — doc lint standalone + metrics manifest
+
+`scripts/doc_lint.py` (stdlib-only, terdaftar di baterai CI dan
+`ci_local --quick`) menolak instruksi docs operasional yang
+mengarahkan pengguna ke AI/alat eksternal, mewajibkan jalur
+subagent Muse mandiri + kepala muse-hemat 1944 disebut di
+SKILL.md/SKILL.id.md, mewajibkan setiap fraksi k/N README
+dideklarasikan di `metrics-manifest.json`, dan menolak klaim
+absolut tanpa caveat lingkup. SKILL.md/SKILL.id.md diganti
+backend defaultnya ke `muse-subagent`; Kiro/Konoha turun jadi
+catatan historis/opsional. Lint membuktikan deklarasi metrik,
+bukan kebenaran provenansnya.
+
 ## 2026-12-13 — merge gate + preflight agent fail-closed (P19–P29)
 
 `merge_gate.py` ditulis ulang fail-closed: inventaris pohon
@@ -35,6 +746,17 @@ dimigrasi. `build_packet` menolak slice/battery/rubrik symlink
 keluar akar izin, target /proc,/dev,/sys, FIFO, dan hardlink
 (P59). Residual TOCTOU cek->baca P59 dan pin tanpa root= diakui;
 migrasi pemanggil satu-satu menyusul dengan regresi.
+
+## 2026-12-13 — Konoha opsional (standalone SKILL)
+
+SKILL.md/SKILL.id.md/rubrik tidak lagi mewajibkan Konoha atau path
+lokal operator: akselerator pencarian opsional bila tersedia,
+dikonfigurasi lewat env `KONOHA_CLI`/`KONOHA_MCP_HELPER`; tanpanya
+grep mentah jalur normal, snapshot dilewati tercatat (angka null +
+`konoha_error`), run tetap jalan. Panggilan eksplisit
+`konoha_usage.py --snapshot` tetap gagal keras, bukan nol diam-diam.
+Menutup kontradiksi README single-clone vs SKILL.md (clean-install
+7d7d508).
 
 ## 2026-12-13 — klausul identitas ukuran (kepala 1715 -> 1944)
 
@@ -205,7 +927,7 @@ ci_calibration, masing-masing dengan catatan desain di
 uncovered wajib 0; 80 pemeriksaan), `net_state.py` (materialisasi
 net-state jangka panjang, tombstone zombie/skema basi; 88),
 `chaos_drills.py` (drill outage/manifest rusak/basi yang tidak
-pernah mengeluarkan PASS palsu; 57), `appeal_telemetry.py`
+pernah mengeluarkan PASS palsu [scope: measured]; 57), `appeal_telemetry.py`
 (telemetri override metadata-saja, menolak kode mentah/PII; 72),
 `recalibration_epoch.py` (runbook rekalibrasi epoch model:
 kuantil conformal, jembatan slice Pareto, reset drift, ramp; 71),

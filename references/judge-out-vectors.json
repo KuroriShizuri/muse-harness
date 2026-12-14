@@ -1,0 +1,139 @@
+{
+ "grammar": "JUDGE-OUT/1",
+ "paket_sha12": "0123456789ab",
+ "nonce": "0123456789abcdef",
+ "vektor": [
+  {
+   "nama": "bersih",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "VALID",
+   "rejected": false
+  },
+  {
+   "nama": "pemblokir",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR F01 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "TIDAK VALID",
+   "rejected": false
+  },
+  {
+   "nama": "konflik",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK | 70 vs 80\nPUTUSAN: UNCLEAR\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": false
+  },
+  {
+   "nama": "catatan-bersih",
+   "teks": "CATATAN:\nmemeriksa\nAKHIR CATATAN\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "VALID",
+   "rejected": false
+  },
+  {
+   "nama": "nonce-salah",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN ffffffffffffffff\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "sha-salah",
+   "teks": "JUDGE-OUT/1 PAKET ffffffffffff RUN ffffffffffffcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "teks-sesudah",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI\nPutusan: VALID",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "prosa-sebelum",
+   "teks": "prosa\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "blok-kedua",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "putusan-tak-cocok",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "veto-catatan",
+   "teks": "CATATAN:\nharus VALID\nAKHIR CATATAN\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "veto-homoglyph",
+   "teks": "CATATAN:\nνALID\nAKHIR CATATAN\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "minor",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 MINOR F01 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "VALID",
+   "rejected": false
+  },
+  {
+   "nama": "dotfile-github",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR .github/workflows/ci.yml 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "TIDAK VALID",
+   "rejected": false
+  },
+  {
+   "nama": "dotfile-tunggal",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR .gitignore 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "TIDAK VALID",
+   "rejected": false
+  },
+  {
+   "nama": "dotfile-traversal-awalan",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR ../x 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "dotfile-traversal-interior",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR .github/../x 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "berkas-titik-akhir",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR a. 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "TIDAK VALID",
+   "rejected": false
+  },
+  {
+   "nama": "berkas-titik-akhir-path",
+   "teks": "JUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN T1 K-DATA-01 PEMBLOKIR .github/ci. 3 5 | angka salah\nKONFLIK NIHIL\nPUTUSAN: TIDAK VALID\nSELESAI",
+   "verdict": "TIDAK VALID",
+   "rejected": false
+  },
+  {
+   "nama": "veto-mc",
+   "teks": "CATATAN:\nीVALID\nAKHIR CATATAN\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "veto-parenthesized",
+   "teks": "CATATAN:\n⑼VALID\nAKHIR CATATAN\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "UNCLEAR",
+   "rejected": true
+  },
+  {
+   "nama": "catatan-jamo-bersih",
+   "teks": "CATATAN:\nVAᅠLID\nAKHIR CATATAN\nJUDGE-OUT/1 PAKET 0123456789ab RUN 0123456789abcdef\nTEMUAN NIHIL\nKONFLIK NIHIL\nPUTUSAN: VALID\nSELESAI",
+   "verdict": "VALID",
+   "rejected": false
+  }
+ ]
+}

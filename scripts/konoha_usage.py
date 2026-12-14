@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Konoha-first judge-harness v1.3 — hemat token saat mengumpulkan bukti.
+"""Akselerator pencarian opsional (Konoha) — hemat token bukti.
 
-Konoha WAJIB dipakai untuk SEMUA pencarian dan pembacaan kode/berkas
-(standing rule user 29 Nov 2026). Alasannya terukur: `token_efficient_grep`
-mengembalikan hanya baris yang cocok (mis. 5 baris), bukan ribuan baris
-mentah — itulah yang menghemat konteks dan menjaga jendela kerja tetap
-muat. Raw grep / baca berkas penuh hanya bila Konoha tidak bisa, dan
-alasannya dicatat di manifest.
+Konoha OPSIONAL: bukan bagian clone ini, tidak wajib untuk memasang
+atau menjalankan harness, dan tidak ada unduhan eksternal yang
+dibutuhkan. Bila operator mengonfigurasikannya secara eksplisit lewat env,
+`token_efficient_grep` mengembalikan hanya baris yang cocok,
+bukan ribuan baris mentah. Tanpanya, grep
+mentah / baca berkas biasa adalah jalur normal dan snapshot savings
+dilewati tercatat oleh pemanggil (field angka null + konoha_error),
+tidak pernah dipalsukan jadi nol. Memanggil modul ini secara
+eksplisit tetap gagal keras (KonohaError) bila CLI/helper tidak ada
+atau outputnya tidak bisa diurai.
 
 Modul ini (stdlib saja) menyediakan tiga fungsi:
   savings_snapshot()  — baca penghitung hemat CLI Konoha (BUKAN nol
@@ -14,10 +18,11 @@ Modul ini (stdlib saja) menyediakan tiga fungsi:
   grep(pattern, dir)  — panggil helper MCP token_efficient_grep.
   check_calls_grew()  — True bila today_calls naik antar dua snapshot.
 
-Jalur (bukan bare `konoha` — binary TIDAK ada di PATH):
-  CLI    : ~/.npm-global/bin/konoha   (env KONOHA_CLI bila perlu timpa)
-  Helper : ~/workspace/custom-connectors/custom.konoha/bin/konoha_mcp.py
-           (env KONOHA_MCP_HELPER bila perlu timpa)
+Konfigurasi lewat environment (tanpa path lokal operator):
+  KONOHA_CLI         — executable CLI Konoha; tanpa ini tidak ada
+                       auto-discovery (opsional eksplisit-saja).
+  KONOHA_MCP_HELPER  — skrip helper MCP; tanpa ini grep() raise
+                       KonohaError tidak-terkonfigurasi.
 
 Keluaran savings_snapshot(): dict
   {"today_calls": int, "today_tokens": int, "today_pct": int|None,
@@ -30,16 +35,22 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-KONOHA_CLI = Path(os.environ.get(
-    "KONOHA_CLI", str(Path.home() / ".npm-global" / "bin" / "konoha")))
-KONOHA_MCP_HELPER = Path(os.environ.get(
-    "KONOHA_MCP_HELPER",
-    str(Path.home() / "workspace" / "custom-connectors" / "custom.konoha"
-         / "bin" / "konoha_mcp.py")))
+def _cli_default():
+    # Eksplisit-env-saja: tanpa KONOHA_CLI tidak ada auto-discovery
+    # PATH/npm-global, supaya "opsional hanya bila disebut eksplisit"
+    # benar di kode, bukan hanya di dokumen.
+    env = os.environ.get("KONOHA_CLI")
+    return Path(env) if env else None
+
+
+KONOHA_CLI = _cli_default()
+_env_helper = os.environ.get("KONOHA_MCP_HELPER")
+KONOHA_MCP_HELPER = Path(_env_helper) if _env_helper else None
 
 _SAVINGS_LINE_RE = re.compile(
     r"(Today|Last 7 Days|All Time):\s+(\d+)\s+calls\s+~([\d.,]+[kKmM]?)\s+tokens\s+(\d+%|no data)")
@@ -106,11 +117,13 @@ def savings_snapshot(cli=None):
     diam-diam.
     """
     cli = Path(cli) if cli is not None else KONOHA_CLI
+    if cli is None:
+        raise KonohaError("CLI Konoha tidak terkonfigurasi — "
+                          "set env KONOHA_CLI bila ingin memakainya")
     if not cli.exists():
         raise KonohaError(
-            "CLI Konoha tidak ditemukan di %s — panggil lewat full path "
-            "~/.npm-global/bin/konoha, JANGAN bare `konoha` (tidak ada di "
-            "PATH)" % cli)
+            "CLI Konoha tidak ditemukan di %s — Konoha opsional; set "
+            "env KONOHA_CLI ke executable-nya bila ingin memakainya" % cli)
     try:
         proc = subprocess.run([str(cli), "savings"], capture_output=True,
                               text=True, timeout=120,
@@ -190,6 +203,10 @@ def grep(pattern, directory, max_matches=5, helper=None):
     di stderr.
     """
     helper = Path(helper) if helper is not None else KONOHA_MCP_HELPER
+    if helper is None:
+        raise KonohaError(
+            "helper MCP Konoha tidak terkonfigurasi — Konoha opsional; "
+            "set env KONOHA_MCP_HELPER bila ingin memakainya")
     if not helper.exists():
         raise KonohaError("helper MCP Konoha tidak ditemukan di %s" % helper)
     args = json.dumps({"pattern": pattern, "dir": str(directory),
@@ -282,18 +299,33 @@ def self_test():
         pass
     else:
         raise AssertionError("V3: output sampah harus raise KonohaError")
-    # V4: grep nyata atas kanvas, pola yang ADA.
+    # V4/V5/V8 grep nyata + V7 snapshot live hanya bila Konoha
+    # terkonfigurasi di lingkungan ini (opsional, bukan bagian
+    # clone): tanpa konfigurasi bagian live dilewati tercatat,
+    # vektor palsu V10 tetap menutup jalur grep() ujung ke ujung.
     canvas = Path(__file__).resolve().parent.parent
-    r4 = grep("REKOMENDASI", canvas / "references", max_matches=5)
-    assert r4["total"] >= 1 and r4["shown"] >= 1, r4
-    assert r4["total"] >= r4["shown"], r4
-    assert all(set(m) == {"file", "line", "text"} for m in r4["matches"]), r4
-    # V5: grep nyata, pola yang TIDAK ADA -> 0 match, bukan error.
-    # (Pola dirakit dari potongan supaya string utuhnya tidak muncul
-    # di berkas ini sendiri dan membuat V5 menemukan dirinya.)
-    absent = "zz-tidak-ada-" + "pola-" + "ini-zzq"
-    r5 = grep(absent, canvas, max_matches=5)
-    assert r5["total"] == 0 and r5["matches"] == [], r5
+    helper_live = (KONOHA_MCP_HELPER is not None
+                   and KONOHA_MCP_HELPER.exists())
+    if helper_live:
+        # V4: grep nyata atas kanvas, pola yang ADA.
+        r4 = grep("REKOMENDASI", canvas / "references", max_matches=5)
+        assert r4["total"] >= 1 and r4["shown"] >= 1, r4
+        assert r4["total"] >= r4["shown"], r4
+        assert all(set(m) == {"file", "line", "text"}
+                   for m in r4["matches"]), r4
+        # V5: grep nyata, pola yang TIDAK ADA -> 0 match, bukan error.
+        # (Pola dirakit dari potongan supaya string utuhnya tidak
+        # muncul di berkas ini sendiri dan membuat V5 menemukan
+        # dirinya.)
+        absent = "zz-tidak-ada-" + "pola-" + "ini-zzq"
+        r5 = grep(absent, canvas, max_matches=5)
+        assert r5["total"] == 0 and r5["matches"] == [], r5
+    elif KONOHA_MCP_HELPER is None:
+        print("self-test: grep live dilewati (KONOHA_MCP_HELPER "
+              "tidak terkonfigurasi; Konoha opsional)")
+    else:
+        print("self-test: grep live dilewati (KONOHA_MCP_HELPER=%s "
+              "tidak ada; Konoha opsional)" % KONOHA_MCP_HELPER)
     # V6: check_calls_grew kedua arah + tanpa kunci -> ValueError.
     assert check_calls_grew({"today_calls": 2}, {"today_calls": 3}) is True
     assert check_calls_grew({"today_calls": 3}, {"today_calls": 3}) is False
@@ -304,24 +336,32 @@ def self_test():
         pass
     else:
         raise AssertionError("V6: snapshot tanpa today_calls harus ValueError")
-    # V7: snapshot live dari CLI — hanya sanity struktural, tanpa angka
-    # persis (angka bergerak setiap kali ada panggilan Konoha).
-    live = savings_snapshot()
-    for key in ("today_calls", "today_tokens", "last7_calls",
-                "last7_tokens", "all_calls", "all_tokens"):
-        assert isinstance(live[key], int) and live[key] >= 0, (key, live)
-    for key in ("today_pct", "last7_pct", "all_pct"):
-        assert live[key] is None or 0 <= live[key] <= 100, (key, live)
+    # V7: snapshot live dari CLI — hanya sanity struktural, tanpa
+    # angka persis (angka bergerak setiap kali ada panggilan
+    # Konoha); dilewati tercatat bila CLI tidak ada (opsional).
+    live = None
+    if KONOHA_CLI is not None and KONOHA_CLI.exists():
+        live = savings_snapshot()
+        for key in ("today_calls", "today_tokens", "last7_calls",
+                    "last7_tokens", "all_calls", "all_tokens"):
+            assert isinstance(live[key], int) and live[key] >= 0, (key, live)
+        for key in ("today_pct", "last7_pct", "all_pct"):
+            assert live[key] is None or 0 <= live[key] <= 100, (key, live)
+    else:
+        print("self-test: snapshot live dilewati (CLI Konoha tidak "
+              "ada; Konoha opsional)")
     # V8: grep() bebas-cwd — panggil dari /tmp (F-J13D-1). Subprocess
     # helper kini memakai cwd eksplisit (home), jadi cwd pemanggil
     # tidak boleh memengaruhi hasil.
-    prev_cwd = os.getcwd()
-    try:
-        os.chdir("/tmp")
-        r8 = grep("REKOMENDASI", canvas / "references", max_matches=5)
-    finally:
-        os.chdir(prev_cwd)
-    assert r8["total"] >= 1 and r8["shown"] >= 1, r8
+    if helper_live:
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir("/tmp")
+            r8 = grep("REKOMENDASI", canvas / "references",
+                      max_matches=5)
+        finally:
+            os.chdir(prev_cwd)
+        assert r8["total"] >= 1 and r8["shown"] >= 1, r8
     # V9: _parse_grep_result_text — teks kosong -> 0 match (hasil sah
     # tanpa cocok); entri + Showing -> angka benar; teks acak
     # non-kosong -> KonohaError (F-J13D-2).
@@ -387,13 +427,29 @@ def self_test():
                            "isError": True}}), exit_code=1)
     finally:
         shutil.rmtree(fake_dir, ignore_errors=True)
+    # V11: tanpa konfigurasi, grep() eksplisit gagal keras dengan
+    # alasan opsional (bukan nol diam-diam, bukan path lokal).
+    if KONOHA_MCP_HELPER is None:
+        try:
+            grep("apa-saja", canvas)
+        except KonohaError as e:
+            assert "tidak terkonfigurasi" in str(e), e
+            assert "KONOHA_MCP_HELPER" in str(e), e
+        else:
+            raise AssertionError(
+                "V11: grep tanpa helper harus raise KonohaError")
     print("self-test: OK (konoha_usage: parse contoh + no-data + sampah "
-          "raise + grep ada/tidak-ada + check_calls_grew + snapshot live "
-          "+ grep bebas-cwd + format-berubah raise + pesan error asli)")
-    print("snapshot live: today %d calls ~%d token, all %d calls ~%d token "
-          "(%s%%)" % (live["today_calls"], live["today_tokens"],
-                      live["all_calls"], live["all_tokens"],
-                      live["all_pct"]))
+          "raise + grep ada/tidak-ada/bebas-cwd bila terkonfigurasi + "
+          "check_calls_grew + snapshot live bila ada + "
+          "format-berubah raise + pesan error asli + "
+          "tanpa-konfigurasi raise)")
+    if live is not None:
+        print("snapshot live: today %d calls ~%d token, all %d calls "
+              "~%d token (%s%%)" % (live["today_calls"],
+                                    live["today_tokens"],
+                                    live["all_calls"],
+                                    live["all_tokens"],
+                                    live["all_pct"]))
     return 0
 
 

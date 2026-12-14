@@ -6,9 +6,13 @@ stdout + stderr + exit code. Semua perbandingan harus IDENTIK (0 beda).
 
 Cakupan:
   preflight:        35 masukan
-  build-packet:      30 spec (14 terima byte-identik + 16 tolak
+  build-packet:     101 spec (25 terima byte-identik + 76 tolak
                      dua sisi, gerbang penanda per-field fix4 +
-                     battery daftar-string fix5)
+                     battery daftar-string fix5 + direktori
+                     telanjang/nyata lane N5d + paritas jalur aman
+                     symlink/dev-null/frasa lane N5f + tabrakan
+                     sentinel U+10FFFE/truncate logis lane N5h +
+                     frasa jamak surrogate berurutan lane N5l)
   raw-json:          25 literal mentah (paritas json.loads vs parser Rust)
   parse-verdict:     68 vektor (termasuk conflict_decision non-null)
   score-calibration: 1 verdicts sempurna (102 kasus) + 13 vektor adversarial
@@ -20,8 +24,10 @@ Rust. Flag dilaporkan terpisah di akhir dan tetap menggagalkan suite
 bila gagal.
 
 Penggunaan:
-  python3 scripts/diff_test.py [--no-build] [--bench-only]
+  python3 scripts/diff_test.py [--no-build] [--bench-only] [--no-bench]
       [--bench-json <berkas.json>]
+--no-bench: lewati benchmark median-5x di akhir (untuk CI — angka
+kecepatan tidak menggagalkan suite, hanya menambah waktu/noise).
 T-18 (v1.4): --bench-json menulis angka benchmark (median ms Python vs
 Rust + rasio per subcommand) ke berkas JSON secara mekanis — tabel
 benchmark di SKILL.md WAJIB disalin dari berkas ini (dengan tanggal
@@ -31,6 +37,7 @@ berbagai run saling bertentangan; JSON ini satu-satunya sumber.
 import atexit
 import hashlib
 import json
+import os
 import shutil
 import statistics
 import subprocess
@@ -81,17 +88,23 @@ def check(name, py_cmd, rs_cmd):
 
 
 def build_rust():
-    print("membangun Rust (cargo build --release dari direktori crate)...")
-    cargo = Path.home() / ".cargo" / "bin" / "cargo"
+    print("membangun Rust (cargo build --release --locked --offline "
+          "dari direktori crate)...")
+    # lane N5b: cargo dari PATH dulu (runner CI / paket distro),
+    # fallback ~/.cargo/bin (rustup). --locked --offline: lockfile
+    # ada & nol dependensi, jadi drift lockfile + akses index
+    # jaringan tertutup gratis.
+    cargo = shutil.which("cargo") or str(
+        Path.home() / ".cargo" / "bin" / "cargo")
     # S6.2b (v1.4 fix12c): cargo hilang -> pesan bersih + exit 1
     # (SystemExit), bukan traceback FileNotFoundError dari subprocess.
-    if not cargo.is_file():
+    if not Path(cargo).is_file():
         raise SystemExit(f"cargo tidak ditemukan: {cargo} — instal Rust "
                          "atau jalankan diff_test.py dengan --no-build "
                          "bila biner sudah ada")
     try:
         p = subprocess.run(
-            [str(cargo), "build", "--release"],
+            [cargo, "build", "--release", "--locked", "--offline"],
             cwd=CRATE_DIR, capture_output=True, text=True)
     except FileNotFoundError as exc:
         raise SystemExit(f"cargo tidak bisa dijalankan: {cargo} ({exc}) — "
@@ -286,33 +299,10 @@ def build_packet_specs(tmp):
                       {"id": "C2", "title": "P vs Q",
                        "sources": ["satu", 10**100]}],
     }))
-    # 7-9. path trailing slash (M-1 fix26a, EGM merge-level fix25):
-    # pathlib menormalisasi "berkas/", "berkas/.", "berkas//",
-    # "berkas/./" saat konstruksi sehingga Python membaca berkasnya;
-    # fs::read Rust memakai string mentah dan ditolak ENOTDIR.
-    # Rust kini menormalisasi seperti pathlib (read_text_strict +
-    # rubric_sha256). Nilai path ditulis mentah di spec (json.dumps
-    # mempertahankannya apa adanya) — inilah yang dikunci.
-    _doc_slash = [str(doc) + "/", str(doc) + "/.", str(doc) + "//",
-                  str(doc) + "/./"]
-    specs.append(("build-packet/07-path-trailing-slash", {
-        "title": "T",
-        "sections": [{"file": _doc_slash[0], "heading": "## 1. SLASH"},
-                     {"file": _doc_slash[1], "heading": "## 2. TITIK"},
-                     {"file": _doc_slash[2], "heading": "## 3. GANDA"},
-                     {"file": _doc_slash[3], "heading": "## 4. CAMPUR"}],
-    }))
-    specs.append(("build-packet/08-battery-trailing-slash", {
-        "title": "T",
-        "battery_file": str(battery) + "/",
-        "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
-    }))
-    specs.append(("build-packet/09-rubrik-battery-trailing", {
-        "title": "T",
-        "rubric": str(RUBRIC) + "/",
-        "battery_file": str(battery) + "/.",
-        "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
-    }))
+    # 7-9. path trailing slash: kini vektor TOLAK di
+    # build_packet_reject_specs (lane N5b) — Python menolak
+    # fail-closed lewat _cek_jalur_baca_aman (safe_io P59) dan
+    # Rust ikut menolak; dulu fix26a kedua sisi menerima.
     # 10-11. M-11 fix4 + EGM-B-1 fix4-b2: penanda [DARI-RINGKASAN]
     # di field naratif/kutipan (context/sections/questions) bukan
     # klaim bukti — Python dan Rust HARUS sama-sama membangun
@@ -366,11 +356,123 @@ def build_packet_specs(tmp):
         "sections": [{"file": str(marker_doc),
                       "heading": "## TIDAK-ADA"}],
     }))
+    # 81-83 (lane N5f): kontrol terima paritas jalur aman — CRLF/CR
+    # diterjemahkan newline universal read_text Python di kedua sisi;
+    # symlink induk ke dalam repo (akar izin) sah; judul memuat
+    # U+10FFFE asli (sentinel surrogate Rust) + private-use diterima
+    # apa adanya (tabrakan sentinel tidak boleh menolaknya).
+    doc_crlf = tmp / "doc-crlf.md"
+    doc_crlf.write_bytes(b"# J\r\n\r\nisi\rbaris\r\n")
+    battery_crlf = tmp / "battery-crlf.txt"
+    battery_crlf.write_bytes(b"golden 7/7\r\nrouting 30/30\r\n")
+    specs.append(("build-packet/81-crlf-terima", {
+        "title": "T",
+        "battery_file": str(battery_crlf),
+        "sections": [{"file": str(doc_crlf)}],
+    }))
+    link_refs = tmp / "link-refs"
+    os.symlink(ROOT / "references", link_refs)
+    specs.append(("build-packet/82-symlink-induk-repo-terima", {
+        "title": "T",
+        "sections": [{"file": str(link_refs / "rubric_v1.2.yaml")}],
+    }))
+    specs.append(("build-packet/83-sentinel-asli-terima", {
+        "title": "T\U0010fffe\ue000",
+        "context": ["konteks \U0010fffe000 asli"],
+    }))
+    # 84-94 (lane N5h, blocker EGM N5g): tabrakan sentinel U+10FFFE
+    # di teks BUKAN spec — isi berkas/nama rubrik sentinel asli +
+    # hex dulu ditolak Rust saja (salah tafsir surrogate) dan
+    # sentinel ganda dilipat hilang diam-diam; truncate_evidence
+    # menghitung char terkode sehingga evidence tepat-600 berakhir
+    # sentinel asli dipotong Rust saja. Kini teks bukan-spec
+    # digandakan sentinelnya saat masuk + hitung/potong/belah per
+    # karakter logis Python. Tiap situs/kelas vektor SENDIRI;
+    # arah tolaknya dikunci 95-97 di build_packet_reject_specs.
+    _S = "\U0010fffe"
+    _doc_s_hex = tmp / "doc-sentinel-hex.md"
+    _doc_s_hex.write_text(f"isi {_S}000 dan {_S}7ff asli\n",
+                          encoding="utf-8")
+    specs.append(("build-packet/84-section-sentinel-hex-terima", {
+        "title": "T",
+        "sections": [{"file": str(_doc_s_hex)}],
+    }))
+    _doc_s_ganda = tmp / "doc-sentinel-ganda.md"
+    _doc_s_ganda.write_text(f"isi {_S}{_S} ganda {_S}{_S}{_S}000\n",
+                            encoding="utf-8")
+    specs.append(("build-packet/85-section-sentinel-ganda-terima", {
+        "title": "T",
+        "sections": [{"file": str(_doc_s_ganda)}],
+    }))
+    _battery_s = tmp / "battery-sentinel.txt"
+    _battery_s.write_text(f"golden {_S}000\nrouting {_S}{_S}\n",
+                          encoding="utf-8")
+    specs.append(("build-packet/86-battery-sentinel-terima", {
+        "title": "T",
+        "battery_file": str(_battery_s),
+    }))
+    _rub_s_hex = tmp / f"rub{_S}000.yaml"
+    _rub_s_hex.write_text("kriteria: []\n", encoding="utf-8")
+    specs.append(("build-packet/87-rubrik-nama-sentinel-hex-terima", {
+        "title": "T",
+        "rubric": str(_rub_s_hex),
+    }))
+    _rub_s_ganda = tmp / f"rub{_S}{_S}.yaml"
+    _rub_s_ganda.write_text("kriteria: []\n", encoding="utf-8")
+    specs.append(("build-packet/88-rubrik-nama-sentinel-ganda-terima", {
+        "title": "T",
+        "rubric": str(_rub_s_ganda),
+    }))
+    _doc_marker_s = tmp / "doc-marker-sentinel.md"
+    _doc_marker_s.write_text(
+        f"awal\nMULAI {_S}000\nisi tengah\nAKHIR {_S}{_S}\nekor\n",
+        encoding="utf-8")
+    specs.append(("build-packet/89-marker-start-sentinel-terima", {
+        "title": "T",
+        "sections": [{"file": str(_doc_marker_s),
+                      "start": f"MULAI {_S}000"}],
+    }))
+    specs.append(("build-packet/90-marker-end-sentinel-ganda-terima", {
+        "title": "T",
+        "sections": [{"file": str(_doc_marker_s),
+                      "end": f"AKHIR {_S}{_S}"}],
+    }))
+    # Evidence tepat 600 karakter logis berakhir sentinel asli:
+    # tanpa potong di kedua sisi (dulu Rust memotong + penanda).
+    specs.append(("build-packet/91-evidence-600-sentinel-terima", {
+        "title": "T",
+        "evidence": [{"id": "EV-01", "jenis": "tes", "sumber": "run",
+                      "isi": "x" * 599 + _S}],
+    }))
+    # Surrogate sesudah batas 600 terpotong hilang: diterima kedua
+    # sisi (pemotongan logis tidak membelah pengodeannya).
+    specs.append(("build-packet/92-evidence-surrogate-terpotong-terima", {
+        "title": "T",
+        "evidence": [{"id": "EV-01", "jenis": "tes", "sumber": "run",
+                      "isi": "x" * 600 + "\ud800y"}],
+    }))
+    # 601 karakter logis dengan sentinel asli di dalam kepala
+    # potongan: kepala 600 logis utuh di kedua sisi.
+    specs.append(("build-packet/93-evidence-potong-sentinel-logis", {
+        "title": "T",
+        "evidence": [{"id": "EV-01", "jenis": "tes", "sumber": "run",
+                      "isi": "x" * 598 + _S + "yy"}],
+    }))
+    # context string dibelah per karakter logis (list(str) Python),
+    # bukan per char terkode.
+    specs.append(("build-packet/94-context-string-sentinel-terima", {
+        "title": "T",
+        "context": f"a{_S}000b",
+    }))
     return specs
 
 
 def build_packet_reject_specs(tmp):
-    """EGM-B-1 fix4-b2 + EGM-B2-1/B2-2 fix4-b3: penanda
+    """Vektor tolak build-packet: trailing-slash (07-09, lane
+    N5b) + direktori telanjang/nyata (31-48, lane N5d) + paritas
+    jalur aman symlink/dev-null/frasa (49-80, lane N5f) +
+    tabrakan sentinel/truncate logis (95-97, lane N5h) +
+    EGM-B-1 fix4-b2 + EGM-B2-1/B2-2 fix4-b3 penanda
     [DARI-RINGKASAN] (termasuk varian case/zero-width/fullwidth) di
     field BUKTI (battery, battery_file, evidence isi/sumber,
     change_test_map change/tests/note) harus DITOLAK
@@ -381,7 +483,272 @@ def build_packet_reject_specs(tmp):
     marker_battery = tmp / "battery-marker.txt"
     marker_battery.write_text(
         "run_judge: 177 pemeriksaan [DARI-RINGKASAN]\n", encoding="utf-8")
+    # 7-9 (lane N5b): trailing-slash DITOLAK kedua sisi. Sejarah:
+    # fix26a Rust menormalisasi seperti pathlib lama (kedua sisi
+    # terima); safe_io P59 membuat Python menolak fail-closed
+    # tanpa Rust ikut — paritas rusak 171/174 dan tak terdeteksi
+    # karena diff_test tak jalan di CI. Kini Rust menolak dengan
+    # frasa alasan yang sama; tiap vektor mengunci satu situs +
+    # satu cabang alasan (komponen akhir '.' vs '/' di ujung):
+    # 07 sections "/." -> path direktori ditolak; 08 battery_file
+    # "//" -> berakhiran '/'; 09 rubric "/" -> berakhiran '/'
+    # (battery_file "/." di belakangnya tak tercapai, rubrik
+    # diperiksa pertama di kedua sisi).
+    doc = tmp / "doc-tolak.md"
+    doc.write_text("# Judul\n\n## A. Putusan\n\n1. X benar.\n",
+                   encoding="utf-8")
+    battery = tmp / "battery-tolak.txt"
+    battery.write_text("golden 7/7\n", encoding="utf-8")
+    # 31-48 (lane N5d, temuan non-blocker EGM N5c): bentuk direktori
+    # telanjang di sections/battery_file dulu ditolak kedua sisi
+    # tapi frasa beda 16/16 — pra-cek is_dir() Python kena sebelum
+    # _cek_jalur_baca_aman ("… adalah direktori"), Rust menjawab
+    # "path direktori ditolak"/"path berakhiran '/' ditolak". Kini
+    # Python menjalankan _cek_bentuk_path sebelum is_dir() dan Rust
+    # mencerminkan frasa is_dir() untuk direktori nyata. Tiap bentuk
+    # x situs vektor SENDIRI (satu spec hanya mencapai galat
+    # pertama — pelajaran probe N5c atas vektor 07 yang menumpuk 4
+    # bentuk): 8 bentuk x 2 situs = 16 vektor (31-46) + direktori
+    # nyata tanpa slash x 2 situs (47-48). Substring mengunci label
+    # + frasa + repr path persis di kedua stderr.
+    _bare = []
+    _n = 31
+    for _bentuk in (".", "..", "./", "../", "/", "//", "/.", "/.."):
+        _frasa = ("path berakhiran '/' ditolak" if _bentuk == "//"
+                  else "path direktori ditolak")
+        for _situs, _spec in (
+                ("sections", {"title": "T",
+                              "sections": [{"file": _bentuk}]}),
+                ("battery", {"title": "T", "battery_file": _bentuk})):
+            _label = ("section file" if _situs == "sections"
+                      else "battery_file")
+            _bare.append((
+                f"build-packet/{_n:02d}-bare-dir-{_situs}-{_bentuk!r}",
+                _spec, f"{_label}: {_frasa}: {_bentuk!r}"))
+            _n += 1
+    _dir_nyata = tmp / "dir-nyata"
+    _dir_nyata.mkdir()
+    _bare.append((
+        "build-packet/47-dir-nyata-sections",
+        {"title": "T", "sections": [{"file": str(_dir_nyata)}]},
+        f"section file adalah direktori: {str(_dir_nyata)!r}"))
+    _bare.append((
+        "build-packet/48-dir-nyata-battery",
+        {"title": "T", "battery_file": str(_dir_nyata)},
+        f"battery_file adalah direktori: {str(_dir_nyata)!r}"))
+    # 49-80 (lane N5f, catatan non-blocker EGM N5e): Rust dulu
+    # MENERIMA symlink-ke-berkas + /dev/null di sections/battery
+    # (Python tolak fail-closed P59) dan frasa berkas-hilang/null/
+    # symlink-rusak/rubrik beda 46/261 probe EGM. Kini Rust
+    # mencerminkan _cek_jalur_baca_aman penuh; tiap kelas x situs
+    # vektor SENDIRI, substring mengunci label + frasa + repr path
+    # persis di kedua stderr. 81-83 kontrol terima di
+    # build_packet_specs.
+    _link_file = tmp / "link-file"
+    os.symlink(doc, _link_file)
+    _link_broken = tmp / "link-broken"
+    os.symlink(tmp / "nope-target", _link_broken)
+    _link_dir = tmp / "link-dir"
+    os.symlink(_dir_nyata, _link_dir)
+    _link_null = tmp / "link-devnull"
+    os.symlink("/dev/null", _link_null)
+    _link_etc = tmp / "link-etc"
+    os.symlink("/etc", _link_etc)
+    _link_proc = tmp / "link-proc"
+    os.symlink("/proc", _link_proc)
+    _fifo = tmp / "fifo-n5f"
+    os.mkfifo(_fifo)
+    _hard = tmp / "hardlink-n5f.md"
+    os.link(doc, _hard)
+    _nope = str(tmp / "nope-n5f")
+    _n5f = [
+        ("build-packet/49-symlink-file-sections",
+         {"title": "T", "sections": [{"file": str(_link_file)}]},
+         f"section file: symlink ditolak: {str(_link_file)!r}"),
+        ("build-packet/50-symlink-file-battery",
+         {"title": "T", "battery_file": str(_link_file)},
+         f"battery_file: symlink ditolak: {str(_link_file)!r}"),
+        ("build-packet/51-symlink-file-rubrik",
+         {"title": "T", "rubric": str(_link_file)},
+         f"berkas rubrik: symlink ditolak: {str(_link_file)!r}"),
+        ("build-packet/52-devnull-sections",
+         {"title": "T", "sections": [{"file": "/dev/null"}]},
+         "section file: target sistem/spesial ditolak "
+         "(symlink ke /proc,/dev,/sys): '/dev/null'"),
+        ("build-packet/53-devnull-battery",
+         {"title": "T", "battery_file": "/dev/null"},
+         "battery_file: target sistem/spesial ditolak "
+         "(symlink ke /proc,/dev,/sys): '/dev/null'"),
+        ("build-packet/54-devnull-rubrik",
+         {"title": "T", "rubric": "/dev/null"},
+         "berkas rubrik: target sistem/spesial ditolak "
+         "(symlink ke /proc,/dev,/sys): '/dev/null'"),
+        ("build-packet/55-symlink-rusak-sections",
+         {"title": "T", "sections": [{"file": str(_link_broken)}]},
+         f"section file: symlink ditolak: {str(_link_broken)!r}"),
+        ("build-packet/56-symlink-rusak-battery",
+         {"title": "T", "battery_file": str(_link_broken)},
+         f"battery_file: symlink ditolak: {str(_link_broken)!r}"),
+        ("build-packet/57-symlink-dir-rubrik",
+         {"title": "T", "rubric": str(_link_dir)},
+         f"berkas rubrik: symlink ditolak: {str(_link_dir)!r}"),
+        ("build-packet/58-symlink-dir-sections",
+         {"title": "T", "sections": [{"file": str(_link_dir)}]},
+         f"section file adalah direktori: {str(_link_dir)!r}"),
+        ("build-packet/59-symlink-dir-battery",
+         {"title": "T", "battery_file": str(_link_dir)},
+         f"battery_file adalah direktori: {str(_link_dir)!r}"),
+        ("build-packet/60-hilang-sections",
+         {"title": "T", "sections": [{"file": _nope}]},
+         f"FileNotFoundError: section file tidak ditemukan: "
+         f"No such file or directory: {_nope!r}"),
+        ("build-packet/61-hilang-battery",
+         {"title": "T", "battery_file": _nope},
+         f"FileNotFoundError: battery_file tidak ditemukan: "
+         f"No such file or directory: {_nope!r}"),
+        ("build-packet/62-hilang-rubrik-normalisasi",
+         {"title": "T", "rubric": "./nope-rubrik-n5f"},
+         "berkas rubrik tidak ditemukan: nope-rubrik-n5f"),
+        ("build-packet/63-hilang-rubrik-spasi",
+         {"title": "T", "rubric": "./ "},
+         "berkas rubrik tidak ditemukan:  "),
+        ("build-packet/64-kosong-sections",
+         {"title": "T", "sections": [{"file": ""}]},
+         "section file kosong"),
+        ("build-packet/65-null-sections",
+         {"title": "T", "sections": [{"file": "\x00"}]},
+         "section file: path kosong/null byte ditolak: '\\x00'"),
+        ("build-packet/66-null-battery",
+         {"title": "T", "battery_file": "\x00"},
+         "battery_file: path kosong/null byte ditolak: '\\x00'"),
+        ("build-packet/67-null-rubrik",
+         {"title": "T", "rubric": "./\x00"},
+         "berkas rubrik tidak ditemukan: \x00"),
+        ("build-packet/68-surrogate-sections",
+         {"title": "T", "sections": [{"file": "\ud800"}]},
+         "section file: path memuat surrogate lone"),
+        ("build-packet/69-surrogate-battery-slash",
+         {"title": "T", "battery_file": "\ud800/"},
+         "battery_file: path berakhiran '/' ditolak: '\\ud800/'"),
+        ("build-packet/70-surrogate-rubrik-slash",
+         {"title": "T", "rubric": "\ud800/"},
+         "berkas rubrik: path memuat surrogate lone"),
+        ("build-packet/71-enotdir-sections",
+         {"title": "T", "sections": [{"file": str(doc) + "/x"}]},
+         f"section file tidak bisa diperiksa ({str(doc) + '/x'!r}): "
+         "Not a directory"),
+        ("build-packet/72-enotdir-battery",
+         {"title": "T", "battery_file": str(battery) + "/x"},
+         f"battery_file tidak bisa diperiksa "
+         f"({str(battery) + '/x'!r}): Not a directory"),
+        ("build-packet/73-fifo-sections",
+         {"title": "T", "sections": [{"file": str(_fifo)}]},
+         f"section file: bukan berkas reguler "
+         f"(FIFO/device/direktori ditolak): {str(_fifo)!r}"),
+        ("build-packet/74-hardlink-battery",
+         {"title": "T", "battery_file": str(_hard)},
+         f"battery_file: hardlink ditolak: {str(_hard)!r}"),
+        ("build-packet/75-hardlink-rubrik",
+         {"title": "T", "rubric": str(_hard)},
+         f"berkas rubrik: hardlink ditolak: {str(_hard)!r}"),
+        ("build-packet/76-symlink-induk-keluar-sections",
+         {"title": "T",
+          "sections": [{"file": str(_link_etc / "hostname")}]},
+         "section file: symlink induk mengalihkan ke luar akar izin: "
+         f"{str(_link_etc / 'hostname')!r}"),
+        ("build-packet/77-symlink-induk-keluar-rubrik",
+         {"title": "T", "rubric": str(_link_etc / "hostname")},
+         "berkas rubrik: symlink induk mengalihkan ke luar akar izin: "
+         f"{str(_link_etc / 'hostname')!r}"),
+        ("build-packet/78-symlink-induk-proc-sections",
+         {"title": "T",
+          "sections": [{"file": str(_link_proc / "self" / "environ")}]},
+         "section file: target sistem/spesial ditolak"),
+        ("build-packet/79-symlink-devnull-battery",
+         {"title": "T", "battery_file": str(_link_null)},
+         "battery_file: target sistem/spesial ditolak"),
+        ("build-packet/80-surrogate-judul",
+         {"title": "\ud800"},
+         "UnicodeEncodeError: 'utf-8' codec can't encode character "
+         "'\\ud800' in position 0: surrogates not allowed"),
+    ]
+    # 95-97 (lane N5h, blocker EGM N5g): arah tolak tabrakan
+    # sentinel — marker surrogate tidak boleh false-match pola
+    # sentinel asli+"000" di berkas; surrogate di dalam kepala
+    # potongan evidence 600 logis ditolak UnicodeEncodeError
+    # (dulu lolos Rust karena pemotongan membelah pengodeannya);
+    # context string bersurrogate ditolak (belah per karakter
+    # logis, bukan per char terkode).
+    _doc_marker_tolak = tmp / "doc-marker-surrogate.md"
+    _doc_marker_tolak.write_text(
+        "awal\nMULAI \U0010fffe000\nisi\n", encoding="utf-8")
+    _n5h = [
+        ("build-packet/95-marker-surrogate-tolak",
+         {"title": "T",
+          "sections": [{"file": str(_doc_marker_tolak),
+                        "start": "MULAI \ud800"}]},
+         "marker awal tidak ditemukan"),
+        ("build-packet/96-evidence-surrogate-600-tolak",
+         {"title": "T",
+          "evidence": [{"id": "EV-01", "jenis": "tes",
+                        "sumber": "run",
+                        "isi": "x" * 599 + "\ud800" + "y" * 10}]},
+         "UnicodeEncodeError: 'utf-8' codec can't encode character "
+         "'\\ud800' in position"),
+        ("build-packet/97-context-string-surrogate-tolak",
+         {"title": "T", "context": "a\ud800b"},
+         "UnicodeEncodeError: 'utf-8' codec can't encode character "
+         "'\\ud800' in position"),
+    ]
+    # 98-101 (lane N5l, minor EGM N5k): run surrogate lone
+    # berurutan digabung CPython jadi frasa jamak + rentang posisi
+    # awal-akhir; surrogate terpisah tetap tunggal; run yang
+    # terpotong batas evidence 600 hanya menghitung yang masuk
+    # paket (598 x + 3 surrogate -> 2 masuk, posisi 869-870).
+    _n5l = [
+        ("build-packet/98-surrogate-ganda-jamak-tolak",
+         {"title": "\ud800\ud800"},
+         "UnicodeEncodeError: 'utf-8' codec can't encode characters "
+         "in position 0-1: surrogates not allowed"),
+        ("build-packet/99-surrogate-triple-jamak-tolak",
+         {"title": "\udc00\ud800\ud800"},
+         "UnicodeEncodeError: 'utf-8' codec can't encode characters "
+         "in position 0-2: surrogates not allowed"),
+        ("build-packet/100-surrogate-terpisah-tunggal-tolak",
+         {"title": "\ud800x\ud800"},
+         "UnicodeEncodeError: 'utf-8' codec can't encode character "
+         "'\\ud800' in position 0: surrogates not allowed"),
+        ("build-packet/101-evidence-run-surrogate-terpotong-tolak",
+         {"title": "T",
+          "evidence": [{"id": "EV-01", "jenis": "tes",
+                        "sumber": "run",
+                        "isi": "x" * 598 + "\ud800\ud800\ud800"}]},
+         "UnicodeEncodeError: 'utf-8' codec can't encode characters "
+         "in position 869-870: surrogates not allowed"),
+    ]
     return [
+        ("build-packet/07-path-trailing-slash", {
+            "title": "T",
+            "sections": [{"file": str(doc) + "/.",
+                          "heading": "## 1. TITIK"},
+                         {"file": str(doc) + "/",
+                          "heading": "## 2. SLASH"},
+                         {"file": str(doc) + "//",
+                          "heading": "## 3. GANDA"},
+                         {"file": str(doc) + "/./",
+                          "heading": "## 4. CAMPUR"}],
+        }, "path direktori ditolak"),
+        ("build-packet/08-battery-trailing-slash", {
+            "title": "T",
+            "battery_file": str(battery) + "//",
+            "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
+        }, "path berakhiran '/' ditolak"),
+        ("build-packet/09-rubrik-battery-trailing", {
+            "title": "T",
+            "rubric": str(RUBRIC) + "/",
+            "battery_file": str(battery) + "/.",
+            "sections": [{"file": str(doc), "heading": "## 1. NORMAL"}],
+        }, "path berakhiran '/' ditolak"),
         # Residual 5 fix5 (BREAKING): battery string tunggal ditolak
         # kedua sisi; substring alasan khusus (bukan penanda).
         ("build-packet/27-battery-string-tolak", {
@@ -472,7 +839,7 @@ def build_packet_reject_specs(tmp):
                            "-\uff32\uff29\uff2e\uff27\uff2b\uff21"
                            "\uff33\uff21\uff2e\uff3d"]}],
         }),
-    ]
+    ] + _bare + _n5f + _n5h + _n5l
 
 
 def raw_json_cases():
@@ -559,7 +926,7 @@ def parse_verdict_vectors(tmp):
                     "〜ぬ: tetap N2 (dua sumber bertentangan).\n",
                     []))
     # F-V14-2 (EGM v1.4): tahun 4 digit BUKAN penomoran — teks pemecah
-    # EGM verbatim (~/workspace/tmp/pv_t11_tahun2.txt). Python dan Rust
+    # EGM verbatim (arsip operator, tidak disertakan). Python dan Rust
     # harus sama-sama mengembalikan conflict_decision: null.
     vectors.append(("parse-verdict/10-tahun-bukan-penomoran",
                     "〜ぬ: tetap N2 (dua sumber bertentangan).\n"
@@ -852,6 +1219,9 @@ def bench(cmd, n=5):
 def main():
     no_build = "--no-build" in sys.argv
     bench_only = "--bench-only" in sys.argv
+    no_bench = "--no-bench" in sys.argv
+    if no_bench and bench_only:
+        raise SystemExit("--no-bench dan --bench-only bertentangan")
     bench_json = None
     if "--bench-json" in sys.argv:
         i = sys.argv.index("--bench-json")
@@ -887,9 +1257,20 @@ def main():
         _bp_tolak = build_packet_reject_specs(tmp)
         print(f"== build-packet ({len(_bp_terima) + len(_bp_tolak)}: "
               f"{len(_bp_terima)} terima + {len(_bp_tolak)} tolak) ==")
+        def _tulis_spec(f, spec):
+            # Spec surrogate lone (vektor 68-70/80/92/95-101) tidak bisa ditulis
+            # ensure_ascii=False (encode UTF-8 gagal) — escape \ud800
+            # seperti json.dumps bawaan; spec lain tetap UTF-8 mentah.
+            try:
+                f.write_text(json.dumps(spec, ensure_ascii=False),
+                             encoding="utf-8")
+            except UnicodeEncodeError:
+                f.write_text(json.dumps(spec, ensure_ascii=True),
+                             encoding="utf-8")
+
         for name, spec in _bp_terima:
             f = tmp / (name.replace("/", "_") + ".json")
-            f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+            _tulis_spec(f, spec)
             check(name, [PY, str(HERE / "build_packet.py"), str(f)],
                   [str(RUST_BIN), "build-packet", str(f)])
         for _entri in _bp_tolak:
@@ -903,7 +1284,7 @@ def main():
             _substr = (_entri[2] if len(_entri) > 2
                        else "memuat penanda [DARI-RINGKASAN]")
             f = tmp / (name.replace("/", "_") + ".json")
-            f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+            _tulis_spec(f, spec)
             py_rc, _py_out, py_err = run([PY, str(HERE / "build_packet.py"),
                                           str(f)])
             rs_rc, _rs_out, rs_err = run([str(RUST_BIN), "build-packet",
@@ -1088,13 +1469,16 @@ def main():
         # vektor yang hilang/dobel diam-diam (mis. daftar terpotong
         # saat merge kanvas) menggagalkan suite, bukan menyusutkan
         # cakupan tanpa suara. Rincian: preflight 35 + build-packet
-        # 30 (14 terima + 16 tolak) + raw-json 25 + parse-verdict 68
-        # + score-calibration 14 + build-packets 2 = 174. Tambah/
+        # 101 (25 terima + 76 tolak) + raw-json 25 + parse-verdict 68
+        # + score-calibration 14 + build-packets 2 = 245. Tambah/
         # kurang vektor WAJIB memperbarui angka + rincian ini.
-        assert total == 174, (
-            f"jumlah vektor diff_test {total} != 174 diharapkan "
-            "(35+30+25+68+14+2) — vektor hilang/dobel atau "
-            "tripwire belum diperbarui")
+        # Lane N5f (catatan EGM N5e): raise eksplisit, bukan assert
+        # (assert dibuang python -O/PYTHONOPTIMIZE).
+        if total != 245:
+            raise AssertionError(
+                f"jumlah vektor diff_test {total} != 245 diharapkan "
+                "(35+101+25+68+14+2) — vektor hilang/dobel atau "
+                "tripwire belum diperbarui")
         identik = sum(1 for _, s, _ in RESULTS if s)
         print(f"\nDIFERENSIAL: {identik}/{total} IDENTIK")
         for name, same, detail in RESULTS:
@@ -1127,13 +1511,18 @@ def main():
             return 1
 
         # S6.2b (v1.4 fix12c): cargo hilang -> pesan bersih exit 1, tanpa
-        # traceback. Probe subproses dengan HOME kosong (cargo dicari di
-        # $HOME/.cargo/bin/cargo). Dilaporkan TERPISAH seperti vektor
+        # traceback. Probe subproses dengan HOME+PATH kosong (cargo
+        # dicari di PATH lalu $HOME/.cargo/bin/cargo). Dilaporkan
+        # TERPISAH seperti vektor
         # flag — tidak masuk hitungan "N/N IDENTIK".
         print("== cargo hilang (hanya build, 1 — di luar hitungan IDENTIK) ==")
         import os as _os
         _env = dict(_os.environ)
         _env["HOME"] = str(tmp / "nohome")
+        # lane N5b: cargo kini dicari di PATH dulu — kosongkan PATH
+        # juga supaya probe benar-benar tanpa cargo di mesin mana pun
+        # (interpreter dipanggil via sys.executable absolut).
+        _env["PATH"] = str(tmp / "nohome")
         pr = subprocess.run([sys.executable, str(Path(__file__).resolve())],
                             capture_output=True, text=True, env=_env, cwd=tmp)
         _gabung = pr.stdout + pr.stderr
@@ -1146,6 +1535,9 @@ def main():
         if not ok_cargo:
             return 1
 
+    if no_bench:
+        print("\n== kecepatan dilewati (--no-bench) ==")
+        return 0
     # Kecepatan (median 5x).
     print("\n== kecepatan (median 5x, detik) ==")
     pf_in = tmp / "bench-preflight.json"

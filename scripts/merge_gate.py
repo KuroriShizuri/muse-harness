@@ -40,7 +40,18 @@ ditulis manual oleh koordinator/pembuat kanvas ke `canvas_base.json`
         merged != kanonis harus ada di V (berubah base->kanvas) dan,
         untuk berkas V-saja, isinya sama persis dengan kanvas (M-9
         fix4); berkas KONFLIK diperiksa lewat (1) dua arah;
-    (3) invarian — invariants.yaml harus terpenuhi (lihat bawah).
+    (3) invarian — invariants.yaml harus terpenuhi (lihat bawah);
+        mode berkas KONFLIK diperiksa 3-arah (K1-1: perubahan mode
+        satu sisi sejak base wajib hadir di merged), dan invarian
+        dicek union (K1-2: berkas invarian utama/kanonis DAN
+        merged/invariants.yaml bila isinya beda — tambahan kanvas
+        terverifikasi, pelemahan tertangkap sisi kanonis; K1c-1:
+        union merged hanya menjalankan entri file/regex, entri cmd
+        merged baru/berbeda dari berkas utama gagal tanpa eksekusi
+        dan cmd identik terwakili run utama — shell dari berkas
+        kanvas yang belum tepercaya tidak pernah jalan; operator
+        menyetujui cmd merged hanya lewat --invariants
+        merged/invariants.yaml eksplisit).
 
   merge_gate.py invariants --dir <dir> [--invariants invariants.yaml]
     Jalankan invariants.yaml saja atas satu direktori.
@@ -949,16 +960,70 @@ def _id_echo(nilai):
     return _pendek(nilai, 64)
 
 
-def cmd_invariants(cwd, invariants_path):
-    """Jalankan semua invarian atas satu direktori."""
+def _jalankan_entri_invariants(entri_list, cwd, invariants_path):
     hasil = []
     ok = True
-    for entri in _muat_invariants(invariants_path):
+    for entri in entri_list:
         lolos, detail = _cek_invariant(entri, cwd)
         hasil.append({"id": _id_echo(entri.get("id", "?")),
                       "lolos": lolos, "detail": detail})
         ok = ok and lolos
     return {"dir": str(cwd), "invariants": str(invariants_path),
+            "hasil": hasil, "ok": ok}
+
+
+def cmd_invariants(cwd, invariants_path):
+    """Jalankan semua invarian atas satu direktori. Berkas ini
+    dipercaya operator (C-5): entri cmd dieksekusi shell=True —
+    hanya untuk berkas invarian utama/eksplisit, BUKAN union
+    merged (lihat _cmd_invariants_union_merged)."""
+    return _jalankan_entri_invariants(
+        _muat_invariants(invariants_path), cwd, invariants_path)
+
+
+def _cmd_invariants_union_merged(cwd, merged_path, entri_utama,
+                                 hasil_utama):
+    """Union K1-2 atas merged/invariants.yaml (K1c-1): berkas
+    merged adalah tulisan kanvas yang sedang diverifikasi, belum
+    tepercaya — union HANYA menjalankan entri file/regex.
+    Entri cmd merged yang identik persis (id + seluruh field)
+    dengan entri berkas invarian utama sudah terwakili run utama:
+    tidak dijalankan ulang (tanpa side-effect dobel), hasil utama
+    dicerminkan. Entri cmd baru/berbeda (termasuk expect saja
+    beda — jalur update angka) = gagal eksplisit TANPA eksekusi;
+    operator yang menyetujui menjalankannya lewat --invariants
+    merged/invariants.yaml eksplisit (berkas utama = merged,
+    union terlewati karena isi identik). Entri rusak/ambigu
+    (file+cmd, tanpa id) ikut jalur cmd bila memuat kunci cmd:
+    gagal tanpa eksekusi, bukan lolos diam."""
+    utama = {}
+    for entri, h in zip(entri_utama, hasil_utama):
+        if isinstance(entri.get("id"), str):
+            utama[entri["id"]] = (entri, h["lolos"])
+    hasil = []
+    ok = True
+    for entri in _muat_invariants(merged_path):
+        iid = _id_echo(entri.get("id", "?"))
+        if "cmd" in entri:
+            pasangan = utama.get(entri["id"]) \
+                if isinstance(entri.get("id"), str) else None
+            if pasangan is not None and pasangan[0] == entri:
+                lolos = pasangan[1]
+                detail = (f"{iid}: cmd identik invarian utama — "
+                          "terwakili run utama, tidak dijalankan "
+                          f"ulang (utama {'lolos' if lolos else 'gagal'})")
+            else:
+                lolos = False
+                detail = (f"{iid}: cmd merged baru/berbeda dari "
+                          "invarian utama — tidak dieksekusi "
+                          "(union merged hanya file/regex; "
+                          "persetujuan operator lewat --invariants "
+                          "merged/invariants.yaml eksplisit)")
+        else:
+            lolos, detail = _cek_invariant(entri, cwd)
+        hasil.append({"id": iid, "lolos": lolos, "detail": detail})
+        ok = ok and lolos
+    return {"dir": str(cwd), "invariants": str(merged_path),
             "hasil": hasil, "ok": ok}
 
 
@@ -1540,7 +1605,8 @@ def cmd_post(base_dir, canon_dir, canvas_dir, merged_dir, invariants_path):
             continue
         else:
             _mode = {}
-            for _nama, _dir in (("kanonis", canon_dir),
+            for _nama, _dir in (("dasar", base_dir),
+                                ("kanonis", canon_dir),
                                 ("kanvas", canvas_dir),
                                 ("gabung", merged_dir)):
                 try:
@@ -1548,11 +1614,28 @@ def cmd_post(base_dir, canon_dir, canvas_dir, merged_dir, invariants_path):
                         os.lstat(Path(_dir) / p).st_mode) & 0o7111
                 except OSError:
                     _mode[_nama] = None
-            if _mode["gabung"] not in (_mode["kanonis"],
-                                       _mode["kanvas"]):
+            # K1-1: mode 3-arah, bukan "salah satu sisi". Bila hanya
+            # satu sisi mengubah mode sejak base, merged wajib mode
+            # sisi itu — mode sisi lain = mode base, jadi aturan lama
+            # meloloskan merged bermode base yang membuang perubahan
+            # mode satu-satunya (mis. +x kanonis hilang). Dua sisi
+            # berubah beda: salah satu sisi sah (resolusi konflik);
+            # dua sisi sama / tak berubah: mode itu saja.
+            if _mode["kanonis"] == _mode["kanvas"]:
+                _mode_sah = (_mode["kanonis"],)
+            elif _mode["kanonis"] == _mode["dasar"]:
+                _mode_sah = (_mode["kanvas"],)
+            elif _mode["kanvas"] == _mode["dasar"]:
+                _mode_sah = (_mode["kanonis"],)
+            else:
+                _mode_sah = (_mode["kanonis"], _mode["kanvas"])
+            if _mode["gabung"] not in _mode_sah:
                 masalah.append(f"REGRESI {p}: mode merged "
-                               f"{_mode['gabung']} bukan mode kanonis/"
-                               "kanvas")
+                               f"{_mode['gabung']} bukan mode sah "
+                               f"3-arah {_mode_sah} (dasar "
+                               f"{_mode['dasar']}, kanonis "
+                               f"{_mode['kanonis']}, kanvas "
+                               f"{_mode['kanvas']})")
             # KONFLIK: (c1a-kanonis) tiap salinan kanonis harus tetap ada
             # di merged — multiset: perlu(L) = jumlah salinan L di
             # kanonis dikurangi salinan yang dihapus kanvas sendiri
@@ -1783,10 +1866,61 @@ def cmd_post(base_dir, canon_dir, canvas_dir, merged_dir, invariants_path):
         _inv_data_awal = None
     _inv_digest_awal = (hashlib.sha256(_inv_data_awal).hexdigest()
                         if _inv_data_awal is not None else None)
-    inv = cmd_invariants(merged_dir, invariants_path)
+    # K1-2 union invarian: jalur default hanya menjalankan
+    # invariants kanonis, jadi invarian BARU yang ditambahkan
+    # kanvas/merged tidak pernah terverifikasi sebelum menjadi
+    # kanonis berikutnya. Jalankan juga merged/invariants.yaml
+    # bila ada dan isinya beda dari berkas invarian utama —
+    # kanonis tetap dicek (pelemahan oleh kanvas tertangkap),
+    # tambahan merged ikut dicek. Isi identik = sudah terwakili
+    # run utama (termasuk --invariants menunjuk merged sendiri).
+    # K1c-1: union merged HANYA file/regex — cmd merged baru/beda
+    # dari berkas utama gagal tanpa eksekusi (shell kanvas belum
+    # tepercaya tidak boleh jalan di mesin koordinator sebelum
+    # merge disetujui), cmd identik terwakili run utama.
+    _inv_merged_path = Path(merged_dir) / "invariants.yaml"
+    _inv_merged_rusak_awal = False
+    try:
+        _inv_merged_data_awal = (
+            _baca_reguler(_inv_merged_path, BATAS_BERKAS,
+                          "invariants.yaml merged", boleh_hilang=True)
+            if "invariants.yaml" in merged else None)
+    except ValueError:
+        _inv_merged_data_awal = None
+        _inv_merged_rusak_awal = True
+    if _inv_merged_rusak_awal or (
+            "invariants.yaml" in merged
+            and _inv_merged_data_awal is None):
+        # Ada di inventaris tapi tak terbaca/hilang saat dibaca:
+        # jangan diam-diam lewati union (fail-closed).
+        masalah.append("INVARIAN-GAGAL invariants.yaml merged ada "
+                       "di inventaris tapi tidak terbaca reguler")
+    _inv_merged_digest_awal = (
+        hashlib.sha256(_inv_merged_data_awal).hexdigest()
+        if _inv_merged_data_awal is not None else None)
+    # Entri utama dimuat sekali: run utama dan perbandingan union
+    # memakai daftar yang sama (tanpa baca ulang di tengah jalan).
+    _entri_utama = _muat_invariants(invariants_path)
+    inv = _jalankan_entri_invariants(_entri_utama, merged_dir,
+                                     invariants_path)
     for h in inv["hasil"]:
         if not h["lolos"]:
             masalah.append(f"INVARIAN-GAGAL {h['detail']}")
+    inv_merged = None
+    if _inv_merged_data_awal is not None and \
+            _inv_merged_data_awal != _inv_data_awal:
+        try:
+            inv_merged = _cmd_invariants_union_merged(
+                merged_dir, str(_inv_merged_path), _entri_utama,
+                inv["hasil"])
+        except ValueError as exc:
+            masalah.append("INVARIAN-GAGAL invariants.yaml merged "
+                           f"tidak sah: {exc}")
+        else:
+            for h in inv_merged["hasil"]:
+                if not h["lolos"]:
+                    masalah.append(
+                        f"INVARIAN-GAGAL merged {h['detail']}")
     for nama, d in (("base", base_dir), ("kanonis", canon_dir),
                     ("kanvas", canvas_dir), ("merged", merged_dir)):
         if sebelum is None:
@@ -1824,6 +1958,19 @@ def cmd_post(base_dir, canon_dir, canvas_dir, merged_dir, invariants_path):
                   if _inv_data is not None else None)
     if inv_digest != _inv_digest_awal:
         masalah.append("REGRESI berkas invariants berubah selama verifikasi")
+    try:
+        _inv_merged_data = (
+            _baca_reguler(_inv_merged_path, BATAS_BERKAS,
+                          "invariants.yaml merged", boleh_hilang=True)
+            if "invariants.yaml" in merged else None)
+    except ValueError:
+        _inv_merged_data = None
+    inv_merged_digest = (
+        hashlib.sha256(_inv_merged_data).hexdigest()
+        if _inv_merged_data is not None else None)
+    if inv_merged_digest != _inv_merged_digest_awal:
+        masalah.append("REGRESI invariants.yaml merged berubah "
+                       "selama verifikasi")
     if _inventaris(canon_dir) != kanon_inv or \
             _inventaris(canvas_dir) != kanvas_inv or \
             _inventaris(base_dir) != _base_inv_awal or any(
@@ -1835,12 +1982,14 @@ def cmd_post(base_dir, canon_dir, canvas_dir, merged_dir, invariants_path):
                        "(isi/mode) selama verifikasi")
     return {"skema": "merge-gate-post/2", "pre": pre,
             "masalah": masalah, "invarian": inv,
+            "invarian_merged": inv_merged,
             "ok": not masalah,
             "inventaris_merged": merged,
             "digest_merged": _digest_pohon(merged_dir, merged),
             "digest_kanonis": _digest_inventaris(kanon_inv),
             "digest_kanvas": _digest_inventaris(kanvas_inv),
             "digest_invariants": inv_digest,
+            "digest_invariants_merged": inv_merged_digest,
             "terabaikan_merged": terabaikan,
             "sidik_terabaikan_merged": _sidik_terabaikan(merged_dir)}
 
@@ -3031,6 +3180,123 @@ def self_test():
             _p_r4.unlink()
         check("EGM-r4 pulih jinak lolos scan lagi",
               _scan_terlindungi(str(r2["gabung"]), _inv_r2)[0] == [])
+        # K1-1/K1-2 (lane k1 sapuan segar): mode konflik satu-sisi
+        # hilang + invarian tambahan merged tak dicek jalur default.
+        _inv_k1 = ('- id: ok\n  file: "a.txt"\n  regex: "isi"\n'
+                   '  min: 1\n')
+        def _pohon_k1(nama, isi, mode):
+            _d = root / nama
+            _d.mkdir()
+            (_d / "a.txt").write_text(isi, encoding="utf-8")
+            os.chmod(_d / "a.txt", mode)
+            (_d / "invariants.yaml").write_text(_inv_k1,
+                                                encoding="utf-8")
+            return _d
+        _b_k1 = _pohon_k1("k1-base", "isi\n", 0o644)
+        _k_k1 = _pohon_k1("k1-kanon", "isi\nkanon\n", 0o755)
+        _v_k1 = _pohon_k1("k1-kanvas", "isi\nkanvas\n", 0o644)
+        _m_k1 = _pohon_k1("k1-merged", "isi\nkanon\nkanvas\n", 0o644)
+        check("K1-1 mode +x kanonis hilang di konflik -> gagal",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is False)
+        os.chmod(_m_k1 / "a.txt", 0o755)
+        check("K1-1 kontrol merged 755 ok",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is True)
+        _inv_baru_k1 = _inv_k1 + ('- id: baru-gagal\n'
+                                  '  file: "a.txt"\n'
+                                  '  regex: "TIDAK-ADA"\n  min: 1\n')
+        (_v_k1 / "invariants.yaml").write_text(_inv_baru_k1,
+                                               encoding="utf-8")
+        (_m_k1 / "invariants.yaml").write_text(_inv_baru_k1,
+                                               encoding="utf-8")
+        check("K1-2 invarian tambahan merged gagal -> post gagal",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is False)
+        _inv_lolos_k1 = _inv_k1 + ('- id: baru-ok\n'
+                                   '  file: "a.txt"\n'
+                                   '  regex: "kanvas"\n  min: 1\n')
+        (_v_k1 / "invariants.yaml").write_text(_inv_lolos_k1,
+                                               encoding="utf-8")
+        (_m_k1 / "invariants.yaml").write_text(_inv_lolos_k1,
+                                               encoding="utf-8")
+        check("K1-2 kontrol invarian tambahan lolos -> ok",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is True)
+        # K1c-1: cmd shell dari invariants merged (kanvas, belum
+        # tepercaya) tidak boleh dieksekusi union post.
+        _marker_k1c = root / "MARKER-K1C"
+        _inv_cmd_k1c = _inv_k1 + (
+            '- id: jahat\n'
+            f'  cmd: "touch {_marker_k1c}; echo ok"\n'
+            '  expect: "ok"\n')
+        (_v_k1 / "invariants.yaml").write_text(_inv_cmd_k1c,
+                                               encoding="utf-8")
+        (_m_k1 / "invariants.yaml").write_text(_inv_cmd_k1c,
+                                               encoding="utf-8")
+        _r_k1c = cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                          str(_m_k1),
+                          str(_k_k1 / "invariants.yaml"))
+        check("K1c-1 cmd baru merged gagal tanpa eksekusi",
+              _r_k1c["ok"] is False and not _marker_k1c.exists()
+              and any("tidak dieksekusi" in _x
+                      for _x in _r_k1c["masalah"]))
+        # Cmd identik tersalin ke merged: terwakili run utama,
+        # tidak dobel; expect saja beda: gagal, tetap 1x eksekusi.
+        _counter_k1c = root / "counter-k1c"
+        _inv_c_k1c = _inv_k1 + (
+            '- id: c\n'
+            f'  cmd: "echo x >> {_counter_k1c}; echo ok"\n'
+            '  expect: "ok"\n')
+        _inv_m_k1c = _inv_c_k1c + (
+            '- id: baru-ok\n  file: "a.txt"\n'
+            '  regex: "kanvas"\n  min: 1\n')
+        for _d_k1c, _isi_k1c in ((_b_k1, _inv_c_k1c),
+                                 (_k_k1, _inv_c_k1c),
+                                 (_v_k1, _inv_m_k1c),
+                                 (_m_k1, _inv_m_k1c)):
+            (_d_k1c / "invariants.yaml").write_text(
+                _isi_k1c, encoding="utf-8")
+        check("K1c-1 cmd identik terwakili, eksekusi 1x -> ok",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is True
+              and len(_counter_k1c.read_text(
+                  encoding="utf-8").splitlines()) == 1)
+        _inv_beda_k1c = _inv_m_k1c.replace('expect: "ok"',
+                                           'expect: "2"')
+        (_v_k1 / "invariants.yaml").write_text(_inv_beda_k1c,
+                                               encoding="utf-8")
+        (_m_k1 / "invariants.yaml").write_text(_inv_beda_k1c,
+                                               encoding="utf-8")
+        _n_sebelum_k1c = len(_counter_k1c.read_text(
+            encoding="utf-8").splitlines())
+        check("K1c-1 cmd expect beda gagal, eksekusi 1x per post",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is False
+              and len(_counter_k1c.read_text(
+                  encoding="utf-8").splitlines())
+              == _n_sebelum_k1c + 1)
+        # Entri file+cmd ambigu merged: gagal, marker absen.
+        _inv_amb_k1c = _inv_k1 + (
+            '- id: amb\n  file: "a.txt"\n  regex: "isi"\n'
+            f'  cmd: "touch {_marker_k1c}; echo ok"\n'
+            '  expect: "ok"\n')
+        for _d_k1c, _isi_k1c in ((_b_k1, _inv_k1), (_k_k1, _inv_k1),
+                                 (_v_k1, _inv_amb_k1c),
+                                 (_m_k1, _inv_amb_k1c)):
+            (_d_k1c / "invariants.yaml").write_text(
+                _isi_k1c, encoding="utf-8")
+        check("K1c-1 file+cmd ambigu merged gagal tanpa eksekusi",
+              cmd_post(str(_b_k1), str(_k_k1), str(_v_k1),
+                       str(_m_k1),
+                       str(_k_k1 / "invariants.yaml"))["ok"] is False
+              and not _marker_k1c.exists())
     print(f"self-test: OK (merge_gate: {len(checks)} pemeriksaan — pre, "
           "post regresi/tak-diklaim/invarian, CANVAS_BASE)")
     return 0

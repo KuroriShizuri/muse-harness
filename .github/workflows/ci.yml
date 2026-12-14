@@ -1,16 +1,23 @@
 name: ci
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
   pull_request:
+  workflow_dispatch:
 jobs:
   self-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.10", "3.12"]
+    env:
+      CI_SELFTEST_SCRIPT_TIMEOUT: "600"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,3 +25,23 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: full battery (same command as local CI)
         run: python3 scripts/ci_local.py
+  rust-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      # Unconditional drift gate: this job's Python 3.12 ships the
+      # pinned Unicode 15.0.0, so regeneration must reproduce
+      # skeleton_table.rs byte-for-byte. A hand-edited table entry,
+      # a homoglyph change without regeneration, a pin bump without
+      # regeneration, or bumping this Python past the pin all fail
+      # here. (ci_local.py skips the same check, loudly, under a
+      # mismatched unicodedata such as the 3.10 matrix leg.)
+      - name: skeleton table drift check (Unicode 15.0.0 pin)
+        run: python3 tools/judge-harness-rs/gen_skeleton_table.py --check
+      - name: Python/Rust differential parity (245 vectors)
+        run: python3 scripts/diff_test.py --no-bench

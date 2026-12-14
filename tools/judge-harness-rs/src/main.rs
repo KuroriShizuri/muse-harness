@@ -3,6 +3,7 @@
 //! Antarmuka + keluaran + exit code mengikuti skrip Python v1.2.
 
 mod build_packet;
+mod judge_out;
 mod json;
 mod mt19937;
 mod parse_verdict;
@@ -11,6 +12,7 @@ mod pystr;
 mod regexlite;
 mod score;
 mod sha256;
+mod skeleton_table;
 mod tz;
 mod yaml;
 
@@ -25,7 +27,7 @@ fn err_exit(msg: &str) -> ExitCode {
 }
 
 fn usage_exit() -> ExitCode {
-    eprintln!("penggunaan: judge-harness <preflight|build-packet|parse-verdict|score-calibration> [opsi]");
+    eprintln!("penggunaan: judge-harness <preflight|build-packet|parse-verdict|score-calibration|judge-out> [opsi]");
     ExitCode::from(2)
 }
 
@@ -112,6 +114,15 @@ fn read_json_file(path: &str) -> Result<Value, String> {
     json::parse(&text).map_err(|e| format!("JSON tidak valid di {}: {}", path, e))
 }
 
+/// Lane N5f: spec build-packet diparse lenient-surrogate (seperti
+/// json.loads Python); penolakan surrogate terjadi di situs
+/// path/frasa Python, bukan di parser.
+fn read_build_packet_spec(path: &str) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("tidak bisa membaca {}: {}", path, e))?;
+    json::parse_build_packet_spec(&text)
+        .map_err(|e| format!("JSON tidak valid di {}: {}", path, e))
+}
+
 fn cmd_preflight(args: &Args) -> ExitCode {
     let Some(input) = args.pos.first() else {
         return usage_exit();
@@ -134,12 +145,70 @@ fn cmd_build_packet(args: &Args) -> ExitCode {
     let Some(spec_path) = args.pos.first() else {
         return usage_exit();
     };
-    let spec = match read_json_file(spec_path) {
+    let spec = match read_build_packet_spec(spec_path) {
         Ok(s) => s,
         Err(e) => return err_exit(&e),
     };
     match build_packet::build(&spec) {
         Ok(packet) => {
+            // Surrogate lone di field naratif (title/context/dll)
+            // lolos build seperti Python, lalu gagal saat paket
+            // di-encode UTF-8 untuk stdout/-o — cerminkan frasa +
+            // posisi UnicodeEncodeError Python, jangan terima.
+            // Sentinel asli terkode ganda dilipat jadi satu di sini
+            // (paket + hitungan karakter + sha sesudah pelipatan).
+            let packet = {
+                let chars: Vec<char> = packet.chars().collect();
+                let mut out = String::with_capacity(packet.len());
+                let mut posisi = 0usize;
+                let mut i = 0;
+                let mut galat: Option<String> = None;
+                while i < chars.len() {
+                    if chars[i] == pystr::SURROGATE_SENTINEL
+                        && chars.get(i + 1) == Some(&pystr::SURROGATE_SENTINEL)
+                    {
+                        out.push(pystr::SURROGATE_SENTINEL);
+                        i += 2;
+                    } else if let Some(cp) = pystr::lone_surrogate_at(&chars, i) {
+                        // Lane N5l (minor EGM N5k): CPython menggabung
+                        // run surrogate lone yang berurutan jadi satu
+                        // frasa jamak + rentang posisi awal-akhir
+                        // ("can't encode characters in position 1-2"),
+                        // bukan tunggal per surrogate pertama. Hitung
+                        // run terkode yang kontigu (tiap surrogate =
+                        // sentinel + 3 hex); surrogate yang terpisah
+                        // karakter lain (termasuk sentinel asli ganda)
+                        // tetap tunggal seperti Python.
+                        let mut jumlah = 1usize;
+                        while pystr::lone_surrogate_at(&chars, i + 4 * jumlah)
+                            .is_some()
+                        {
+                            jumlah += 1;
+                        }
+                        galat = Some(if jumlah == 1 {
+                            format!(
+                                "UnicodeEncodeError: 'utf-8' codec can't encode character '\\u{:04x}' in position {}: surrogates not allowed",
+                                cp, posisi
+                            )
+                        } else {
+                            format!(
+                                "UnicodeEncodeError: 'utf-8' codec can't encode characters in position {}-{}: surrogates not allowed",
+                                posisi,
+                                posisi + jumlah - 1
+                            )
+                        });
+                        break;
+                    } else {
+                        out.push(chars[i]);
+                        i += 1;
+                    }
+                    posisi += 1;
+                }
+                match galat {
+                    Some(e) => return err_exit(&e),
+                    None => out,
+                }
+            };
             if let Some(out_path) = args.opt("--output") {
                 if let Err(e) = std::fs::write(out_path, packet.as_bytes()) {
                     return err_exit(&format!("tidak bisa menulis {}: {}", out_path, e));
@@ -400,6 +469,30 @@ fn cmd_score_calibration(args: &Args) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cmd_judge_out(args: &Args) -> ExitCode {
+    // Cermin judge_out.py: judge-out <sha12> <nonce> < keluaran.txt;
+    // JSON ke stdout, exit 2 bila rejected, 0 bila diterima.
+    if args.pos.len() != 2 {
+        eprintln!("penggunaan: judge-harness judge-out <sha12> <nonce> < keluaran.txt");
+        return ExitCode::from(2);
+    }
+    use std::io::Read;
+    let mut mentah = Vec::new();
+    if std::io::stdin().take(262145).read_to_end(&mut mentah).is_err() {
+        return err_exit("tidak bisa membaca stdin");
+    }
+    let hasil = match String::from_utf8(mentah) {
+        Ok(teks) => judge_out::parse_kanonis(&teks, &args.pos[0], &args.pos[1]),
+        Err(_) => judge_out::tolak_utf8(),
+    };
+    println!("{}", hasil.dumps_compact());
+    if matches!(hasil.get("rejected"), Some(Value::Bool(true))) {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.is_empty() {
@@ -416,6 +509,7 @@ fn main() -> ExitCode {
         "build-packet" => cmd_build_packet(&args),
         "parse-verdict" => cmd_parse_verdict(&args),
         "score-calibration" => cmd_score_calibration(&args),
+        "judge-out" => cmd_judge_out(&args),
         _ => {
             eprintln!("subcommand tidak dikenal: {}", cmd);
             usage_exit()

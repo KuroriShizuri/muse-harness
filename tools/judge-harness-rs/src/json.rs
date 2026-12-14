@@ -6,7 +6,7 @@
 //! i64 disimpan sebagai digit mentah (`Value::BigInt`, M-1 fix25a) agar
 //! rendernya sama dengan `str(int(...))` Python.
 
-use crate::pystr::{py_repr_float, py_repr_str};
+use crate::pystr::{encode_lone_surrogate, py_repr_float, py_repr_str, SURROGATE_SENTINEL};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -259,8 +259,27 @@ fn json_escape(s: &str) -> String {
 }
 
 pub fn parse(text: &str) -> Result<Value, String> {
+    parse_mode(text, false)
+}
+
+/// Lane N5f: parser khusus spec build-packet — surrogate lone diterima
+/// terkode sentinel (lihat pystr::SURROGATE_SENTINEL) seperti
+/// `json.loads` Python, supaya penolakan terjadi di situs path dengan
+/// frasa Python, bukan di parser. Sentinel asli tetap ganda di
+/// nilai hasil parse (dilipat di akses filesystem/keluaran paket).
+/// Parser
+/// subcommand lain tetap ketat.
+pub fn parse_build_packet_spec(text: &str) -> Result<Value, String> {
+    parse_mode(text, true)
+}
+
+fn parse_mode(text: &str, surrogate_lenient: bool) -> Result<Value, String> {
     let chars: Vec<char> = text.chars().collect();
-    let mut p = Parser { chars, i: 0 };
+    let mut p = Parser {
+        chars,
+        i: 0,
+        surrogate_lenient,
+    };
     p.skip_ws();
     let v = p.parse_value()?;
     p.skip_ws();
@@ -273,6 +292,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
 struct Parser {
     chars: Vec<char>,
     i: usize,
+    surrogate_lenient: bool,
 }
 
 impl Parser {
@@ -465,19 +485,36 @@ impl Parser {
                                 if self.peek() == Some('\\')
                                     && self.chars.get(self.i + 1) == Some(&'u')
                                 {
+                                    let simpan = self.i;
                                     self.i += 2;
                                     let lo = self.parse_hex4()?;
                                     if (0xdc00..0xe000).contains(&lo) {
                                         let c = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
-                                        out.push(char::from_u32(c).unwrap_or('\u{fffd}'));
+                                        let c = char::from_u32(c).unwrap_or('\u{fffd}');
+                                        out.push(c);
+                                        if self.surrogate_lenient && c == SURROGATE_SENTINEL {
+                                            out.push(c);
+                                        }
+                                    } else if self.surrogate_lenient {
+                                        // Python: surrogate tinggi lone +
+                                        // escape berikutnya diproses
+                                        // sendiri (bukan pasangan).
+                                        self.i = simpan;
+                                        out.push_str(&encode_lone_surrogate(cp));
                                     } else {
                                         return Err("pasangan surrogate tidak valid".to_string());
                                     }
+                                } else if self.surrogate_lenient {
+                                    out.push_str(&encode_lone_surrogate(cp));
                                 } else {
                                     return Err("surrogate tinggi tanpa pasangan".to_string());
                                 }
                             } else if (0xdc00..0xe000).contains(&cp) {
-                                return Err("surrogate rendah tanpa pasangan".to_string());
+                                if self.surrogate_lenient {
+                                    out.push_str(&encode_lone_surrogate(cp));
+                                } else {
+                                    return Err("surrogate rendah tanpa pasangan".to_string());
+                                }
                             } else {
                                 out.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
                             }
@@ -488,6 +525,9 @@ impl Parser {
                 }
                 Some(c) => {
                     out.push(c);
+                    if self.surrogate_lenient && c == SURROGATE_SENTINEL {
+                        out.push(c);
+                    }
                     self.i += 1;
                 }
             }

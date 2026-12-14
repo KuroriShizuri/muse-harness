@@ -8,7 +8,7 @@ penuh pada kondisi yang tercantum di bawah. Biaya memakai satuan U dari
 
 ## Komposisi tetap
 
-Komposisi ini wajib, dan isinya ditarik dari set tuning, tidak pernah dari
+Komposisi subset ditetapkan, dan isinya ditarik dari set tuning, tidak pernah dari
 holdout.
 
 | Kelas | Jumlah |

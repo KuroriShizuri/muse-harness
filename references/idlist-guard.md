@@ -6,7 +6,15 @@ judge divalidasi `scripts/idlist_guard.py` apa adanya (whole-output,
 tanpa ekstraksi potongan dari prosa/fence/JSON; penyimpangan struktural apa pun
 UNCLEAR+rejected (baris kosong tepi diterima), exit 2; exit 0 berarti format diterima, BUKAN
 berarti VALID — verdict wajib dibaca dari JSON keluaran, TIDAK VALID
-juga exit 0). CLI hanya memvalidasi kanal utama; kanal verdict lama
+juga exit 0). Verdict CLI selalu verdict adapter lokus P53
+(`ke_kontrak_live`), bukan verdict format mentah: temuan tanpa data
+gate terbukti dibatasi UNCLEAR (lokus fiktif tidak meloloskan VALID
+maupun mengonfirmasi TIDAK VALID). Data gate diberikan lewat
+`--data-gate gate.json` (`{"berkas_diff": [...], "rentang_hunk":
+{"berkas": [[awal, akhir]]}}`); gate rusak/hilang = UNCLEAR+rejected
+exit 2. Gate dibaca `O_NOFOLLOW`+fstat (symlink/hardlink/FIFO
+ditolak) dan di-parse JSON ketat `safe_io.parse_json_strict`
+(kunci duplikat ditolak, bukan last-wins). CLI hanya memvalidasi kanal utama; kanal verdict lama
 hanya aman bila pemanggil merutekannya lewat `gabung_kanal` — format
 bebas di kanal itu ditolak UNCLEAR oleh fungsi tersebut, kanal lama hanya boleh hadir dalam format ketat
 `T<n> K-XXX-NN SEVERITY` yang sepakat ID+severity (fungsi

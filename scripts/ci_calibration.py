@@ -27,7 +27,10 @@ Penggunaan:
   python3 ci_calibration.py --self-test
 """
 import argparse
+import contextlib
+import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -48,7 +51,8 @@ SCRIPTS_SELF_TEST = ["yaml_lite", "build_packet", "parse_verdict",
                      "attribution_score", "hunk_accounting",
                      "net_state", "chaos_drills", "appeal_telemetry",
                      "recalibration_epoch", "capture_recapture",
-                     "domain_shift", "shadow_ppi", "idlist_guard", "safe_io"]
+                     "domain_shift", "shadow_ppi", "idlist_guard", "safe_io",
+                     "judge_out", "doc_lint", "doc_semantic"]
 
 
 def _timeout_subtest():
@@ -66,6 +70,71 @@ def _timeout_subtest():
     except (TypeError, ValueError):
         return 900
     return nilai if nilai > 0 else 900
+
+
+def _ringkas_output(teks, returncode):
+    """Ringkasan output self-test satu skrip untuk diagnostik.
+
+    Sukses: baris terakhir (ringkasan OK skrip). Gagal: baris
+    penyebab (Error/timeout/GAGAL, maks 3 pertama, tiap maks 500
+    char dari depan) + ekor maks 5 baris, total maks 2000 char —
+    ekor saja bisa kehilangan AssertionError yang bukan di 10
+    baris terakhir atau di awal baris sangat panjang, dan merah
+    baterai tanpa penyebab terbukti membuang satu putaran penuh.
+    """
+    baris = [b.rstrip() for b in teks.strip().splitlines() if b.strip()]
+    if not baris:
+        return ""
+    if returncode == 0:
+        return baris[-1]
+    # Jendela di sekitar kecocokan, bukan 500 char dari depan:
+    # penyebab di ujung baris raksasa dulu hilang total.
+    penyebab, idx_penyebab = [], set()
+    for i, b in enumerate(baris):
+        m = re.search(r"Error|timeout:|GAGAL", b)
+        if m and len(penyebab) < 3:
+            awal = max(0, m.start() - 100)
+            penyebab.append(b[awal:awal + 500])
+            idx_penyebab.add(i)
+    ekor = [b for i, b in enumerate(baris)
+            if i >= len(baris) - 5 and i not in idx_penyebab]
+    gabung = " | ".join(penyebab + ekor)
+    if len(gabung) > 2000:
+        # Potong ekor, bukan penyebab: penyebab di depan dipertahankan.
+        gabung = gabung[:2000]
+    return gabung
+
+
+def _cetak_penyebab_gagal(rep, label, abaikan=()):
+    """Cetak penyebab tiap langkah gagal ke stderr; kembalikan barisnya.
+
+    Dipanggil sesudah SETIAP run_ci di self_test, bukan hanya run
+    pertama: flake di run ke-2..6 dulu hanya tampil sebagai asersi
+    generik ("CI penuh -> exit 0") tanpa skrip penyebabnya.
+    Langkah yang kegagalannya memang diharapkan run itu (mis.
+    validasi_kasus pada run kasus-kosong, ambang_§10 pada run
+    blocker-lolos) dilewati lewat `abaikan` supaya self-test sehat
+    tidak mencetak GAGAL ke stderr dan mengacaukan pemindai
+    pemanggil; kegagalan skrip tidak pernah bisa diabaikan.
+    """
+    tercetak = []
+    langkah = rep.get("langkah", {}) if isinstance(rep, dict) else {}
+    for nama, isi in langkah.get("self_test_skrip", {}).items():
+        if not isi.get("lolos"):
+            tercetak.append(
+                f"self-test skrip GAGAL [{label}]: {nama}: "
+                f"{isi.get('baris_terakhir', '')}")
+    for nama, isi in langkah.items():
+        if nama == "self_test_skrip" or nama in abaikan:
+            continue
+        if isinstance(isi, dict) and isi.get("lolos") is False:
+            detail = next(
+                (isi[k] for k in ("error", "check_gagal", "alasan",
+                                  "metrik") if isi.get(k)), isi)
+            tercetak.append(f"{nama} GAGAL [{label}]: {detail}")
+    for baris in tercetak:
+        print(baris, file=sys.stderr)
+    return tercetak
 
 
 def step_self_tests(scripts_dir=None):
@@ -89,8 +158,8 @@ def step_self_tests(scripts_dir=None):
                              f"CI_SELFTEST_SCRIPT_TIMEOUT")
             continue
         results[name] = (proc.returncode == 0,
-                         (proc.stdout + proc.stderr).strip().splitlines()[-1]
-                         if (proc.stdout + proc.stderr).strip() else "")
+                         _ringkas_output(proc.stdout + proc.stderr,
+                                         proc.returncode))
     return all(ok for ok, _ in results.values()), results
 
 
@@ -208,7 +277,10 @@ def run_ci(cases_dir=None, verdicts_path=None, scripts_dir=None):
     except ValueError as exc:
         # F-5 (S2.10b, v1.4 fix12b): berkas verdicts hilang/rusak atau
         # verdicts bertipe salah -> GAGAL bersih, bukan traceback.
-        report["langkah"]["ambang_§10"] = {"dinilai": False, "alasan": str(exc)}
+        # lolos False wajib: tanpa itu _cetak_penyebab_gagal diam dan
+        # run verdicts-rusak tak terbedakan dari tanpa-verdicts.
+        report["langkah"]["ambang_§10"] = {
+            "dinilai": False, "lolos": False, "alasan": str(exc)}
         report["hasil"] = f"GAGAL di ambang §10: {exc}"
         return 1, report
     if ok5 is None:
@@ -237,14 +309,13 @@ def self_test():
 
     # CI penuh atas kanvas nyata (hanya baca + temp dir) -> LOLOS.
     code, rep = run_ci()
-    # fix17: bila self-test skrip gagal, cetak penyebab tiap skrip ke
-    # stderr SEBELUM asersi — terutama pesan timeout eksplisit dari
+    # fix17 + diagnostik: cetak penyebab tiap kegagalan ke stderr
+    # SEBELUM asersi, sesudah SETIAP run_ci di bawah (bukan hanya
+    # run pertama) — terutama pesan timeout eksplisit dari
     # step_self_tests, supaya pemanggil (compare tahap()) bisa
-    # menandai tahap ini sebagai timeout beban, bukan regresi.
-    for _nama, _isi in rep["langkah"].get("self_test_skrip", {}).items():
-        if not _isi["lolos"]:
-            print(f"self-test skrip GAGAL: {_nama}: {_isi['baris_terakhir']}",
-                  file=sys.stderr)
+    # menandai tahap ini sebagai timeout beban, bukan regresi, dan
+    # flake run ke-2..6 tidak tampil sebagai asersi generik saja.
+    _cetak_penyebab_gagal(rep, "run_ci#1")
     check("CI penuh -> exit 0", code == 0)
     check("CI penuh -> hasil LOLOS", rep["hasil"] == "LOLOS")
     check("CI penuh -> semua self-test skrip terdaftar lolos",
@@ -270,6 +341,7 @@ def self_test():
         vf = Path(d) / "verdicts.json"
         vf.write_text(json.dumps(perfect, ensure_ascii=False), encoding="utf-8")
         code2, rep2 = run_ci(verdicts_path=str(vf))
+        _cetak_penyebab_gagal(rep2, "run_ci#2 verdicts sempurna")
         check("CI + verdicts sempurna -> exit 0", code2 == 0)
         check("CI + verdicts sempurna -> ambang lolos",
               rep2["langkah"]["ambang_§10"]["lolos"] is True)
@@ -281,6 +353,8 @@ def self_test():
         vf2 = Path(d) / "verdicts-flawed.json"
         vf2.write_text(json.dumps(flawed, ensure_ascii=False), encoding="utf-8")
         code3, rep3 = run_ci(verdicts_path=str(vf2))
+        _cetak_penyebab_gagal(rep3, "run_ci#3 blocker lolos",
+                              abaikan=("ambang_§10",))
         check("CI + 1 blocker lolos -> exit non-zero", code3 != 0)
         check("CI + 1 blocker lolos -> hasil menyebut ambang §10",
               "ambang §10" in rep3["hasil"])
@@ -289,12 +363,16 @@ def self_test():
     # non-nol (bukan LOLOS vakum).
     with tempfile.TemporaryDirectory() as d:
         code_e, rep_e = run_ci(cases_dir=d)
+        _cetak_penyebab_gagal(rep_e, "run_ci#4 kasus kosong",
+                              abaikan=("validasi_kasus",))
         check("F-1: CI 0 kasus -> exit non-zero", code_e != 0)
         check("F-1: CI 0 kasus -> hasil menyebut 0 kasus",
               "0 kasus" in rep_e["hasil"])
     # F-5 (S2.10b): CI + --verdicts berkas hilang -> GAGAL bersih.
     with tempfile.TemporaryDirectory() as d:
         code_m, rep_m = run_ci(verdicts_path=str(Path(d) / "tidak-ada.json"))
+        _cetak_penyebab_gagal(rep_m, "run_ci#5 verdicts hilang",
+                              abaikan=("ambang_§10",))
         check("F-5 S2.10b: CI verdicts hilang -> exit non-zero", code_m != 0)
         check("F-5 S2.10b: CI verdicts hilang -> hasil menyebut ambang §10",
               "ambang §10" in rep_m["hasil"])
@@ -302,7 +380,8 @@ def self_test():
     # CI tidak menyentuh runs.jsonl kanvas.
     log = HERE.parent / "runs" / "runs.jsonl"
     before = hashlib.sha256(log.read_bytes()).hexdigest() if log.is_file() else None
-    run_ci()
+    _code_r, _rep_r = run_ci()
+    _cetak_penyebab_gagal(_rep_r, "run_ci#6 runs.jsonl")
     after = hashlib.sha256(log.read_bytes()).hexdigest() if log.is_file() else None
     check("CI tidak mengubah runs.jsonl", before == after)
 
@@ -361,6 +440,70 @@ def self_test():
     finally:
         os.environ.clear()
         os.environ.update(_env_lama_ci)
+
+    # Diagnostik: ringkasan gagal mempertahankan penyebab walau
+    # bukan baris terakhir; sukses tetap baris terakhir saja.
+    check("diagnostik ringkas sukses = baris terakhir",
+          _ringkas_output("awal\nself-test: OK (x)\n", 0)
+          == "self-test: OK (x)")
+    _gagal = _ringkas_output(
+        "Traceback\nAssertionError: macro 20k\ncetakan sesudahnya\n", 1)
+    check("diagnostik ringkas gagal memuat AssertionError + ekor",
+          "AssertionError: macro 20k" in _gagal
+          and "cetakan sesudahnya" in _gagal)
+    check("diagnostik ringkas gagal terpotong 2000 char",
+          len(_ringkas_output("x" * 5000, 1)) == 2000)
+    check("diagnostik ringkas kosong tetap kosong",
+          _ringkas_output("  \n", 1) == "")
+    _rep_palsu = {"langkah": {
+        "self_test_skrip": {"canary_shadow": {
+            "lolos": False, "baris_terakhir": "AssertionError: macro"},
+            "monitor": {"lolos": True, "baris_terakhir": "OK"}},
+        "validasi_kasus": {"lolos": False, "error": ["kasus rusak"]},
+        "preflight_contoh": {"lolos": True, "check_gagal": []}}}
+    # Tangkap stderr vektor gagal: self-test sehat tidak boleh
+    # mengeluarkan GAGAL palsu ke stderr pemanggil.
+    _tangkap = io.StringIO()
+    with contextlib.redirect_stderr(_tangkap):
+        _tercetak = _cetak_penyebab_gagal(_rep_palsu, "uji")
+    check("diagnostik cetak semua penyebab gagal berlabel",
+          len(_tercetak) == 2
+          and "canary_shadow" in _tercetak[0] and "[uji]" in _tercetak[0]
+          and "kasus rusak" in _tercetak[1]
+          and _tercetak[1].startswith("validasi_kasus GAGAL")
+          and _tangkap.getvalue().count("GAGAL") == 2)
+    check("diagnostik penyebab jauh dari ekor tetap dipertahankan",
+          "AssertionError: jauh" in _ringkas_output(
+              "AssertionError: jauh\n" + "pengisi\n" * 20, 1))
+    check("diagnostik penyebab baris raksasa tetap dipertahankan",
+          _ringkas_output("AssertionError: " + "x" * 5000, 1)
+          .startswith("AssertionError:"))
+    _rep_ambang = {"langkah": {"ambang_§10": {
+        "lolos": False, "metrik": {"escape_rate": "1/36"}}}}
+    _tangkap = io.StringIO()
+    with contextlib.redirect_stderr(_tangkap):
+        _ambang_tercetak = _cetak_penyebab_gagal(_rep_ambang, "uji")
+        _abaikan_tercetak = _cetak_penyebab_gagal(
+            _rep_ambang, "uji", abaikan=("ambang_§10",))
+        _bersih_tercetak = _cetak_penyebab_gagal({"langkah": {}}, "uji")
+    check("diagnostik ambang §10 gagal dicetak",
+          len(_ambang_tercetak) == 1
+          and _tangkap.getvalue().count("GAGAL") == 1)
+    check("diagnostik langkah diharapkan-gagal tidak dicetak",
+          _abaikan_tercetak == [])
+    check("diagnostik rep bersih tidak mencetak apa-apa",
+          _bersih_tercetak == [])
+    check("diagnostik penyebab di ujung baris raksasa dipertahankan",
+          "AssertionError: ujung" in _ringkas_output(
+              "x" * 5000 + " AssertionError: ujung\n", 1))
+    _rep_rusak = {"langkah": {"ambang_§10": {
+        "dinilai": False, "lolos": False, "alasan": "verdicts rusak"}}}
+    _tangkap = io.StringIO()
+    with contextlib.redirect_stderr(_tangkap):
+        _rusak_tercetak = _cetak_penyebab_gagal(_rep_rusak, "uji")
+    check("diagnostik ambang verdicts-rusak dicetak",
+          len(_rusak_tercetak) == 1
+          and "verdicts rusak" in _rusak_tercetak[0])
 
     print(f"self-test: OK (ci_calibration: {len(checks)} pemeriksaan — "
           f"self-test skrip, kasus, paket, preflight, ambang §10)")

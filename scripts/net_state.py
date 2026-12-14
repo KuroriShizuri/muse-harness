@@ -1233,8 +1233,14 @@ def self_test():
 
     # ---- regresi EGM B3: patch-remove near-linear + semantik duplikat ----
     big_lines = [f"baris-{i}" for i in range(20000)] + ["dup", "dup", "dup"]
+    # Jam cek durasi (N7f, pola N7d): ambang utama process_time
+    # (detik CPU, ambang sama <5) agar beban eksternal mesin
+    # bersama tidak membuat merah palsu; regresi kuadratik
+    # tetap menaikkan CPU. Wall perf_counter longgar <50 (10x)
+    # sebagai anti-hang; keduanya tercatat di nama cek.
     import time as _time
-    _t0 = _time.monotonic()
+    _cpu0 = _time.process_time()
+    _wall0 = _time.perf_counter()
     net = materialize(parse_history(_hist(
         _c("1", [{"op": "upsert", "path": "big.py", "lines": big_lines}]),
         _c("2", [{"op": "patch", "path": "big.py",
@@ -1242,8 +1248,12 @@ def self_test():
                   + ["dup", "dup"]}]),
         _c("3", [{"op": "patch", "path": "big.py", "add": ["baru"]}]),
     )))
-    check("B3 patch-remove 10002 dari 20003 near-linear + duplikat benar",
-          _time.monotonic() - _t0 < 5
+    _cpu = _time.process_time() - _cpu0
+    _wall = _time.perf_counter() - _wall0
+    check("B3 patch-remove 10002 dari 20003 near-linear "
+          "+ duplikat benar (CPU<5 dtk, wall<50) "
+          f"[cpu={_cpu:.3f} wall={_wall:.3f}]",
+          _cpu < 5 and _wall < 50
           and net["files"][0]["line_count"] == 10002
           and net["files"][0]["lines"][-2:] == ["dup", "baru"]
           and net["files"][0]["lines"][0] == "baris-1")
@@ -1252,15 +1262,20 @@ def self_test():
         _c("2", [{"op": "patch", "path": "a.py",
                   "remove": ["dup", "dup"]}])))
     # patch berulang atas berkas besar: sha ditunda, tidak kuadratik
-    _t0 = _time.monotonic()
+    _cpu0 = _time.process_time()
+    _wall0 = _time.perf_counter()
     net = materialize(parse_history(_hist(
         _c("1", [{"op": "upsert", "path": "big.py",
                   "lines": [f"x{i}" for i in range(50000)]}]),
         *[_c(str(i + 2), [{"op": "patch", "path": "big.py",
                            "add": [f"y{i}"]}]) for i in range(200)],
     )))
-    check("B3 200 patch atas 50k baris near-linear",
-          _time.monotonic() - _t0 < 5
+    _cpu = _time.process_time() - _cpu0
+    _wall = _time.perf_counter() - _wall0
+    check("B3 200 patch atas 50k baris near-linear "
+          "(CPU<5 dtk, wall<50) "
+          f"[cpu={_cpu:.3f} wall={_wall:.3f}]",
+          _cpu < 5 and _wall < 50
           and net["files"][0]["line_count"] == 50200)
     # cap total lines global + cap output
     g3 = globals()

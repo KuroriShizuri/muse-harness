@@ -144,15 +144,16 @@ python3 scripts/compare_harness.py --a <dir-A> --b <dir-B> --live
 ```
 
 **Saat ini mode live selalu gagal eksplisit (exit 2)**: tidak ada
-backend judge otomatis di harness — `kiro-web`/`manual` butuh manusia
-yang menempel paket ke Kiro web. Alat ini tidak pernah pura-pura
-membandingkan; tanpa backend, ia berhenti dengan pesan yang jelas.
+backend judge otomatis di harness — backend manual butuh manusia
+yang menempel paket ke subagent Muse mandiri. Alat ini tidak pernah
+pura-pura membandingkan; tanpa backend, ia berhenti dengan pesan
+yang jelas.
 
 Cara membandingkan live secara manual (bila dibutuhkan):
 
 1. Di tiap versi, bangun paket yang sama:
    `python3 scripts/run_judge.py spec.json --preflight preflight.json
-   --backend kiro-web --model "Opus 5.5" --project <nama> --version
+   --backend muse-subagent --model "Muse" --project <nama> --version
    <versi> --packet-out paket-live.txt` (exit 3 = menunggu verdict).
 2. Tempel paket itu ke sesi judge yang sama, simpan teks verdict-nya.
 3. Parse + catat dengan `--verdict-file verdict.txt` di tiap versi.

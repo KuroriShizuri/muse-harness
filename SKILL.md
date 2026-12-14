@@ -1,12 +1,14 @@
 ---
 name: judge-harness
-description: "Final judge harness (T5) for the Orsted judging system: build a validation packet mechanically from files (never retyped), send it to a judge backend (Kiro web Opus 5.5), parse the verdict into structure (VALID/TIDAK VALID + numbered findings + conflict decisions + cost), and log every run. Trigger: final validation, re-validation, final judge, judge, send to Opus, re-validate."
+description: "Final judge harness (T5) for the Orsted judging system: build a validation packet mechanically from files (never retyped), judge it with a standalone Muse subagent (muse-hemat head, 1944 characters), parse the verdict into structure (VALID/TIDAK VALID + numbered findings + conflict decisions + cost), and log every run. Trigger: final validation, re-validation, final judge, judge, re-validate. No external AI is required."
 ---
 
 # Judge Harness (final judge)
 
-> This is the English edition of the operating manual. The Indonesian
-> original is preserved verbatim in `SKILL.id.md`. Verdict and severity
+> This is the English edition of the operating manual. `SKILL.id.md`
+> is the Indonesian edition, maintained alongside this file in
+> structural mirror (same heading structure), not a verbatim copy of
+> an earlier original. Verdict and severity
 > tokens (`TIDAK VALID` = not valid, `TIDAK LOLOS` = does not pass,
 > `LOLOS` = passes, `TIDAK DAPAT DIPUTUSKAN` = cannot be decided,
 > `PEMBLOKIR`/`DOKUMEN`/`MINOR` = blocker/document/minor), field names
@@ -16,7 +18,7 @@ description: "Final judge harness (T5) for the Orsted judging system: build a va
 
 **Version 1.3, 29 November 2026.** Harness for the T5 gate in the main
 random-forest workflow: the final judge. Built because the judge route
-(Opus 5.5 via Kiro web) dies when Kiro credit runs out — this harness
+(historical: an external judge route) dies when its credit runs out — this harness
 separates the *judging mechanism* (packet, rubric, verdict, log) from
 the *judge backend* (who judges), so the backend can be swapped without
 rebuilding the system.
@@ -45,7 +47,7 @@ references (§9), leverage points (§11). §16 distills Opus 5.5 round 7
 construction, exit 2/3 error taxonomy, JLPT preflight plugin, breaker
 execution harness, holdout steward separation, Kiro cost calibration,
 CI smoke, and the python-lib proof test, plus the derived v3 templates
-(Q7). §17 distills Opus 5.5 round 8 (4.75 credits): paste integrity
+(Q7). §17 historically distills round 8: paste integrity
 (sentinel + manifest + mechanical rebuttal), false green (battery log
 contract), merge gate, claim proof, discipline alarms, agent trust
 score (framework — thresholds deferred), compaction, T4b blind
@@ -118,21 +120,28 @@ The judge judges a packet that has already passed those three gates.
 
 ## Judge backend (pluggable)
 
+```doc-lint
+default_backend: muse-subagent
+external_backend: none
+head_chars: 1944
+```
+
 | Backend | Status | How |
 |---|---|---|
-| `kiro-web` | Active (currently) | `run_judge.py` prints paste instructions (packet path, character count, sha256) then waits for a verdict file (`--verdict-file`); the runner does NOT open a browser and does NOT paste by itself. A human pastes the packet into Kiro web, model Opus 5.5 ("2x Credit"); if Opus is unavailable, Sonnet 5.5, and say so. The packet is pasted as-is, one message. Cost is recorded from the chat footer + account page (`--cost`). |
-| `manual` | Emergency | Same as `kiro-web` (paste instructions + `--verdict-file`), but the backend is recorded as "manual". The verdict is still parsed + logged via `run_judge.py`. |
+| `muse-subagent` | Active (default, standalone Muse) | `run_judge.py` prints paste instructions (packet path, character count, sha256) then waits for a verdict file (`--verdict-file`); the runner does NOT open a browser and does NOT paste by itself. A fresh Muse subagent judges the packet with the muse-hemat head (1944 characters); no external AI is required. Historical external backends are optional and never the default. |
+| `manual` | Emergency | Same packet flow as `muse-subagent` (paste instructions + `--verdict-file`), but the backend is recorded as "manual". The verdict is still parsed + logged via `run_judge.py`. |
 
-A backend not in the table above is rejected: the CLI fails with
-`invalid choice`, and `run_flow` raises `ValueError: backend tidak
-dikenal` (unknown backend) — there is no fallback to another backend.
+An unknown backend is rejected: the CLI fails with `invalid choice`,
+and `run_flow` raises `ValueError: backend tidak dikenal`. The
+historical `kiro-web` backend is accepted only when named
+explicitly; it is optional and never the default.
 
 **Backend interface (contract):** a backend receives one packet file
 (text) and returns: (1) the full verdict text, (2) the model used,
 (3) the cost (credits / currency / 0 if free). A backend MUST NOT
 change the packet, summarize it, or judge from a summary. If the
 backend cannot read the packet (e.g. an attachment does not reach it —
-the Kiro web lesson), the packet must be pasted as direct text, not
+the historical paste lesson), the packet must be given as direct text, not
 attached as a file.
 
 ## Packet (built mechanically — never retyped)
@@ -214,43 +223,28 @@ Packet rules (hard):
 - **Hash:** the packet sha256 is recorded in the run log, so a
   verdict can be traced to its exact packet.
 
-## Konoha-first (token saving) — v1.3
+## Optional search accelerator — v1.3
 
-Konoha MUST be used for ALL code/file searching and reading inside
-harness work (user standing rule, 29 November 2026 — "whatever you
-use, you must use Konoha"). This rule applies to the agent, EGM, and
-the parent — not just one layer.
+Konoha is optional only when named explicitly; it is never the
+default and is not part of this clone. No external download is
+required to install or run the harness: raw grep and ordinary
+file reads are the normal standalone path, and a savings snapshot
+is skipped and recorded (`konoha_error` set, numeric fields
+`null`), never faked as zero. Nothing in the battery, the
+example, or a judge run depends on it.
 
-- **Every search/read through a Konoha tool first:**
-  `token_efficient_grep` (search a pattern — returns only matching
-  lines, not a raw dump), `code_index` / `code_search` (search
-  code), `find_skill` (find a skill). Raw grep or a full file read
-  only when Konoha cannot do it — and the reason is recorded in that
-  round's manifest. Measured evidence: one `token_efficient_grep`
-  call returned 5 matching lines out of thousands of raw lines —
-  that is what keeps the context fitting.
-- **Exception: full reads for verification.** Reading a result file
-  in full (diff, packet, log, output file) for parent/EGM
-  verification is MANDATORY and is not a violation of this rule —
-  the value of verification is in reading in full; grep (Konoha or
-  raw) only finds defects that match a pattern. The Konoha-first
-  rule governs searching and reading code while working, not the
-  verification layer.
-- **Call the CLI by full path** `~/.npm-global/bin/konoha` — do NOT
-  use bare `konoha`, because that binary is NOT on PATH and a plain
-  call fails with "command not found" (that error once made the CLI
-  look lost when it never was). MCP helper:
-  `~/workspace/custom-connectors/custom.konoha/bin/konoha_mcp.py`.
-- **Report fresh savings before every progress update** — run
-  `scripts/konoha_usage.py --snapshot` (or `konoha savings` by full
-  path) and state the numbers. Never repeat old numbers.
-- **The running day must be counted:** if there was search work on a
-  day, `today_calls` in that day's snapshot must be > 0. If it is 0
-  despite search work, that is a sign this rule was silently
-  violated — fix the way of working, do not fix the numbers.
-- **Fail hard, not silent zero:** `scripts/konoha_usage.py` raises
-  `KonohaError` if the CLI is absent or its output cannot be parsed
-  — never replace it with a zero snapshot.
+Configuration, when an operator has explicitly configured it, is
+by environment rather than a fixed local path: the CLI name comes
+only from `KONOHA_CLI` and the MCP helper name only from
+`KONOHA_MCP_HELPER`; there is no PATH or npm-global
+auto-discovery. This repository ships
+neither. An explicitly requested snapshot
+(`scripts/konoha_usage.py --snapshot`) still raises `KonohaError`
+when the CLI is absent or unparseable, so an explicit request is
+never answered with a silent zero. Full reads for parent/EGM
+verification remain mandatory either way.
+
+**Doc-change gate (mandatory):** any change touching non-code files must build the semantic packet from the real diff (`scripts/doc_semantic.py packet --diff-file <diff>`), have a fresh standalone Muse subagent judge it, and verify with `scripts/doc_semantic.py check --diff-file <diff> --packet <packet> --verdict <verdict>` before merge. Skipping this gate or reusing a packet/verdict from another diff is a blocker.
 
 ## Rubric (what the judge judges)
 
@@ -288,11 +282,11 @@ for the judge.
 ## Automated entry point — `run_judge.py` (v1.3)
 
 `python3 scripts/run_judge.py spec.json --preflight preflight.json
-  --backend kiro-web --model "Opus 5.5" --project JLPT-Skills
+  --backend muse-subagent --model "Muse" --project JLPT-Skills
   --version v2.0.1 --packet-out paket.txt --verdict-file verdict.txt
   --cost 1.46`
 One command runs the whole T5 pipeline; its only manual step is the
-judge call itself (pasting the packet into Kiro web / waiting for a
+judge call itself (giving the packet to a Muse subagent / waiting for a
 CLI). Order:
 
 1. **Preflight** (`preflight.py` over the given input) — MANDATORY
@@ -323,7 +317,7 @@ CLI). Order:
    `--reuse-packet`; even that reuse caps the result at UNCLEAR at
    best. If the contents are the same, it is used as-is (no
    warning).
-3. **Backend.** `kiro-web` / `manual`: the runner prints paste
+3. **Backend.** `muse-subagent` (default) / `manual`: the runner prints packet
    instructions (packet path, character count, sha256, rubric hash)
    and WAITS for the verdict as a text file — if `--verdict-file`
    has not been given yet, the runner stops with exit **3**
@@ -343,7 +337,7 @@ CLI). Order:
    capped because preflight was skipped / an old packet was
    reused) — also used for refusals to run: `--preflight` not given
    in release mode, or the packet at `--packet-out` differs without
-   `--reuse-packet`; 3 = MENUNGGU VERDICT (kiro-web/manual backend
+   `--reuse-packet`; 3 = MENUNGGU VERDICT (judge backend
    not yet given `--verdict-file`, or not yet given
    `--targeted-verdict-file` for targeted verification). **The
    `--log <file>` option** redirects the run log (default
@@ -351,7 +345,7 @@ CLI). Order:
    polluted. **The log file name is printed on every invocation**
    (`run log: <file>`) so a default pointing at the live log is
    immediately visible.
-6. **Self-test**: `python3 scripts/run_judge.py --self-test` (**257**
+6. **Self-test**: `python3 scripts/run_judge.py --self-test` (**300**
    checks — preflight, waiting-for-verdict, N=1, N=3 a/b/c/d,
    targeted verification (confirm/reject/ambiguous/locus/fictitious/
    other-class), log, old packet,
@@ -367,7 +361,89 @@ CLI). Order:
    message, T-49 strict usage probe, T-50 config without writing a
    new log line), v14-fix4 (T-54 stage=... to stderr for every
    exit-3 path), §17 (sentinel+echo, corrupt quote+rebuttal,
-   discipline, T4b)).
+   discipline, T4b), canonical conjunction
+   (waiting stage, one format retry, clean block, prose after the
+   retry is spent, nonce consumed on final/replay waits fresh,
+   strict sidecar schema, blocker-wins on rejected+legacy
+   TIDAK VALID, gate locus from changed lines only, diff pinned
+   in the sidecar)).
+
+### Canonical parser JUDGE-OUT/1 — opt-in `--kanonis`, not the default
+
+`run_judge.py --kanonis` adds a strict canonical block
+(`scripts/judge_out.py`, frozen grammar
+`references/judge-out-v1.ebnf`, shared vectors
+`references/judge-out-vectors.json`, 22 vectors; self-test 47 cases).
+**Without the flag nothing changes**: the legacy prose contract and
+`parse_verdict.py` remain the default path, and the canonical parser
+does not replace them. This is an opt-in conjunction mode, not a
+cutover — making it the default still waits for a paired benchmark
+against the legacy parser plus clean-set compliance measurement, and
+escape and false-blocker rates for canonical mode are unmeasured.
+
+With the flag, per run: the gate issues a nonce (16 hex chars) in a
+sidecar next to the packet (`<packet-out>.kanonis.json`) and prints a
+placeholder template plus the real header values (packet sha12 +
+nonce) and the rubric line that must appear inside CATATAN. A verdict
+file given before any nonce exists for that packet stops the runner
+at exit 3, stage `menunggu-kanonis`, instead of being scored without
+a run anchor. The judge output is exactly one canonical structure,
+not prose ending in a block: an optional single
+`CATATAN: ... AKHIR CATATAN` at the very head when present
+(`CATATAN:` is the first line of the output, with no text before
+it; without CATATAN the header is the first line), immediately
+followed by `JUDGE-OUT/1 PAKET <sha12> RUN <nonce>`, TEMUAN lines (or
+`TEMUAN NIHIL`), KONFLIK lines (or `KONFLIK NIHIL`), a `PUTUSAN:`
+line that must match the derived verdict (it is a consistency check,
+not the verdict source), and `SELESAI` with no text after it. A
+format rejection gets exactly one deterministic retry (exit 3, stage
+`menunggu-retry-kanonis`, prompt in `<packet-out>.kanonis-retry.txt`);
+prose that still fails after the retry is spent ends UNCLEAR —
+unless the legacy parser derived TIDAK VALID from a blocker
+finding, which wins (below).
+
+Conjunction rule per run: VALID requires the legacy parser **and**
+the canonical parser to both derive VALID; a well-formed canonical
+TIDAK VALID wins; a canonical rejection after the retry is spent
+does not erase a legacy TIDAK VALID derived from a blocker finding
+(blocker-wins: TIDAK VALID, with `rejected: true` and the canonical
+violations still recorded); anything else is UNCLEAR. The rebuttal path cannot
+raise a verdict the conjunction already lowered. Each run record
+gains a `kanonis` field (canonical verdict, rejected flag, status,
+violations, conjunction verdict).
+
+Honest residuals of this mode: the outside-block veto matches the
+exact word VALID as a token or split chunk after skeleton
+normalization — substrings inside longer words and phonetic
+transliterations are not vetoed (the clean block stays the only
+source of a canonical VALID, so this is a veto residual, not a new
+VALID path). Locus proof needs the operator gate diff:
+`--kanonis-diff <file>` (only with `--kanonis`) supplies a unified
+diff from outside the packet; ranges are derived from changed
+lines only (context lines prove nothing, so a huge `-U` context
+cannot make locus proof vacuous; a genuine root cause on a
+context line ends UNCLEAR — a deliberate price), and without the
+flag a canonical PEMBLOKIR yields UNCLEAR, not TIDAK VALID. The
+diff's sha256 is pinned in the nonce sidecar at issuance: a
+swapped, missing, or not-yet-pinned diff at verdict stage forces
+explicit UNCLEAR (not VALID and not TIDAK VALID, no retry/rebuttal/
+targeted detour, nonce not consumed so the operator can recover
+with the pinned diff); a pin added concurrently after the verdict
+stage read its sidecar snapshot likewise fails the retry/final
+claim inside the lock (the claim re-compares the pin), so the
+verdict waits instead of scoring without the pinned diff and
+neither nonce nor retry budget is consumed; `--kanonis-diff ""`
+or an empty diff file is a hard configuration error. The nonce sidecar has a strict
+schema (exactly 1 or 3 distinct nonces; duplicate nonces across
+runs are rejected; the optional pin must be 64-hex), writes are
+atomic under a cross-process lock, and a final decision consumes
+the sidecar — replaying the same verdict waits for a fresh nonce
+instead of scoring VALID again. Deleting the sidecar (a trusted
+filesystem writer) resets the attempt budget and the pin, though
+the old verdict still cannot score VALID; the nonce is a run
+anchor, not a secret from the judge. Locus paths may start with a dotfile segment
+(`.github/workflows/ci.yml`); traversal segments stay rejected. The Rust mirror is `judge-harness judge-out <sha12>
+<nonce>` over the same grammar and vectors.
 
 ### N=3 — one blocker out of three runs is not enough (v1.3)
 
@@ -375,9 +451,9 @@ CLI). Order:
 file count does not equal `--n`, the runner fails before judging).
 If `--n` is not named and 3 verdict files are given, N=3 activates
 automatically. The runner reads the 3 verdict files
-(`kiro-web`/`manual`), parses each run, then:
+(`muse-subagent`/`manual`), parses each run, then:
 
-- **One new session per run (kiro-web/manual backend):** three
+- **One new session per run (muse-subagent/manual backend):** three
   verdict files are only independent if each packet was pasted into
   a separate NEW SESSION. If all three packets are pasted in the
   same session, the second and third runs see the first run's
@@ -422,7 +498,7 @@ automatically. The runner reads the 3 verdict files
     `VERIFICATION_ID` echo is wrong/missing so the blocker was not
     decided (fail-closed, see `run_judge.py::apply_targeted`) — the
     routine gate MUST NOT pass the packet. UNCLEAR is not VALID and
-    not "no blocker": it means the blocker was not decided. The log
+    not a zero-blocker result: it means the blocker was not decided. The log
     message for this case reads "status menjadi UNCLEAR —
     pemblokir tidak diputuskan (fail-closed)" (status becomes
     UNCLEAR — blocker not decided), not "pemblokir tidak dicabut"
@@ -452,7 +528,7 @@ automatically. The runner reads the 3 verdict files
     binding is determined by the echo, not the order. Focused
     prompt version `targeted-v3`.
   - An identical 4th run is NOT a tiebreaker — it is never used.
-- **How verification is run**: `kiro-web`/`manual`: the runner
+- **How verification is run**: `muse-subagent`/`manual`: the runner
   prints paste instructions for the focused prompts (including each
   cluster's `verification_id`) then stops with exit 3 — run the
   same command again with `--targeted-verdict-file` (the suggested
@@ -529,7 +605,7 @@ Reads the run log (never changes it) and reports:
 - **Trend score** (NOT a verdict): each run scores
   `skor = 100 − 25×pemblokir − 10×dokumen − 3×minor`, bounded
   0..100. Average score per month (YYYY-MM) + delta vs the previous
-  month (up/down). This formula NEVER determines the verdict — the
+  month (up/down). This formula NEVER determines the verdict [scope: by-construction] — the
   "0 blockers = VALID" rule stays the gate (an average score hides
   one blocker). Old run logs without `severity_counts` (before
   v1.3) have no score — recorded as "tanpa rincian keparahan"
@@ -584,11 +660,17 @@ wins.
 Run on **every prompt, rubric, or model change** (not only at
 release). One command, non-zero exit if anything fails:
 
-1. Self-tests of all harness scripts (11 scripts: yaml_lite,
-   build_packet, parse_verdict, preflight, run_calibration,
-   run_judge, monitor, merge_gate, claim, preflight_agent,
-   turn_outcome; fix5 counts: build_packet 164, claim 36,
-   preflight_agent 113, diff_test 174/174, turn_outcome 30).
+1. Self-tests of the harness scripts in `SCRIPTS_SELF_TEST`
+   (30 scripts currently: yaml_lite, build_packet, parse_verdict,
+   preflight, run_calibration, run_judge, monitor, drift_producer,
+   merge_gate, claim, preflight_agent, turn_outcome, ci_local,
+   review_gate, locus_index, canary_shadow, attribution_score,
+   hunk_accounting, net_state, chaos_drills, appeal_telemetry,
+   recalibration_epoch, capture_recapture, domain_shift,
+   shadow_ppi, idlist_guard, safe_io, judge_out, doc_lint,
+   doc_semantic; historical fix5 counts: build_packet 164,
+   claim 36, preflight_agent 113, turn_outcome 30; diff_test
+   245/245 currently).
 2. Schema validation of all calibration cases (102 cases currently).
 3. Build one packet per case (to a temp dir).
 4. Preflight over the example packets — the preflight input is
@@ -702,8 +784,8 @@ in §17.9).
 1. Notify ONLY when there is a verifiable result — not when there
    is a promise.
 2. "Selesai" (done) ONLY when every gate passes (preflight,
-   self-test, calibration, EGM, Opus). "Hijau" (green) ONLY when
-   there is a complete log with a tree SHA. "VALID" ONLY when Opus
+   self-test, calibration, EGM, Muse judge). "Hijau" (green) ONLY when
+   there is a complete log with a tree SHA. "VALID" ONLY when the standalone Muse judge
    writes VALID.
 3. A wrong notification MUST be corrected with a correction
    notification.
@@ -764,7 +846,7 @@ stage=konfig, no verdict and no log line; M-6 fix1).
 
 - The judge does NOT fill in the verdict. **The verdict is derived
   by the harness from the blocker-finding count** (VALID if and
-  only if 0 blockers). If the judge writes a verdict, that word is
+  only if 0 blockers in canonical format). If the judge writes a verdict, that word is
   recorded as `judge_verdict` and ignored when it differs from the
   derived verdict (warning).
 - Numbered findings (`T1`, `T2`, …) with a level: pemblokir /
@@ -810,7 +892,13 @@ stage=konfig, no verdict and no log line; M-6 fix1).
 - If the judge CANNOT verify something (e.g. no workspace access, a
   source page 403), it must SAY SO — a claim the judge did not
   verify must be re-verified by the repair agent before use (the
-  T1 v2.0.1 lesson: an unverified Opus JLPTsensei N5 claim).
+  T1 v2.0.1 lesson: an unverified historical JLPTsensei N5 claim).
+
+This is the default (legacy) contract. Under the opt-in
+`--kanonis` flag the judge must additionally end with the canonical
+JUDGE-OUT/1 block described in the `run_judge.py` section above, and
+the conjunction rule there decides; without the flag no canonical
+block is required or read.
 
 `scripts/parse_verdict.py` parses verdict text into structured JSON
 and records the run to `runs/runs.jsonl` — with the derived
@@ -862,7 +950,7 @@ added in this release.) Batch-1 calibration packets are descriptive
 
 ## Rust port (v1.3)
 
-The four mechanical scripts are ported to Rust as one
+The mechanical scripts are ported to Rust as one
 `judge-harness` binary (std-only, **no dependencies** — SHA-256, the
 JSON parser, the YAML-subset parser, and MT19937 are all
 hand-written; this VM's cargo registry cache is empty, so no
@@ -879,7 +967,7 @@ directory uses a stale binary):
 ```sh
 cd tools/judge-harness-rs
 ~/.cargo/bin/cargo build --release
-# binary: tools/judge-harness-rs/target/release/judge-harness (929,544 bytes)
+# binary: tools/judge-harness-rs/target/release/judge-harness (1,762,160 bytes)
 ```
 
 **Usage** (same interface + output + exit codes as Python):
@@ -887,11 +975,12 @@ cd tools/judge-harness-rs
 ```sh
 judge-harness preflight input.json
 judge-harness build-packet spec.json [-o paket.txt]
-judge-harness parse-verdict verdict.txt --backend kiro-web --model "Opus 5.5" \
+judge-harness parse-verdict verdict.txt --backend muse-subagent --model "Muse" \
     --project JLPT-Skills --version v2.0.1 --packet paket.txt \
     --rubric references/rubric_v1.2.yaml [--cost 1.46] [--no-log]
 judge-harness score-calibration [--cases calibration/cases] \
     [--build-packets outdir] [--verdicts verdicts.json]
+judge-harness judge-out <sha12> <nonce> < verdict.txt
 ```
 
 **Equivalence table:**
@@ -902,6 +991,7 @@ judge-harness score-calibration [--cases calibration/cases] \
 | `build-packet` | `scripts/build_packet.py` | Byte-for-byte identical packet text; stderr `paket: N karakter, sha256 …` the same |
 | `parse-verdict` | `scripts/parse_verdict.py` | Structured JSON + `runs/runs.jsonl` log (except `--no-log`) |
 | `score-calibration` | `scripts/run_calibration.py` | Metrics + §10 thresholds; `--build-packets` also ported |
+| `judge-out` | `scripts/judge_out.py` | Canonical JUDGE-OUT/1 block check (opt-in mode); same grammar + shared vectors |
 
 **Differential tests** (`scripts/diff_test.py` — runs Python AND
 Rust over the same inputs, comparing stdout + stderr + exit code):
@@ -909,12 +999,16 @@ Rust over the same inputs, comparing stdout + stderr + exit code):
 | Section | Test pairs | IDENTICAL |
 |---|---|---|
 | preflight | 35 (passes, wrong arithmetic, wrong hash, total down, skip up, empty map, strong injection, weak injection, missing file, note filled, consistent out-of-i64 counts: 2^63, -(2^63)-1, 10^30, 10^1000, inconsistent large count, large count vs prev, large count as string, in-i64 fractional floats: 1.5, 1.9, xfail 0.9, prev 311.5, skip 2.5, -1.5, integral 312.0, bundle_files string/dict/empty string/False, note 0, note [], note 5 with tests, change 5 with tests, note False, empty-string change map, empty-dict change map) | 35/35 |
-| build-packet | 30 (small packet, evidence >600 characters, conflict seed 42, out-of-i64 int in 4 list positions, out-of-i64 int in evidence + change map, out-of-i64 int in conflict, trailing-slash path in 4 sections forms, battery_file trailing slash, rubric + battery_file trailing slash; `[DARI-RINGKASAN]` marker in context (M-11 fix4); marker in battery/evidence/slice/questions; normalized per-field gate fix4: battery/battery_file/evidence/change_test_map rejected, narrative/open conflict pass, lowercase/zero-width/fullwidth variants rejected; fix5: `## KUTIPAN` heading missing, battery string/int/null/bool element rejected on both sides) | 30/30 |
+| build-packet | 101 (small packet, evidence >600 characters, conflict seed 42, out-of-i64 int in 4 list positions, out-of-i64 int in evidence + change map, out-of-i64 int in conflict, trailing-slash path rejected on both sides (sections, battery_file, rubric), bare/real directory path rejected with the same reason phrase on both sides (8 bare forms x sections/battery_file + real directory x2, lane N5d; safe-path parity symlink/dev-null/phrase rejected with the same reason on both sides x32 + CRLF/parent-symlink-into-repo/genuine-sentinel accept controls x3, lane N5f; genuine-sentinel U+10FFFE collision in file contents/rubric name/markers + logical-character evidence truncation accept x11 + marker/evidence/context surrogate reject x3, lane N5h; consecutive lone-surrogate plural phrase/range + separated/truncated-run reject x4, lane N5l); `[DARI-RINGKASAN]` marker in context (M-11 fix4); marker in battery/evidence/slice/questions; normalized per-field gate fix4: battery/battery_file/evidence/change_test_map rejected, narrative/open conflict pass, lowercase/zero-width/fullwidth variants rejected; fix5: `## KUTIPAN` heading missing, battery string/int/null/bool element rejected on both sides) | 101/101 |
 | raw-json | 25 (raw literals in `context`: 01, 00, +1, -01, 1., -.5, +.5, 00.5, 01.5, 1.e5 rejected; -Infinity accepted; accept controls: 0, 0.5, 1e+5, 1e-5, Infinity, NaN, 1e999, 5e-324; reject controls: .1, 1e, 0x1, -NaN, +Infinity, 1_000) | 25/25 |
-| parse-verdict | 68 (clean VALID, VALID + blocker, wrong rubric hash, indented finding, packet-hash trap, TIDAK VALID without a blocker, skipped numbering, unknown evidence, conflict decided, 4-digit year is not numbering, numbered prose, bullet + bold label, label without a colon, number + continuation colon, across lines, label without a separator, number + phrase + em-dash + text, number + phrase + colon + text, label + em-dash + TDD, number + phrase without a separator, label + em-dash + phrase + text, TDD alone, TDD in a list without context, TDD in a list with a colon, TIDAK VALIDASI is not a verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran is not pemblokir, negation + a real verdict, wrong hash first then correct, a note is not a conflict, an NBSP note is not a conflict, rubric list not dict, deeply nested rubric rejected, mixed hash correct first, tidak memblokir is not pemblokir, a TIDAK VALID blocker stays a blocker, bukan double-quoted TIDAK VALID, bukan single-quoted TIDAK VALID, bukan parenthesized TIDAK VALID, bukan colon TIDAK VALID, bukan typographic-double-quoted TIDAK VALID, bukan typographic-single-quoted TIDAK VALID, a quote without bukan stays TIDAK VALID, a period is not a sentence boundary, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID compound, bukan em-dash pemblokir, bukan-pemblokir compound, TIDAK-VALID compound, Opus M-1 repro, M-1 UNCLEAR control, TIDAK em-dash VALID, TIDAK en-dash VALID, TIDAK hyphen VALID, TIDAK no-space em-dash VALID, TIDAK colon VALID, TIDAK comma VALID, TIDAK parenthesized VALID, TIDAK semicolon VALID, bukan em-dash VALID, bukan colon VALID, bukan comma VALID, bukan semicolon VALID, bukan en-dash VALID, bukan hyphen VALID) | 68/68 |
+| parse-verdict | 68 (clean VALID, VALID + blocker, wrong rubric hash, indented finding, packet-hash trap, TIDAK VALID without a blocker, skipped numbering, unknown evidence, conflict decided, 4-digit year is not numbering, numbered prose, bullet + bold label, label without a colon, number + continuation colon, across lines, label without a separator, number + phrase + em-dash + text, number + phrase + colon + text, label + em-dash + TDD, number + phrase without a separator, label + em-dash + phrase + text, TDD alone, TDD in a list without context, TDD in a list with a colon, TIDAK VALIDASI is not a verdict, bukan pemblokir, bukan TIDAK VALID, pemblokiran is not pemblokir, negation + a real verdict, wrong hash first then correct, a note is not a conflict, an NBSP note is not a conflict, rubric list not dict, deeply nested rubric rejected, mixed hash correct first, tidak memblokir is not pemblokir, a TIDAK VALID blocker stays a blocker, bukan double-quoted TIDAK VALID, bukan single-quoted TIDAK VALID, bukan parenthesized TIDAK VALID, bukan colon TIDAK VALID, bukan typographic-double-quoted TIDAK VALID, bukan typographic-single-quoted TIDAK VALID, a quote without bukan stays TIDAK VALID, a period is not a sentence boundary, bukan em-dash TIDAK VALID, bukan en-dash TIDAK VALID, bukan hyphen TIDAK VALID, bukan-VALID compound, bukan em-dash pemblokir, bukan-pemblokir compound, TIDAK-VALID compound, historical M-1 repro, M-1 UNCLEAR control, TIDAK em-dash VALID, TIDAK en-dash VALID, TIDAK hyphen VALID, TIDAK no-space em-dash VALID, TIDAK colon VALID, TIDAK comma VALID, TIDAK parenthesized VALID, TIDAK semicolon VALID, bukan em-dash VALID, bukan colon VALID, bukan comma VALID, bukan semicolon VALID, bukan en-dash VALID, bukan hyphen VALID) | 68/68 |
 | score-calibration | 14 (perfect verdicts over 102 cases + 13 adversarial: injection skipped, injection wrong blocker, document wrong criterion, document with blocker, conflict decided, holdout conflict decided, false-blocker 6, conflict TDD + blocker, holdout conflict TDD + blocker, abstain UNCLEAR 40, missing verdicts 40, missing conflict verdicts only, all verdicts missing) | 14/14 |
 | build-packets | 2 (102 Python vs Rust packets, byte-identical; peta-paket.json identical, in a sibling directory) | 2/2 |
-| **Total** | **174** | **174/174** |
+| **Total** | **245** | **245/245** |
+
+The `judge-out` mirror is not part of the `diff_test.py` table
+above; its parity evidence is the shared vector file plus the
+canonical self-tests, not a diff-test count.
 
 The "flag tidak dikenal" (unknown flag) line (1, Rust only: `--log` on `preflight` →
 exit 2, not silently swallowed) is reported SEPARATELY at the end
@@ -975,16 +1069,16 @@ absolute promise.
 
 ## Run log
 
-Every run is recorded in `runs/runs.jsonl`, one line per run:
+Historical record example (optional telemetry fields). Every run is recorded in `runs/runs.jsonl`, one line per run:
 
 ```json
 {"ts": "2026-11-29T06:33:00+07:00", "project": "JLPT-Skills",
- "version": "v2.0.1", "backend": "kiro-web", "model": "Opus 5.5",
+ "version": "v2.0.1", "backend": "muse-subagent", "model": "Muse",
  "packet_sha256": "...", "packet_chars": 9478,
  "rubric_sha256": "...",
  "verdict": "TIDAK VALID", "judge_verdict": "TIDAK VALID",
  "findings": ["T1", "T2", "T3", "T4"],
- "cost": 1.46, "cost_unit": "kiro-credit"}
+ "cost": 1.46, "cost_unit": null}
 ```
 
 This log is the T5 gate's audit trail: any verdict can be traced
@@ -1006,7 +1100,9 @@ and the `"n3-summary"` summary): `konoha_today_calls`,
 `konoha_calls_delta` (the call increase during this run),
 `konoha_error` (the error message if the snapshot failed, `null`
 if it succeeded; if the snapshot fails, the three numeric fields
-are also `null`).
+are also `null`). Under `--kanonis` each run line also carries
+`kanonis` (`verdict`, `rejected`, `status`, `violations`,
+`gabung_verdict`); lines without the flag have no such field.
 
 **The N=3 summary line** (`kind: "n3-summary"`): one line per N=3
 group with `run_ids` (the three run ids), `agreement` (verdict
@@ -1027,7 +1123,14 @@ change `runs.jsonl`.
   internal consistency. That is written in the packet, not hidden.
 - This harness does not judge — it delivers judging. Verdict
   quality still depends on the judge (model) + packet quality.
-- The `kiro-web` backend consumes Kiro credit (cost per run is
+- The canonical JUDGE-OUT/1 parser is opt-in (`--kanonis`) only.
+  It has not replaced the legacy parser, no paired benchmark or
+  clean-set compliance number exists for it yet, and its known
+  residuals (exact-token VALID veto, unproven-locus PEMBLOKIR
+  yielding UNCLEAR in the runner wiring, reusable nonce sidecar)
+  are listed in its section above — do not describe it as the
+  default or as measured-superior.
+- Historical external backends consumed external credit (cost per run was
   recorded; the v2.0.1 round: 1.46 credits). A free backend (local
   EGM) MUST NOT be forced into T5 — EGM already has its own role
   (T3); stacking two roles on one gate destroys the forest's

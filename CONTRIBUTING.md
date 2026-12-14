@@ -27,9 +27,14 @@ Run the self-tests (Python 3.10+, standard library only, no network):
 python3 scripts/ci_local.py
 ```
 
-That is the full battery — every script self-test, calibration
-case validation, and help smoke checks — and it is the same
-command hosted CI runs on Python 3.10 and 3.12 (see `CI.md`). It must exit 0. Do not run
+That is the full battery — the skeleton-table drift check
+(`gen_skeleton_table.py --check`; skipped with a loud notice
+under a Python whose Unicode differs from the 15.0.0 pin, with
+the hosted `rust-parity` job as the binding gate — see `CI.md`),
+every script self-test, calibration case validation, and help
+smoke checks — and it is the same
+command hosted CI runs on Python 3.10 and 3.12, alongside a
+`rust-parity` differential job (see `CI.md`). It must exit 0. Do not run
 it under `python3 -O`. Expect a few minutes in total; the
 calibration self-test inside it is silent until it finishes —
 that is normal, not a hang. `python3 scripts/ci_local.py --quick`

@@ -10,8 +10,9 @@ yang kini diimplementasikan.
 
 Bukti (introspeksi 29 Nov 2026):
 
-- Agen bisa mengklaim "sudah pakai Konoha" tanpa bukti — tidak ada
-  yang memeriksa apakah Konoha benar-benar dipakai.
+- Agen bisa mengklaim "sudah pakai Konoha" (akselerator pencarian
+  opsional, bila terkonfigurasi) tanpa bukti — tidak ada yang
+  memeriksa apakah Konoha benar-benar dipakai.
 - Agen bisa mengklaim "sudah verifikasi penuh" tanpa bukti — tidak ada
   yang memeriksa apakah verifikasi benar-benar penuh.
 - Agen bisa mengklaim "sudah baca berkas" tanpa bukti — tidak ada
@@ -21,7 +22,7 @@ Bukti (introspeksi 29 Nov 2026):
 
 | Kode | Cek | Kelas |
 |------|-----|-------|
-| D-KONOHA | Konoha dipakai (panggilan tercatat) | ringan |
+| D-KONOHA | Konoha terkonfigurasi dipakai (panggilan tercatat); tidak terkonfigurasi = dilewati, bukan pelanggaran | ringan |
 | D-TREE | tree SHA di log cocok dengan tree yang dinilai | keras |
 | D-IDEM | jalankan perintah 2x atas salinan segar, hasil sama | keras |
 | D-SUBAGENT | subagent yang dijanjikan benar-benar selesai | ringan (keras bila run target juga berakhir) |
@@ -41,7 +42,9 @@ suatu cek → `dilewati`, bukan pelanggaran.
 - D-KONOHA bentuk lemah: `today_calls=0` di hari dengan ≥1 run
   harness. Bentuk kuat: `--search-events N`>0 dan today_calls=0.
   Snapshot Konoha hanya diambil bila ada data pembanding, kalau
-  tidak cek dilewati.
+  tidak cek dilewati. Konoha opsional dan bukan bagian clone:
+  lingkungan tanpa Konoha terkonfigurasi melewati cek ini, bukan
+  melanggarnya.
 - D-TREE: TREE_SHA di `--battery-log` vs `--tree-sha`.
 - D-IDEM: jalankan `--idem-cmd` 2x atas salinan segar `--idem-dir`,
   run ke-2 harus diff kosong.

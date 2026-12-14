@@ -784,6 +784,8 @@ def run_drills(key=DRILL_KEY):
         return {"replay": "BLOCK", "masa_depan": "BLOCK",
                 "tepi_umur": "PASS"}
 
+    # elapsed wall-clock SENGAJA: timeout worker anak; CPU induk
+    # tidak bergerak saat menunggu, process_time menyembunyikan hang.
     def d_worker_timeout():
         start = time.monotonic()
         res = run_worker(

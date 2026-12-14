@@ -86,6 +86,128 @@ pub fn py_lower(s: &str) -> String {
     s.chars().flat_map(|c| c.to_lowercase()).collect()
 }
 
+/// Lane N5f: surrogate lone (U+D800..U+DFFF) tidak bisa disimpan di
+/// `String` Rust, padahal `json.loads` Python menerimanya dan
+/// `build_packet.py` menolaknya di situs path dengan frasa khusus
+/// ("path memuat surrogate lone" / bentuk path / rubrik). Parser JSON
+/// khusus spec build-packet (json::parse_build_packet_spec) mengodekan
+/// surrogate lone sebagai sentinel U+10FFFE + 3 digit hex offset
+/// (cp - 0xD800, 000..7ff); U+10FFFE asli di spec digandakan parser
+/// dan tetap ganda selama build (dilipat jadi satu hanya saat
+/// akses filesystem + keluaran paket).
+/// Lane N5h (blocker EGM N5g): invarian itu berlaku untuk SEMUA teks
+/// yang masuk paket, bukan hanya spec — teks bukan-spec (isi berkas
+/// section/battery_file, nama berkas rubrik) digandakan sentinel
+/// aslinya saat masuk (encode_genuine_sentinel), supaya pola asli
+/// U+10FFFE+"000" di berkas tidak salah ditafsir surrogate dan
+/// U+10FFFE ganda tidak dilipat hilang di keluaran. Operasi yang
+/// menghitung/membelah karakter Python (truncate_evidence, str_list
+/// per karakter) wajib bekerja per unit logis (encoded_units):
+/// pasangan sentinel asli = 1 karakter, surrogate terkode = 1.
+/// Subcommand lain tetap memakai parser ketat (surrogate ditolak di
+/// parse, seperti safe_io Python).
+pub const SURROGATE_SENTINEL: char = '\u{10fffe}';
+
+pub fn encode_lone_surrogate(cp: u32) -> String {
+    format!("{}{:03x}", SURROGATE_SENTINEL, cp - 0xd800)
+}
+
+/// Surrogate lone terkode di posisi char `i`, bila ada.
+pub fn lone_surrogate_at(chars: &[char], i: usize) -> Option<u32> {
+    if chars.get(i) != Some(&SURROGATE_SENTINEL) {
+        return None;
+    }
+    let hex: String = chars.get(i + 1..i + 4)?.iter().collect();
+    if hex.len() != 3 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let offset = u32::from_str_radix(&hex, 16).ok()?;
+    if offset <= 0x7ff {
+        Some(0xd800 + offset)
+    } else {
+        None
+    }
+}
+
+pub fn contains_lone_surrogate(s: &str) -> bool {
+    // Sentinel asli terkode ganda dilewati: pola sesudahnya (mis.
+    // U+10FFFE asli + "000") bukan surrogate.
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == SURROGATE_SENTINEL
+            && chars.get(i + 1) == Some(&SURROGATE_SENTINEL)
+        {
+            i += 2;
+        } else if lone_surrogate_at(&chars, i).is_some() {
+            return true;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Gandakan sentinel asli pada teks mentah bukan-spec (isi berkas,
+/// nama rubrik dari filesystem) ke bentuk terkode yang sama dengan
+/// hasil parser spec. Kebalikan persis decode_genuine_sentinel pada
+/// teks terkode: decode(encode(s)) == s untuk semua s.
+pub fn encode_genuine_sentinel(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        out.push(c);
+        if c == SURROGATE_SENTINEL {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Pecah teks terkode jadi unit karakter logis Python: pasangan
+/// sentinel asli (U+10FFFE ganda) = 1 unit, surrogate terkode
+/// (sentinel + 3 hex) = 1 unit, karakter lain = 1 unit. Dipakai
+/// operasi yang menghitung/membelah karakter seperti Python
+/// (len()/[:600] truncate_evidence, list(str) str_list) — menghitung
+/// char Rust mentah membelah pengodean dan mengubah validitas/isi
+/// paket (blocker EGM N5g).
+pub fn encoded_units(s: &str) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == SURROGATE_SENTINEL
+            && chars.get(i + 1) == Some(&SURROGATE_SENTINEL)
+        {
+            out.push(chars[i..i + 2].iter().collect());
+            i += 2;
+        } else if lone_surrogate_at(&chars, i).is_some() {
+            out.push(chars[i..i + 4].iter().collect());
+            i += 4;
+        } else {
+            out.push(chars[i].to_string());
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Lipat sentinel asli yang digandakan parser spec jadi satu.
+pub fn decode_genuine_sentinel(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == SURROGATE_SENTINEL && chars.get(i + 1) == Some(&SURROGATE_SENTINEL) {
+            out.push(SURROGATE_SENTINEL);
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// `repr(str)` Python. Dipakai untuk pesan galat dan repr tuple/dict.
 pub fn py_repr_str(s: &str) -> String {
     let has_single = s.contains('\'');
@@ -97,7 +219,29 @@ pub fn py_repr_str(s: &str) -> String {
     };
     let mut out = String::with_capacity(s.len() + 2);
     out.push(quote);
-    for c in s.chars() {
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        // Lane N5f: surrogate lone terkode dirender seperti repr
+        // Python ('\ud800'); sentinel asli (tunggal sesudah pelipatan
+        // spec, atau ganda dari teks lain) dirender '\U0010fffe'
+        // seperti repr Python untuk noncharacter itu.
+        if let Some(cp) = lone_surrogate_at(&chars, i) {
+            out.push_str(&format!("\\u{:04x}", cp));
+            i += 4;
+            continue;
+        }
+        if chars[i] == SURROGATE_SENTINEL {
+            out.push_str("\\U0010fffe");
+            i += if chars.get(i + 1) == Some(&SURROGATE_SENTINEL) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        let c = chars[i];
+        i += 1;
         match c {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
