@@ -1,8 +1,205 @@
 # muse-harness
 
-A judge harness for AI agents: a mechanical, auditable way to have one
-model validate another agent's work — with the verdict derived from
-findings, not from the judge's word.
+A judge harness for AI agents: a mechanical way to have one model
+validate another agent's work — with the verdict derived
+mechanically from the findings the parser can read, rather than
+taken from the judge's word alone. Each runner run record carries
+the packet and rubric hashes, the IDs of the findings the parser
+read, and severity counts — not each finding's title, criterion,
+evidence, or quote; the parser CLI fills each hash in only when
+the operator supplies that file. A finding the parser could not
+read leaves no structured trace at all.
+
+## Status: advisory
+
+**Status: advisory — not a production merge gate.** The default
+parser (`scripts/parse_verdict.py`) reads an LLM judge's output in
+one specific format, and that format is stricter than the
+`SKILL.md` verdict contract states. The contract asks for numbered
+findings (`T1`, `T2`, …) with a level; the line-initial rule, the
+uppercase `T`, and the exact separator live in the code (uppercase
+`T` plus digits at the start of a line, after optional whitespace,
+then one separator from `—–-.:`). A judge can follow the contract
+as written and still write a finding the parser never reads. It
+derives the verdict mechanically from the findings it can read. That format is not the only one in this
+tree. The JSON schema in `references/judge-prompt-template.md`
+(`"id": "T-01"`, no verdict word) and the JSON slim tier do not
+match the default finding regex at all, so their findings are not
+read by that parser; they are prompt designs, not input to it.
+
+It does not detect findings the judge failed to report. On the
+current default path it can also miss a blocking finding the judge
+did report. A final VALID means the blocker list at the final
+decision was empty and no UNCLEAR cap or other UNCLEAR outcome
+applied — the runner has several
+caps, such as skipped preflight, a reused packet, a rejected rubric hash, an undecidable conflict, or a
+failed diff pin — and it says nothing more about safety. That is
+weaker than "the parser read nothing blocking", because a
+blocker it did read can leave before the decision. At N=3, a
+blocker cluster supported by just one run is dropped mechanically when its
+reference is fictitious, without targeted verification. A
+correctly bound targeted-verification answer can remove one too:
+DITOLAK drops a non-critical cluster and drops a critical cluster
+only when the answer points to counter-evidence in the packet,
+AMBIGU drops a non-critical cluster in routine mode, and
+DIKONFIRMASI with the severity lowered to MINOR or DOKUMEN no
+longer counts the finding as a blocker. If every one-run cluster
+leaves by one of those routes, the case can still end VALID. A
+careless judge who mistypes one evidence ID on a real blocker is
+enough for the first route: in our probe, `T1 — [K-DATA-01]
+[EV-99] Pemblokir. data hilang.` against a packet carrying only
+EV-01 was read as a blocker and its run was TIDAK VALID, yet the
+N=3 result was VALID because the cluster was dropped as a
+fictitious reference; the agreement still recorded VALID 2 /
+TIDAK VALID 1, so a trace remains even though the verdict passed.
+The T5 bullet below gives the conditions cluster by cluster. In a
+single parser run the stronger sentence does hold — one readable
+blocker makes that run TIDAK VALID. An empty readable-blocker list
+does not by itself give VALID either: a judge who writes the
+recognised phrase TIDAK VALID (unnegated, with a space or tab
+between the words) with no readable blocker, and a response with
+neither a recognised verdict word nor any finding, both end
+UNCLEAR. A response can still contain a blocker in plain language
+and come back VALID, under the conditions below.
+
+The limits that matter before you rely on a verdict:
+
+- **Blockers written outside the line format can pass silently,
+  when something else carries the response to VALID. Markdown is
+  the largest family, but it is not the only one.** An internal
+  brutal verdict test dated 2026-12-19 (report `TESTING-BRUTAL-4c9d010.md`, not
+  distributed in this clone) ran 63 verdict cases: 46 hostile,
+  15 ambiguous, and 2 controls, plus environment, load, and parity
+  probes. Six hostile out-of-format cases each produced VALID with empty
+  findings and empty warnings. Six is a count of reproduced
+  spellings in that mixed attack set, not a failure rate, and a
+  clone reader cannot re-derive the set from the tree. The exact
+  spellings were `- T1 — Pemblokir: x`, `1. T1 — Pemblokir: x`,
+  `**T1 — Pemblokir: x**`, `### T1 — Pemblokir: x`,
+  `T1) Pemblokir: x`, and lowercase `t1 — pemblokir: x`. Four of
+  those are markdown — a bullet, a numbered list, a bold whole
+  line, and a heading — while `T1)` is ordinary punctuation and
+  lowercase `t1` is not markdown at all. Each case also carried an
+  unnegated VALID word (lowercase `valid` in the last one), and
+  that word is what made the pass silent in those six. The bullet
+  line alone gives UNCLEAR with a warning, and the bullet line
+  beside a TIDAK VALID the parser recognises gives UNCLEAR with a
+  contradiction warning. Recognition is narrow, though: the phrase
+  must be unnegated, with a space or tab between the words. Passing
+  needs no TIDAK VALID the parser recognises in that sense, plus
+  either a VALID it recognises as the judge's word or another
+  readable non-blocking finding; whether it is also silent then
+  depends on the ordinary warning checks, such as finding
+  numbering and known evidence IDs. A rejection written any other
+  way does not count as a rejection. In our probes, a readable
+  minor beside a bullet blocker and `TIDAK — VALID` came back
+  VALID with one minor and no warnings — the em-dash form is
+  excluded as approval, but the minor alone carries the response
+  through the parser's last branch — and a bullet blocker followed
+  by `TIDAK` and `VALID` on separate lines came back VALID with
+  empty findings and empty warnings, because the parser read the
+  VALID on its own line as the judge's verdict. Plain language
+  does no better: adding "Saya menolak hasil ini dan ini tidak
+  boleh dirilis." to a minor-plus-bullet response left it VALID
+  with no warnings. The finding route also needs no verdict word
+  at all, which matters because the contract tells the judge not
+  to fill one in. A coherent judge who obeys that contract rejects
+  through the blocker itself, not through the phrase TIDAK VALID,
+  and that judge passes silently here: a readable `T1 — Minor.
+  [EV-01] typo di README.` beside `- T2 — PEMBLOKIR [EV-01] data
+  hilang permanen.` comes back VALID with one minor finding and no
+  warnings, provided the packet carries EV-01. Exact spelling
+  decides readability, not the category name: `T1 — **PEMBLOKIR** data hilang.` and
+  `T1. PEMBLOKIR data hilang.` are both read as blockers, because
+  bold only breaks the match when it wraps the ID or the whole
+  line, and a dot is a valid separator while `)` and a numbered
+  list prefix are not. The danger is still the failure mode: when
+  the conditions hold, it is silent, it points in the passing
+  direction, and LLM judges naturally write markdown and
+  em-dashes.
+- **A readable line with an unknown severity can derive VALID.**
+  The parser's last branch does not check severity at all, so any
+  readable non-blocker finding derives VALID when there is no
+  recognised verdict word. `T1 — CRITICAL: [EV-01] data hilang permanen, jangan
+  rilis.` matches the line regex exactly, its severity reads as
+  unknown (`tidak-diketahui`), and the parser returns VALID with
+  no warnings. The N=1 runner adds no unknown-severity cap of its
+  own. The N=3 aggregator contract does reject a VALID run that
+  carries an unknown-severity finding and ends that case UNCLEAR,
+  so this path is a default and single-run path, not an N=3 one.
+- **Evidence and quote checks warn; they are not a gate.** When the
+  operator supplies the packet, a readable finding with no evidence
+  IDs, an unknown EV ID, or a quote that is not verbatim in the
+  packet each add a warning. The verdict is already derived before
+  that block runs, and nothing in the parser lowers it
+  afterwards: a minor finding citing EV-99 against a packet
+  that carries only EV-01, with a wholly invented quote, stayed VALID with two warnings in
+  our probe. Coverage is narrow too. The parser captures only the
+  first `kutipan: "..."` on each readable finding line, so a quote
+  in prose, a second quote, a multi-line quote, and a quote on an
+  unreadable out-of-format line are never checked. The check also runs
+  against the packet, so it is not proof that a quoted line exists
+  in the diff. The runner adds one real exception. At N=1, a
+  near-miss quote (close to a packet line, classified
+  KORUPSI_TEMPELAN) triggers a mechanical challenge and a wait,
+  while a wholly invented quote (RUJUKAN_FIKTIF) only lands in the
+  integrity log — the more invented the quote, the lighter the
+  single-run consequence. At N=3, a fictitious reference can drop
+  a blocker cluster supported by just one run, which removes a
+  finding rather than holding back VALID.
+- **Diff locus proof is an overlap test, not proof that the cited
+  line changed.** Only the experimental `--kanonis` mode derives
+  gate ranges from a diff itself, and only when the operator also
+  supplies `--kanonis-diff`; without it there is no gate data.
+  Those ranges come from changed-line identities alone, which is
+  the strong part. The test itself is weaker: a locus counts as
+  proven when the file is in the diff, the span's end minus its
+  start is at most 5000, and the span overlaps one changed range.
+  Overlap is not containment. Against a diff that changes only
+  `a.py` line 100, our probe found a span covering lines 1-5001
+  proven, and a span covering the context line 99 together with
+  line 100 proven, while line 99 alone stayed unproven and capped
+  the verdict at UNCLEAR. So a wide span that touches one changed
+  line passes, and a context-line root cause ends UNCLEAR only
+  when its span touches no changed line. Two other tools sound
+  similar and do less: `scripts/locus_index.py` checks JSON
+  finding loci against a manifest and files on disk, with human
+  triage, and the `idlist_guard.py --data-gate` CLI applies the
+  same overlap adapter to ranges the operator declared. Neither
+  derives ranges from a diff.
+- **The strict contract is experimental.** `--kanonis` is opt-in,
+  it is not the default, and it is not a cutover. Judge compliance
+  with that strict canonical contract has not been measured on real
+  judges in a clean set, so the false-UNCLEAR rate for judges
+  actually asked to use the contract is unknown. That is not the
+  same as having no signal: the chart below replays 865 historical
+  pre-template texts, where VALID falls from 574 to 1, UNCLEAR
+  reaches 811, and all 13 valid controls fall to UNCLEAR. Those
+  judges were never asked for this contract, so the replay shows a
+  real format cost, not a compliance rate. Its escape and
+  false-blocker rates are unmeasured too.
+- **The reliance boundary is narrow.** This is a statement about
+  what you may rely on, not a description of the tooling: the tree
+  does carry adversarial machinery, including an injection scan,
+  the anti-spoof locus index, HMAC gates, nonces, and a diff pin,
+  with measured injection rows further down. None of that makes
+  the harness something to rely on against hostile inputs, general
+  concurrent modification of its inputs during a run, or multi-user
+  use. The boundary is one operator and a judge that is careless
+  rather than hostile; the narrow nonce and diff-pin lock in the
+  experimental mode locks only the sidecar read-modify-write, while
+  the packet, spec, verdict, and log stay unlocked. Some scripts
+  also execute commands declared in spec files, as `SECURITY.md`
+  explains, so a spec file deserves the trust you would give a
+  Makefile.
+- **Linux is what was tested.** Hosted CI runs on Ubuntu. Windows
+  and macOS are not runtime-tested — the code has an `msvcrt` lock
+  fallback, so "untested" is the accurate claim, not "unsupported"
+  — and some self-tests assume Unix.
+
+Use the verdict as one piece of evidence with a human still
+responsible for the decision. The evidence table and non-claims
+further down give the denominators and the rest of the open paths.
 
 ## What it is
 
@@ -14,7 +211,26 @@ Five layers, each with a different kind of evidence:
   runs its own adversarial checks. Verdict: LOLOS or TIDAK LOLOS.
 - **T4 Self-audit** — a security scan (CRITICAL / HIGH / MEDIUM).
 - **T5 Judge** — a standalone Muse subagent validates a mechanical evidence packet.
-  Verdict: VALID or TIDAK VALID. One blocker vetoes the line.
+  Verdict: VALID, TIDAK VALID, or UNCLEAR. In a single parser run,
+  one blocker the parser can read makes the verdict TIDAK VALID.
+  The full runner can end otherwise. At N=3, a blocker cluster
+  supported by just one run is dropped mechanically when its
+  reference is fictitious. A correctly bound targeted-verification
+  answer can remove one too, but the table is not a blanket drop:
+  DITOLAK drops a non-critical cluster and drops a critical cluster
+  only when the answer points to counter-evidence in the packet —
+  a critical DITOLAK without counter-evidence ends UNCLEAR, not
+  dropped — AMBIGU drops a non-critical cluster in routine mode
+  (UNCLEAR in release mode, and UNCLEAR for the critical class in
+  either mode), and DIKONFIRMASI with the severity lowered to MINOR
+  or DOKUMEN no longer counts the finding as a blocker. If every
+  one-run cluster leaves by one of those routes and no UNCLEAR
+  outcome applies, the case can still end VALID even though the
+  parser read a blocker in one run. At N=1, a blocker retracted
+  under mechanical challenge caps the result at UNCLEAR on its own
+  rather than TIDAK VALID; the cap only lowers a VALID, so another
+  blocker still standing keeps the result TIDAK VALID. And
+  `--kanonis` caps a blocker whose locus is unproven at UNCLEAR.
 
 
 ```doc-lint
@@ -87,15 +303,32 @@ prefixed. Do not run the self-tests under `python3 -O`.
    quality signals; no sender narrative.
 2. **Deterministic preflight** (`scripts/preflight.py`) — test arithmetic,
    hash match, totals not down, skip not up, change-to-test map,
-   injection-pattern scan. Any failure is an automatic TIDAK VALID;
-   the judge is never called.
+   injection-pattern scan. A check that actually fails is an
+   automatic TIDAK VALID and the judge is never called. That is
+   narrower than it sounds: a weak injection pattern produces a
+   warning and still passes, and several checks whose data is
+   missing are skipped rather than failed, so the overall result
+   can pass with checks unrun, and
+   `--mode routine --skip-preflight` skips preflight outright, with VALID capped at UNCLEAR.
 3. **Verdict derived by the harness, not the judge**
-   (`scripts/parse_verdict.py`). The judge writes findings; the harness
-   derives VALID iff zero blockers in canonical format in the
-   intended derivation.
-   Judge verdict words are recorded and ignored when they disagree.
-   Known limit: the parser is not yet fully fail-closed — unknown
-   or foreign severity spellings, duplicate finding IDs
+   (`scripts/parse_verdict.py`). The judge writes findings, and the
+   parser decides in this order: a blocker it can read makes the
+   verdict TIDAK VALID, even when the judge wrote VALID; otherwise a
+   TIDAK VALID the parser recognises (unnegated, with a space or tab
+   between the words) becomes UNCLEAR for a human to check;
+   otherwise a VALID it recognises as the judge's word gives VALID;
+   otherwise no findings at all gives UNCLEAR; and anything left —
+   readable findings, none of them blockers, no recognised verdict
+   word — gives VALID. The `TIDAK — VALID` and plain-language
+   rejections probed in Status reach that last branch whenever a
+   readable non-blocking finding is present. That last branch does
+   not check severity, so it covers unknown severities such as
+   `T1 — CRITICAL: [EV-01] data hilang permanen.` just as it covers a minor
+   typo, and the parser warns about neither (see Status; the N=3
+   aggregator does reject the unknown-severity case).
+   Known limit: the parser is not yet fully fail-closed —
+   out-of-format blockers, mostly markdown (see Status above),
+   unknown or foreign severity spellings, duplicate finding IDs
    (minor-then-blocker), truncated findings, and homoglyph /
    zero-width / NBSP variants have produced VALID without warning
    on main; see Known limits and the evidence table.
@@ -117,6 +350,11 @@ prefixed. Do not run the self-tests under `python3 -O`.
    conflict abstention, an ordered criteria-classification tree, and
    severity rules, each added only after a measured failure. A slim
    tier for routine packets lives in `references/judge-slim-tier.md`.
+   Both ask for JSON, so output that fully complies with either one
+   does not match the default parser's finding regex and is not read
+   as findings by it; the default parser's input is its own line
+   format described in Status, which is stricter than the
+   `SKILL.md` contract states.
 8. **Attribution scorer** (`scripts/attribution_score.py`,
    `references/attribution-score.md`) — scores *which* defect the judge
    pointed at (file, span IoU, criterion labels), not just the verdict:
@@ -130,9 +368,14 @@ prefixed. Do not run the self-tests under `python3 -O`.
    `references/judge-out-v1.ebnf` with shared test vectors, and a Rust
    mirror (`judge-harness judge-out`). It runs in conjunction with the
    legacy parser: VALID requires both parsers to derive VALID; a
-   well-formed canonical TIDAK VALID wins, except that an
-   unproven-locus canonical PEMBLOKIR yields UNCLEAR in the runner
-   wiring (which passes no diff file or hunk ranges); a canonical
+   well-formed canonical TIDAK VALID wins, except that a canonical
+   PEMBLOKIR whose locus is unproven yields UNCLEAR. The runner
+   does pass diff gate data when the operator supplies
+   `--kanonis-diff`: it derives changed-line ranges from that diff,
+   pins the diff hash in the nonce sidecar, and applies the overlap
+   test described in Status, while a failed pin forces UNCLEAR.
+   Without `--kanonis-diff` there is no gate data, so no canonical
+   locus is proven. A canonical
    rejection after the retry is spent does not erase a legacy
    TIDAK VALID from a blocker finding (blocker-wins); anything else
    is UNCLEAR, with exactly one deterministic format retry. Nonces
@@ -144,7 +387,9 @@ prefixed. Do not run the self-tests under `python3 -O`.
    non-claims).
 10. **Operational gates** — HMAC-signed review gate with signed
    break-glass (`scripts/review_gate.py`), anti-spoof locus index with
-   human triage (`scripts/locus_index.py`), and canary-shadow sampling
+   human triage (`scripts/locus_index.py` — it checks JSON loci
+   against a manifest and files on disk, which is not the diff gate
+   above), and canary-shadow sampling
    with IPW estimates and a stopping rule (`scripts/canary_shadow.py`).
 
 `SKILL.md` is the full operating manual (English edition;
@@ -396,13 +641,16 @@ attribution, at small sample sizes. Those comparisons used style
 adaptations, not official frameworks.
 
 Known limits: **not fully fail-closed on main** — reproduced
-false-VALID paths (unknown/foreign severity, duplicate finding ID
+false-VALID paths (out-of-format blockers on the default path,
+mostly markdown, plus rejections the parser does not recognise,
+unknown/foreign severity, duplicate finding ID
 minor-then-blocker, truncated finding, homoglyph/zero-width/NBSP
 variants), duplicate-JSON-key false success, FIFO/device hangs,
 symlink/hardlink output overwrite, spec path traversal, unbounded
 worker-output buffering before its cap, and upstream time-budget
-overrun still PASS; do not treat VALID as proof of absence of a
-blocker in malformed judge output. One judge model
+overrun still PASS; do not treat VALID as proof that the judge
+reported nothing blocking — one may have been unreadable, or readable in one
+N=3 run and dropped or lowered before the final decision. One judge model
 (same-model bias is an untestable upper bound from inside);
 criteria attribution lags verdict accuracy; real large-bundle and
 real-PR evidence is limited and partly unpublished, including a
@@ -462,7 +710,7 @@ text alone.
 | Enum regex guard rejects many invented criterion IDs (probe-scoped) | `paralel-enum-guard/HASIL.md` | candidate, not merged | 27-case mechanical probe: old parser 5/27, canvas 27/27 | Must ship paired with the ID-list suffix: without it the guard rejected 18/36 verdicts per live/compact arm in regression (family-only/invented IDs), which would mass-downgrade VALID to UNCLEAR; residuals remain (non-exhaustive list): bare `[KXXX]`/`DATA999`, `[T1]` labels, uppercase JSON fences pass, false positives on `K-S`/`K-NEAREST`/`k-medoids`; EGM blind TIDAK LOLOS after 6 rounds; structural JSON enum still candidate |
 | Appeal metric is P(overturn\|appeal), 2.70%–85.45% across near-equal-quality scenarios A/B/C/F | `paralel-appeal-bias/HASIL.md` | open on main (live schema); v2 is a proposed design, not implemented in the cited report | Simulation n=200,000 per scenario, 6 scenarios; quoted range over near-equal-quality A/B/C/F | Simulation, not field data; live flag >5% can read 2.70% at FP 7.97% (unflagged) and 55.85% at FP 7.98% (flagged) in source scenarios; v2 schema proposed, not implemented in cited report; live schema also has privacy residuals (n=1 cells published, confidence×span fingerprint, unsalted hash over guessable IDs) |
 | Parser/chaos not fully fail-closed: false VALID, false success (duplicate JSON key), FIFO/device hang, symlink/hardlink output overwrite, spec path traversal (`../secret.txt` read into packet), unbounded worker output buffering before cap, and upstream time-budget overrun still PASS paths exist (class list from source reports, not exhaustive) | `paralel-chaos-sla/HASIL.md`, `paralel-fuzz-parser/HASIL.md` | open on main | Chaos probe 20/30 pass; fuzz 90 structured + 6,000 mutations | Do not claim fail-closed; fix directions in source reports are recommendations, not a merged fix |
-| Canonical JUDGE-OUT/1 conjunction parser (`--kanonis`) | `lane-a-kanonis-merge/HASIL.md` (internal report, not in clone) | candidate, opt-in in this tree; not the default, not a cutover | 47 canonical self-test cases and 22 shared vectors in clone; parity and adversarial probes reported in the source report | No paired benchmark against the legacy parser and no clean-set compliance number yet, so escape and false-blocker rates for this mode are unmeasured; residuals: exact-token VALID veto outside the block, canonical PEMBLOKIR locus proof needs the operator `--kanonis-diff` gate (changed lines only; context-line root causes end UNCLEAR; the diff sha256 is pinned in the nonce sidecar, a swapped/missing/unpinned diff forces UNCLEAR, and a pin added concurrently after the verdict snapshot fails the in-lock retry/final claim (waits, nonce and retry budget unconsumed)), deleting the nonce sidecar resets the attempt budget and pin (old verdict still cannot score VALID) |
+| Canonical JUDGE-OUT/1 conjunction parser (`--kanonis`) | `lane-a-kanonis-merge/HASIL.md` (internal report, not in clone) | candidate, opt-in in this tree; not the default, not a cutover | 47 canonical self-test cases and 22 shared vectors in clone; parity and adversarial probes reported in the source report | No paired benchmark against the legacy parser and no clean-set compliance number yet, so escape and false-blocker rates for this mode are unmeasured; residuals: exact-token VALID veto outside the block, canonical PEMBLOKIR locus proof needs the operator `--kanonis-diff` gate (gate ranges from changed lines only, but the test is overlap rather than containment, so a wide span touching one changed line is proven and a context-line root cause ends UNCLEAR only when its span touches no changed line; the diff sha256 is pinned in the nonce sidecar, a swapped/missing/unpinned diff forces UNCLEAR, and a pin added concurrently after the verdict snapshot fails the in-lock retry/final claim (waits, nonce and retry budget unconsumed)), deleting the nonce sidecar resets the attempt budget and pin (old verdict still cannot score VALID) |
 | Replication package design + tooling merged (`replication/`, `pyproject.toml`) | `paralel-replikasi/HASIL.md`; `replication/README.md` in clone | live-in-README (tooling); raw records unpublished | EGM blind LOLOS round 8 on canvas; quick battery green on canvas; full battery + hosted CI passed at merge (run `49058381380`) | Design/tooling only: raw feat records not yet published in this format, so feats still cannot be re-derived; no exact model snapshot is pinned or published in the clone; that limit must be disclosed, not papered over with an invented snapshot |
 
 ### Non-claims (explicit)
@@ -583,10 +831,18 @@ text alone.
 
 Mechanisms, stated generically: deterministic assertions run before
 any model grading; one calibration case per file; a locked, versioned
-rubric whose hash travels with every packet; binary criteria that
-must quote evidence instead of a scalar score; a strict output schema
-where the harness derives the verdict; position randomization for
-conflicts. The scaffold around a frozen model is improved rather
+rubric whose hash travels with every packet; binary criteria that ask
+the judge to cite evidence instead of giving a scalar score; the
+harness deriving the verdict from findings rather than accepting the
+judge's word; position randomization for conflicts. Two of those are
+weaker on the default path than the list alone suggests. Quotes are
+asked for, not required: a readable finding with no quote and no
+evidence ID draws only a warning when a packet is supplied, and
+nothing at all when one is not. And the default output contract is a
+loose line regex that accepts free prose around the findings and
+ignores whatever does not match; the strict output schema,
+JUDGE-OUT/1, is the experimental opt-in mode described in Status,
+not the default. The scaffold around a frozen model is improved rather
 than the model itself. Ideas are adopted as mechanisms; no external
 framework is installed, vendored, or required.
 
@@ -599,4 +855,5 @@ reporting vulnerabilities. A worked end-to-end example lives in
 
 ## License
 
-MIT — see `LICENSE`. Use it, fork it, ship it.
+MIT — see `LICENSE`. Use it or fork it under those terms; the
+advisory status above still applies.
