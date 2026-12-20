@@ -692,7 +692,9 @@ Klaim operator-tested di atas hanya berlaku bila syarat ini dipenuhi:
   kriteria, dan hakimnya, bukan operatornya yang disuruh lebih patuh.
 
 Di luar syarat itu — multi-user, isi bermusuhan, penulisan bersamaan
-pada masukan — alat ini tidak diklaim apa-apa.
+pada masukan — alat ini tidak diklaim apa-apa. Klaim operator-tested
+juga hanya milik Linux: Windows dan macOS lulus CI sejak 1.2.0, tapi
+operator belum pernah memakai alat ini di sana.
 
 ## Bagaimana alatnya memutuskan
 

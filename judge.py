@@ -248,6 +248,12 @@ def _siapkan_keluaran():
             pass
 
 
+# Kode keluar yang sudah ditentukan sebelum keluaran dicetak. Pipa
+# yang putus di tengah pencetakan tidak boleh mengubah pemblokir
+# atau peringatan jadi nol hanya karena pembacanya berhenti membaca.
+_KODE_KELUAR = None
+
+
 def mati(pesan):
     print(_aman_terminal(f"kesalahan: {pesan}"), file=sys.stderr)
     raise SystemExit(2)
@@ -2717,6 +2723,7 @@ def main(argv=None):
         hasil = urai_triase(teks_temuan, teks_narasi, base, head, bukti,
                             a.tampilkan_ditolak)
         hasil["kode_keluar"] = _kode_triase(hasil)
+        globals()["_KODE_KELUAR"] = hasil["kode_keluar"]
         tes = next((b for b in bukti if b["jenis"] == "tes"), None)
 
         def bertanda_triase(tanda):
@@ -2780,6 +2787,7 @@ def main(argv=None):
     verdict, putusan = penuh["verdict"], penuh["putusan"]
     temuan, galat, narasi = penuh["temuan"], penuh["galat"], penuh["narasi"]
     kode = _kode_nilai(verdict, narasi, bool(a.override))
+    globals()["_KODE_KELUAR"] = kode
 
     tes = next((b for b in bukti if b["jenis"] == "tes"), None)
 
@@ -2862,12 +2870,15 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except BrokenPipeError:
-        # Prompt yang dipipa ke `head` bukan galat alat; tanpa ini
-        # operator menerima traceback untuk keadaan yang biasa.
+        # Prompt yang dipipa ke `head` bukan galat alat, jadi paket
+        # keluar nol tanpa traceback. Nilai dan triase lain soal:
+        # kode keluarnya kontrak, dan pembaca yang berhenti di
+        # tengah tidak boleh mengubah pemblokir atau peringatan jadi
+        # bersih, jadi kode yang sudah ditentukan tetap dipakai.
         try:
             sys.stdout.close()
         except OSError:
             pass
-        raise SystemExit(0) from None
+        raise SystemExit(_KODE_KELUAR or 0) from None
     except KeyboardInterrupt:
         raise SystemExit(130) from None

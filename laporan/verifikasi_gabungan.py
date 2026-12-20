@@ -16,8 +16,8 @@ untuk membuktikan label advisory-nya benar. Pemeriksaannya:
    ada berkas di jalur aktif (judge.py, tests/, contoh/, .github/)
    yang menyebut arsip.
 3. Label dan packaging. Baris pertama kedua README arsip adalah
-   peringatan advisory, akar repo tidak punya pyproject atau setup
-   yang bisa membungkus arsip, dan arsip tidak punya entry point.
+   peringatan advisory, packaging akar hanya membungkus judge tanpa
+   penemuan otomatis, dan arsip tidak punya entry point.
 4. Riwayat. Tag `legacy-final` dan `triage-final` ada, keduanya
    leluhur HEAD, dan `git log --follow` pada README arsip mencapai
    commit lama.
@@ -99,8 +99,8 @@ LARANG = ("arsip", "parse_verdict", "ci_local", "run_judge",
           "judge-harness-rs", "a*/", "muse-harness-advisory")
 aktif = [p for p in AKAR.rglob("*") if p.is_file()
          and ".git" not in p.parts and "__pycache__" not in p.parts
-         and not any(x in p.parts for x in ("build", "dist", "htmlcov"))
-         and not any(x.endswith(".egg-info") for x in p.parts) and p.relative_to(AKAR).parts[0] != "arsip"
+         and p.relative_to(AKAR).parts[0] not in ("build", "dist", "htmlcov")
+         and not p.relative_to(AKAR).parts[0].endswith(".egg-info") and p.relative_to(AKAR).parts[0] != "arsip"
          and str(p.relative_to(AKAR)) not in BOLEH]
 kotor = [str(p.relative_to(AKAR)) for p in aktif
          if any(k in p.read_text(encoding="utf-8", errors="replace").lower() for k in LARANG)]

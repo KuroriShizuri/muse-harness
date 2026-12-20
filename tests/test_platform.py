@@ -86,6 +86,27 @@ class TesPlatform(unittest.TestCase):
         self.assertEqual(judge.pohon_kosong(self.repo),
                          "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
 
+    def test_pipa_putus_tidak_mengubah_kode_keluar(self):
+        # EGM Helium: BrokenPipeError yang membungkus seluruh main()
+        # mengubah pemblokir jadi nol begitu pembacanya berhenti.
+        # Narasinya dibuat jauh lebih besar dari buffer pipa supaya
+        # penulisnya benar-benar menabrak pipa yang sudah ditutup.
+        t = Path(self.tmp.name) / "t.txt"; n = Path(self.tmp.name) / "n.txt"
+        t.write_text(f"Rentang: {self.base}..{self.head}\nTidak ada temuan.\n",
+                     encoding="utf-8", newline="\n")
+        n.write_text("Peringatan yang menunggu dibaca.\n" * 20000,
+                     encoding="utf-8", newline="\n")
+        p = subprocess.Popen(
+            [sys.executable, str(JUDGE), "triase", "--repo", str(self.repo),
+             "--base", self.base, "--head", self.head, "--temuan", str(t),
+             "--narasi", str(n), "--hakim", "Hakim Uji"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV,
+            cwd=self.tmp.name)
+        p.stdout.close()
+        galat = p.stderr.read().decode("utf-8", "replace"); p.stderr.close()
+        self.assertEqual(p.wait(), 6, galat)
+        self.assertNotIn("Traceback", galat)
+
     def test_versi_satu_sumber(self):
         r = subprocess.run([sys.executable, str(JUDGE), "--version"],
                            capture_output=True, text=True, encoding="utf-8")

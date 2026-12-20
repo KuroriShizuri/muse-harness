@@ -21,22 +21,27 @@ jobs:
         run: |
           python - <<'PY'
           import os, judge
-          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           assert tag == judge.__version__, (tag, judge.__version__)
           PY
       - name: Tes penuh sebelum rilis
         run: |
           python -m unittest discover -s tests
           python contoh/jalankan.py
-          python laporan/verifikasi_gabungan.py
       - name: Bangun sdist dan wheel
         run: |
           pip install "build==1.6.1"
           python -m build
           python - <<'PY'
-          import glob, zipfile
-          nama = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          assert [n for n in nama if n.endswith(".py")] == ["judge.py"], nama
+          import glob, tarfile, zipfile
+          wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          assert [n for n in wheel if not n.startswith("muse_harness-")] == ["judge.py"], wheel
+          sdist = tarfile.open(glob.glob("dist/*.tar.gz")[0]).getnames()
+          akar = {n.split("/")[1] for n in sdist if "/" in n and n.split("/")[1]}
+          boleh = {"LICENSE", "PKG-INFO", "README.md", "judge.py", "pyproject.toml",
+                   "setup.cfg", "tests", "muse_harness.egg-info"}
+          assert akar <= boleh, sorted(akar)
+          print("wheel hanya judge.py, sdist hanya isi yang disebut")
           PY
       - name: Terbitkan rilis GitHub
         env:

@@ -106,6 +106,7 @@ def main():
                  "--json", str(akar / "triase.json"))
     assert r.returncode == 1, "pemblokir terverifikasi harus keluar dengan kode 1"
     assert "kirim_semua_data" not in r.stdout, "kutipan karangan tidak boleh sampai"
+    assert "kirim_semua_data" not in (akar / "triase.json").read_text(encoding="utf-8")
     print("\ncontoh selesai: TIDAK VALID tertangkap, override tercatat, "
           "triase menolak kutipan karangannya.")
 

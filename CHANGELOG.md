@@ -45,7 +45,7 @@ tertangkap apa pun.
 
 ### Batas yang tetap
 
-- Angka triase lama dibuat sebelum perbaikan ini, jadi 182 tes itu
+- Angka triase lama dibuat sebelum perbaikan ini, jadi 183 tes itu
   bukti perbaikan, bukan bukti angkanya masih berlaku persis.
 - Bagian tes nama berkas ber-kutip, tab, dan newline hanya jalan di
   POSIX, karena NTFS menolak nama seperti itu. Sisa tesnya jalan di
