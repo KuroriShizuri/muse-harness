@@ -40,6 +40,7 @@ negatif gerbangnya, ada di laporan/.
 """
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -2869,14 +2870,19 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except BrokenPipeError:
+    except OSError as e:
         # Prompt yang dipipa ke `head` bukan galat alat, jadi paket
         # keluar nol tanpa traceback. Nilai dan triase lain soal:
         # kode keluarnya kontrak, dan pembaca yang berhenti di
         # tengah tidak boleh mengubah pemblokir atau peringatan jadi
         # bersih, jadi kode yang sudah ditentukan tetap dipakai.
+        # Windows melaporkan pipa yang ditutup sebagai EINVAL, bukan
+        # BrokenPipeError, dan flush saat shutdown bisa menimpanya
+        # dengan kode 120 kalau fd-nya tidak dialihkan dulu.
+        if e.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
         try:
-            sys.stdout.close()
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         except OSError:
             pass
         raise SystemExit(_KODE_KELUAR or 0) from None
