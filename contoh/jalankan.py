@@ -36,6 +36,11 @@ def git(repo, *a):
 
 
 def main():
+    for aliran in (sys.stdout, sys.stderr):
+        try:
+            aliran.reconfigure(encoding="utf-8", newline="\n")
+        except (AttributeError, ValueError, OSError):
+            pass
     akar = Path(tempfile.mkdtemp(prefix="judge-demo-"))
     repo = akar / "toko"; repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -76,7 +81,33 @@ def main():
     assert r.returncode == 0
     print("\nlog:", (akar / "judge-runs.jsonl").read_text(encoding="utf-8").count("\n"), "baris di",
           akar / "judge-runs.jsonl")
-    print("contoh selesai: TIDAK VALID tertangkap, override tercatat.")
+
+    # Mode triase, yang sebenarnya alat utamanya: hakim menyerahkan
+    # daftar temuan tanpa putusan merge, dan alat memeriksa kutipannya.
+    # Temuan kedua sengaja mengutip baris yang tidak ada di diff.
+    r = jalankan(sys.executable, str(JUDGE), "paket", "--triase",
+                 "--repo", str(repo), "--base", base, "--head", head,
+                 "--tulis", str(akar / "prompt-triase.txt"))
+    assert r.returncode == 0
+    (akar / "temuan.txt").write_text(
+        f"Rentang: {base}..{head}\n"
+        'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: "+    return total / len(barang)"\n'
+        'T2 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+    kirim_semua_data()"\n',
+        encoding="utf-8", newline="\n")
+    (akar / "narasi-triase.txt").write_text(
+        "T1: cek keranjang kosong dihapus, rata_harga([]) sekarang melempar.\n"
+        "T2: ada pengiriman data yang tidak saya lihat buktinya.\n",
+        encoding="utf-8", newline="\n")
+    r = jalankan(sys.executable, str(JUDGE), "triase", "--repo", str(repo),
+                 "--base", base, "--head", head,
+                 "--temuan", str(akar / "temuan.txt"),
+                 "--narasi", str(akar / "narasi-triase.txt"),
+                 "--hakim", "hakim-demo 1.0",
+                 "--json", str(akar / "triase.json"))
+    assert r.returncode == 1, "pemblokir terverifikasi harus keluar dengan kode 1"
+    assert "kirim_semua_data" not in r.stdout, "kutipan karangan tidak boleh sampai"
+    print("\ncontoh selesai: TIDAK VALID tertangkap, override tercatat, "
+          "triase menolak kutipan karangannya.")
 
 
 if __name__ == "__main__":

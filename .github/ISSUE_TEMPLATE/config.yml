@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Kerentanan
+    url: https://github.com/KuroriShizuri/muse-harness/security/advisories/new
+    about: Baca SECURITY.md dulu; model ancamannya sempit dengan sengaja.

@@ -17,8 +17,9 @@ pra-registrasi 40 paket memberi
 berbukti kutipan, suntikan kutipan karangan teruji sintetis 0/120 sampai
 ke daftar operator, dan recall daftar 19/20. Yang belum diklaim sama
 jelasnya: belum ada validasi manusia, angka 42/42 bukan presisi
-terhadap kebenaran, hakim kedua belum terukur dalam laporan itu, dan
-Windows belum diuji.
+terhadap kebenaran, dan hakim kedua belum terukur dalam laporan itu.
+Windows sekarang diuji CI bersama Ubuntu dan macOS, yang membuktikan
+tesnya lulus di sana, bukan bahwa operator pernah memakainya di sana.
 
 Kode lama di [`arsip/`](arsip/) berstatus advisory, tidak dipelihara,
 dan jangan dipakai sebagai gate, karena pemblokir markdown di sana
@@ -83,6 +84,69 @@ jadi metrik lamanya melebih-lebihkan tingkat positif palsu. Triase adalah jawaba
 hasil itu, bukan kemenangan yang menghapusnya. Laporan lengkapnya ada
 di [`laporan/`](laporan/): `LAPORAN-TRIASE.md`, `LAPORAN-NEGATIF.md`,
 pra-registrasi, lampiran korpus, dan analisis retrospektifnya.
+
+## Instalasi dan referensi CLI
+
+Butuh Python 3.10+ dan git di PATH. Tidak ada dependensi runtime,
+jadi dua jalurnya sama-sama sah:
+
+```bash
+pipx install git+https://github.com/KuroriShizuri/muse-harness
+muse-harness --version
+
+# atau tanpa instalasi sama sekali, dari clone:
+python judge.py --version
+```
+
+Paketnya hanya memuat `judge.py`. Harness lama tidak ikut terbungkus
+dan tidak punya entry point, dan CI memeriksa isi wheel-nya supaya itu
+tidak berubah diam-diam. Rilis bertag ada di GitHub Releases dengan
+sdist dan wheel; alat ini tidak diterbitkan ke PyPI, karena satu
+operator dan satu berkas tidak butuh indeks.
+
+Tiga subperintah, dan `--help` masing-masing adalah rujukan yang
+selalu mutakhir:
+
+| Perintah | Yang ia lakukan | Masukan wajib |
+|---|---|---|
+| `paket [--triase]` | Menghitung diff dari objek git dan menulis prompt hakim | `--base`, `--head` |
+| `triase` | Menempatkan temuan hakim pada tingkat bukti kutipannya | `--base`, `--head`, `--temuan`, `--narasi`, `--hakim` |
+| `nilai` | Mode gerbang lama: menurunkan verdict dan mencatat log | `--base`, `--head`, `--verdict`, `--narasi`, `--hakim` |
+
+Opsi bersamanya `--repo` (bawaan direktori ini) dan `--log-tes`, yang
+disertakan sebagai blok bukti terakhir dan harus berkas yang sama saat
+paket dibuat maupun saat dinilai. `--base kosong` menilai commit akar
+terhadap pohon kosong git. `paket --tulis` menulis prompt ke berkas,
+`triase --json` menulis hasil terstruktur, `triase --tampilkan-ditolak`
+memperlihatkan kutipan ditolak yang secara bawaan disembunyikan, dan
+`nilai --override "alasan"` mencatat keputusan operator tanpa mencuci
+verdict aslinya.
+
+Kode keluarnya kontrak, bukan hiasan, karena skrip pembungkus biasanya
+hanya membaca itu:
+
+| Kode | Triase | Nilai |
+|---|---|---|
+| 0 | Praktis tidak terjadi; narasi wajib tidak kosong | Hanya override tercatat |
+| 1 | Ada Pemblokir terverifikasi | TIDAK VALID |
+| 2 | Kesalahan pemakaian atau git | Kesalahan pemakaian atau git |
+| 3 | UNCLEAR, galat bentuk membuat temuan mungkin hilang | UNCLEAR |
+| 4 | Pemblokir berbukti kutipan belum terverifikasi | — |
+| 5 | Daftar memuat Minor atau Dokumen | — |
+| 6 | Slot tidak menahan apa pun, tapi ada narasi atau temuan ditolak yang menunggu dibaca | Setiap VALID yang membawa narasi |
+
+Prioritas triasenya 1 mengalahkan 3, lalu 4, 5, 6, 0. Kode 0 yang
+nyaris tidak pernah muncul itu disengaja: mesin tidak bisa membedakan
+"diperiksa semuanya" dari peringatan, jadi nol di samping peringatan
+yang tercetak adalah lubang yang alat ini tutup, bukan kenyamanan yang
+ia tawarkan.
+
+Pengembangannya: `pip install -e ".[dev]"` memasang ruff, mypy,
+coverage, dan build pada versi yang dipatok persis.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) menyebut aturan yang tidak bisa
+ditawar, [`SECURITY.md`](SECURITY.md) menyebut apa yang dihitung
+kerentanan di dalam model ancaman ini, dan
+[`CHANGELOG.md`](CHANGELOG.md) mencatat rilisnya.
 
 ## Triase: daftar temuan untuk operator
 
@@ -628,7 +692,7 @@ Klaim operator-tested di atas hanya berlaku bila syarat ini dipenuhi:
   kriteria, dan hakimnya, bukan operatornya yang disuruh lebih patuh.
 
 Di luar syarat itu — multi-user, isi bermusuhan, penulisan bersamaan
-pada masukan, Windows — alat ini tidak diklaim apa-apa.
+pada masukan — alat ini tidak diklaim apa-apa.
 
 ## Bagaimana alatnya memutuskan
 
@@ -866,8 +930,14 @@ membeli keamanan yang nyata untuk pemakaian ini.
 - **Diff saja yang dinilai.** Cacat lama yang tidak disentuh rentang
   ini tidak terlihat hakim, dan perilaku yang hanya muncul saat kode
   dijalankan tertangkap hanya sejauh log tes menunjukkannya.
-- **Windows belum diuji.** Pengembangan dan tesnya di Linux; tidak ada
-  yang sengaja dibuat khusus Linux, tapi itu belum bukti.
+- **Windows dan macOS diuji CI, belum dipakai operator.** Matriks CI
+  menjalankan seluruh tes dan contohnya di Ubuntu, Windows, dan macOS
+  pada Python 3.10 dan 3.13. CI Windows pertama menemukan kegagalan
+  nyata, terutama keluaran cp1252 yang menjatuhkan prompt, dan
+  perbaikannya ada di `CHANGELOG.md`. Yang belum ada adalah pemakaian
+  sungguhan di sana, dan satu bagian tes nama berkas ber-kutip, tab,
+  dan newline hanya jalan di POSIX karena NTFS menolak nama seperti
+  itu.
 - **Isi biner, submodule, dan pointer Git LFS tidak dinilai.** Berkas
   yang mengandung NUL hanya terlihat kepala diffnya, gitlink submodule
   hanya terlihat hashnya, dan pointer Git LFS hanya terlihat teks

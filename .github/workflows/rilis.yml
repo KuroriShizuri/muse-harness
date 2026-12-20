@@ -1,0 +1,47 @@
+name: rilis
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  rilis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tag harus cocok dengan versi alat
+        run: |
+          python - <<'PY'
+          import os, judge
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          assert tag == judge.__version__, (tag, judge.__version__)
+          PY
+      - name: Tes penuh sebelum rilis
+        run: |
+          python -m unittest discover -s tests
+          python contoh/jalankan.py
+          python laporan/verifikasi_gabungan.py
+      - name: Bangun sdist dan wheel
+        run: |
+          pip install "build==1.6.1"
+          python -m build
+          python - <<'PY'
+          import glob, zipfile
+          nama = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          assert [n for n in nama if n.endswith(".py")] == ["judge.py"], nama
+          PY
+      - name: Terbitkan rilis GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Lihat CHANGELOG.md untuk rilis ini. Alat triase untuk satu operator, bukan gerbang produksi; klaim dan batasnya ada di README."

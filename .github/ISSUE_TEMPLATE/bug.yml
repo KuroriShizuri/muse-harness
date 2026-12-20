@@ -1,0 +1,31 @@
+name: Bug atau celah perilaku
+description: Perilaku yang salah di dalam model ancaman satu operator
+labels: [bug]
+body:
+  - type: textarea
+    id: reproducer
+    attributes:
+      label: Reproducer yang jalan
+      description: Skrip yang membangun repo dan berkas hakimnya, atau rentang commit publik plus kedua berkas hakim. Tanpa ini temuannya turun jadi catatan.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: hasil
+    attributes:
+      label: Keluaran dan kode keluar yang kamu dapat
+    validations:
+      required: true
+  - type: textarea
+    id: harap
+    attributes:
+      label: Yang seharusnya terjadi, dan kenapa itu di dalam model ancaman
+    validations:
+      required: true
+  - type: input
+    id: lingkungan
+    attributes:
+      label: Platform, versi Python, versi git, versi alat
+      placeholder: Windows 11, Python 3.13, git 2.47, judge-ramping 1.2.0
+    validations:
+      required: true

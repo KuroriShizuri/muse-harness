@@ -90,14 +90,20 @@ cek("judge.py hanya pustaka standar",
 # atau skrip baru di laporan/ tidak boleh jadi pintu belakang. Tiga
 # berkas boleh menyebut arsip karena memang tugasnya menjelaskan atau
 # membuktikannya.
-BOLEH = {"README.md", "AGENTS.md", "laporan/verifikasi_gabungan.py"}
+# Dokumen yang memang bertugas menjelaskan batasnya ikut dikecualikan,
+# begitu juga pyproject yang komentarnya menyebut kenapa penemuan
+# otomatis dimatikan. Kode, tes, dan CI tetap tidak boleh menyebutnya.
+BOLEH = {"README.md", "AGENTS.md", "laporan/verifikasi_gabungan.py",
+         "pyproject.toml", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"}
 LARANG = ("arsip", "parse_verdict", "ci_local", "run_judge",
           "judge-harness-rs", "a*/", "muse-harness-advisory")
 aktif = [p for p in AKAR.rglob("*") if p.is_file()
-         and ".git" not in p.parts and p.relative_to(AKAR).parts[0] != "arsip"
+         and ".git" not in p.parts and "__pycache__" not in p.parts
+         and not any(x in p.parts for x in ("build", "dist", "htmlcov"))
+         and not any(x.endswith(".egg-info") for x in p.parts) and p.relative_to(AKAR).parts[0] != "arsip"
          and str(p.relative_to(AKAR)) not in BOLEH]
 kotor = [str(p.relative_to(AKAR)) for p in aktif
-         if any(k in p.read_text(errors="replace").lower() for k in LARANG)]
+         if any(k in p.read_text(encoding="utf-8", errors="replace").lower() for k in LARANG)]
 cek("jalur aktif tidak menyebut arsip", not kotor, ", ".join(kotor))
 
 # 3. Label dan packaging.
@@ -107,9 +113,18 @@ for rel in ("arsip/README.md", "arsip/muse-harness-advisory/README.md"):
         baris.startswith("**ADVISORY") and "<!--" not in baris
         and all(k in baris for k in ("TIDAK DIPELIHARA",
                                  "JANGAN DIPAKAI SEBAGAI GATE", "fail-open")))
-cek("akar repo tanpa packaging yang bisa membungkus arsip",
-    not any((AKAR / n).exists()
-            for n in ("pyproject.toml", "setup.py", "setup.cfg")))
+# Packaging akar ada sejak 1.2.0, jadi ceknya bukan lagi "tidak ada
+# packaging" melainkan yang lebih kuat: satu modul disebut eksplisit,
+# penemuan otomatis mati, dan entry point-nya hanya alat aktif.
+akar_py = (AKAR / "pyproject.toml").read_text(encoding="utf-8")
+tanpa_komentar = "\n".join(b for b in akar_py.splitlines()
+                          if not b.lstrip().startswith("#"))
+cek("packaging akar hanya membungkus judge, tanpa penemuan otomatis",
+    'py-modules = ["judge"]' in tanpa_komentar
+    and "packages" not in tanpa_komentar
+    and 'muse-harness = "judge:main"' in tanpa_komentar
+    and tanpa_komentar.count("[project.scripts]") == 1
+    and not any((AKAR / n).exists() for n in ("setup.py", "setup.cfg")))
 py = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/pyproject.toml")
                .read_text(encoding="utf-8").splitlines() if not b.lstrip().startswith("#"))
 cargo = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/tools/"

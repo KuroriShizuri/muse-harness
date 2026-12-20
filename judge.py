@@ -2626,7 +2626,7 @@ def _ukuran_bukti(bukti):
 
 def main(argv=None):
     _siapkan_keluaran()
-    p = argparse.ArgumentParser(prog="judge.py", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--version", action="version", version=VERSI)
     sub = p.add_subparsers(dest="mode", required=True)
     for nama, bantuan in [("paket", "bangun prompt hakim dari git diff base..head"),

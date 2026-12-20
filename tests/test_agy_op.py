@@ -878,9 +878,9 @@ class TesBlockerEgm2(unittest.TestCase):
         attr_g.write_text("*.py diff=pycustom\n", encoding="utf-8", newline="\n")
         cfg_xf = self.root / "xf.gitconfig"
         cfg_xf.write_text(
-            f'[core]\n\tattributesFile = {attr_g}\n'
+            f'[core]\n\tattributesFile = {attr_g.as_posix()}\n'
             '[diff "pycustom"]\n\txfuncname = "^    langkah_[0-9]+"\n'
-            f'[safe]\n\tdirectory = {repo}\n', encoding="utf-8", newline="\n")
+            f'[safe]\n\tdirectory = {repo.as_posix()}\n', encoding="utf-8", newline="\n")
         p_xf = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
                    env={"GIT_CONFIG_GLOBAL": str(cfg_xf)})
         self.assertEqual(p_xf.returncode, 0, p_xf.stderr)
