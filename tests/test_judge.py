@@ -21,12 +21,12 @@ import judge  # noqa: E402
 JUDGE = Path(__file__).resolve().parent.parent / "judge.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "Uji", "GIT_AUTHOR_EMAIL": "uji@contoh",
        "GIT_COMMITTER_NAME": "Uji", "GIT_COMMITTER_EMAIL": "uji@contoh",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 
 
 def git(repo, *a):
     return subprocess.run(["git", "-C", str(repo), *a], check=True,
-                          capture_output=True, text=True, env=ENV).stdout.strip()
+                          capture_output=True, text=True, encoding="utf-8", env=ENV).stdout.strip()
 
 
 def buat_repo(akar):
@@ -36,14 +36,14 @@ def buat_repo(akar):
     (repo / "hitung.py").write_text(
         "def rata(xs):\n    return sum(xs) / len(xs)\n\n\n"
         + "\n".join(f"# pengisi {i}" for i in range(20))
-        + "\n\n\ndef sapa(nama):\n    return 'halo'\n")
+        + "\n\n\ndef sapa(nama):\n    return 'halo'\n", encoding="utf-8", newline="\n")
     git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
     base = git(repo, "rev-parse", "HEAD")
-    isi = (repo / "hitung.py").read_text()
+    isi = (repo / "hitung.py").read_text(encoding="utf-8")
     isi = isi.replace("    return sum(xs) / len(xs)",
                       "    total = sum(xs)\n    return total / len(xs)")
     isi = isi.replace("    return 'halo'", '    return f"halo {nama}"')
-    (repo / "hitung.py").write_text(isi)
+    (repo / "hitung.py").write_text(isi, encoding="utf-8", newline="\n")
     (repo / "data.bin").write_bytes(bytes(range(256)))
     git(repo, "add", "-A"); git(repo, "commit", "-qm", "rata dan sapa")
     return repo, base, git(repo, "rev-parse", "HEAD")
@@ -64,7 +64,7 @@ class Dasar(unittest.TestCase):
 
     def cli(self, *a, cwd=None, env=None):
         return subprocess.run([sys.executable, str(JUDGE), *a], capture_output=True,
-                              text=True, env={**ENV, **(env or {})},
+                              text=True, encoding="utf-8", env={**ENV, **(env or {})},
                               cwd=cwd or self.tmp.name)
 
     def ev_berisi(self, potongan):
@@ -78,8 +78,8 @@ class TesGit(Dasar):
         self.assertTrue(any("Binary files" in b["isi"] for b in self.bukti))
 
     def test_pohon_kerja_kotor_tidak_terbaca(self):
-        (self.repo / "hitung.py").write_text("RACUN pohon kerja\n")
-        (self.repo / "baru.py").write_text("RACUN belum commit\n")
+        (self.repo / "hitung.py").write_text("RACUN pohon kerja\n", encoding="utf-8", newline="\n")
+        (self.repo / "baru.py").write_text("RACUN belum commit\n", encoding="utf-8", newline="\n")
         bukti = judge.buat_bukti(self.repo, self.base, self.head, None)
         self.assertNotIn("RACUN", "\n".join(b["isi"] for b in bukti))
         self.assertEqual([b["isi"] for b in bukti], [b["isi"] for b in self.bukti])
@@ -210,9 +210,9 @@ class TesKutipan(Dasar):
         # repo khusus: baris sama dua kali dalam satu hunk
         repo = Path(self.tmp.name) / "ganda"; repo.mkdir()
         git(repo, "init", "-q", "-b", "main")
-        (repo / "a.py").write_text("x = 1\n"); git(repo, "add", "-A"); git(repo, "commit", "-qm", "a")
+        (repo / "a.py").write_text("x = 1\n", encoding="utf-8", newline="\n"); git(repo, "add", "-A"); git(repo, "commit", "-qm", "a")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "a.py").write_text("x = 1\nprint(nilai)\ny = 2\nprint(nilai)\nz = 3\n")
+        (repo / "a.py").write_text("x = 1\nprint(nilai)\ny = 2\nprint(nilai)\nz = 3\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "b")
         head = git(repo, "rev-parse", "HEAD")
         bukti = judge.buat_bukti(repo, base, head, None)
@@ -226,7 +226,7 @@ class TesKutipan(Dasar):
 
     def test_log_tes_bisa_dikutip_dan_harus_konsisten(self):
         log = Path(self.tmp.name) / "tes.log"
-        log.write_text("RAN=10 PASS=9 FAIL=0 SKIP=0\n")
+        log.write_text("RAN=10 PASS=9 FAIL=0 SKIP=0\n", encoding="utf-8", newline="\n")
         bukti = judge.buat_bukti(self.repo, self.base, self.head, log)
         ev = bukti[-1]["id"]
         v, *_ = judge.urai_verdict(
@@ -244,7 +244,7 @@ class TesKutipan(Dasar):
 class TesCLI(Dasar):
     def tulis_hakim(self, verdict, narasi="T1: keranjang kosong membuat ZeroDivisionError.\n"):
         v = Path(self.tmp.name) / "v.txt"; n = Path(self.tmp.name) / "n.txt"
-        v.write_text(verdict); n.write_text(narasi); return v, n
+        v.write_text(verdict, encoding="utf-8", newline="\n"); n.write_text(narasi, encoding="utf-8", newline="\n"); return v, n
 
     def nilai(self, v, n, *ekstra):
         return self.cli("nilai", "--repo", str(self.repo), "--base", self.base,
@@ -263,7 +263,7 @@ class TesCLI(Dasar):
         r = self.nilai(v, n, "--override", "cacat lama, tiket 42")
         self.assertEqual(r.returncode, 0); self.assertIn("OVERRIDE", r.stdout)
         baris = [json.loads(x) for x in
-                 (Path(self.tmp.name) / "judge-runs.jsonl").read_text().splitlines()]
+                 (Path(self.tmp.name) / "judge-runs.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(baris), 2)  # append, bukan timpa
         self.assertEqual(baris[0]["verdict"], "TIDAK VALID")
         self.assertIsNone(baris[0]["override"])
@@ -321,9 +321,9 @@ class TesCLI(Dasar):
 
     def test_log_tes_terjejak_di_prompt_dan_jsonl(self):
         log = Path(self.tmp.name) / "tes.log"
-        log.write_text("RAN=10 PASS=3 FAIL=7 SKIP=0\n")
+        log.write_text("RAN=10 PASS=3 FAIL=7 SKIP=0\n", encoding="utf-8", newline="\n")
         bersih = Path(self.tmp.name) / "tes2.log"
-        bersih.write_text("RAN=10 PASS=10 FAIL=0 SKIP=0\n")
+        bersih.write_text("RAN=10 PASS=10 FAIL=0 SKIP=0\n", encoding="utf-8", newline="\n")
         sha = hashlib.sha256(log.read_bytes()).hexdigest()
         r = self.cli("paket", "--repo", str(self.repo), "--base", self.base,
                      "--head", self.head, "--log-tes", str(log))
@@ -334,7 +334,7 @@ class TesCLI(Dasar):
         self.nilai(v, n)  # flag yang lupa diulang: terlihat sebagai null
         self.nilai(v, n, "--log-tes", str(bersih))
         baris = [json.loads(x) for x in
-                 (Path(self.tmp.name) / "judge-runs.jsonl").read_text().splitlines()]
+                 (Path(self.tmp.name) / "judge-runs.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual((baris[0]["log_tes"], baris[0]["sha256_log_tes"]),
                          (str(log), sha))
         self.assertEqual((baris[1]["log_tes"], baris[1]["sha256_log_tes"]), (None, None))
@@ -351,9 +351,9 @@ class TesCLI(Dasar):
                      "--hakim", "  ")
         self.assertEqual(r.returncode, 2)
         berkas = Path(self.tmp.name) / "judge-runs.jsonl"
-        berkas.write_text('{"lama": 1}')  # tanpa newline akhir
+        berkas.write_text('{"lama": 1}', encoding="utf-8", newline="\n")  # tanpa newline akhir
         self.assertEqual(self.nilai(v, n).returncode, 6)  # nihil: narasi menunggu
-        baris = berkas.read_text().splitlines()
+        baris = berkas.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(baris), 2)
         self.assertEqual(json.loads(baris[0]), {"lama": 1})
         self.assertEqual(json.loads(baris[1])["verdict"], "VALID")
@@ -389,12 +389,12 @@ class TesKesetiaanBukti(Dasar):
 
     def test_gitattributes_tercommit_dan_kotor_tidak_menyembunyikan(self):
         repo = self.repo_baru("attr"); (repo / "data").mkdir()
-        (repo / ".gitattributes").write_text("data/*.py -diff\n")
-        (repo / "data" / "gen.py").write_text("nilai=0\n")
-        (repo / "kode.py").write_text("def aman():\n    return 0\n")
+        (repo / ".gitattributes").write_text("data/*.py -diff\n", encoding="utf-8", newline="\n")
+        (repo / "data" / "gen.py").write_text("nilai=0\n", encoding="utf-8", newline="\n")
+        (repo / "kode.py").write_text("def aman():\n    return 0\n", encoding="utf-8", newline="\n")
         base = self.commit(repo, "awal")
-        (repo / "data" / "gen.py").write_text("nilai=1/0\n")
-        (repo / "kode.py").write_text("def aman():\n    return 1/0  # BUG_BARU\n")
+        (repo / "data" / "gen.py").write_text("nilai=1/0\n", encoding="utf-8", newline="\n")
+        (repo / "kode.py").write_text("def aman():\n    return 1/0  # BUG_BARU\n", encoding="utf-8", newline="\n")
         head = self.commit(repo, "ubah")
         bukti = judge.buat_bukti(repo, base, head, None)
         gabungan = "\n".join(b["isi"] for b in bukti)
@@ -402,14 +402,14 @@ class TesKesetiaanBukti(Dasar):
         self.assertIn("BUG_BARU", gabungan)
         # Yang lebih tajam dari reproducer: .gitattributes kotor yang
         # belum di-commit sama sekali tidak boleh mengubah apa pun.
-        (repo / ".gitattributes").write_text("data/*.py -diff\nkode.py binary\n")
+        (repo / ".gitattributes").write_text("data/*.py -diff\nkode.py binary\n", encoding="utf-8", newline="\n")
         kotor = judge.buat_bukti(repo, base, head, None)
         self.assertEqual([b["isi"] for b in kotor], [b["isi"] for b in bukti])
 
     def test_biner_asli_ditahan_ditandai_dan_bisa_dikutip(self):
         repo = self.repo_baru("bin")
-        (repo / "a.py").write_text("x=1\n"); base = self.commit(repo, "awal")
-        (repo / "a.py").write_text("x=2\n")
+        (repo / "a.py").write_text("x=1\n", encoding="utf-8", newline="\n"); base = self.commit(repo, "awal")
+        (repo / "a.py").write_text("x=2\n", encoding="utf-8", newline="\n")
         (repo / "bin.dat").write_bytes(
             bytes(range(256)) + b"\ndiff --git a/palsu b/palsu\n\x00akhir")
         head = self.commit(repo, "ubah")
@@ -456,13 +456,13 @@ class TesKesetiaanBukti(Dasar):
 
     def test_konfigurasi_diff_tidak_membuang_berkas(self):
         repo = self.repo_baru("cfg"); (repo / "sub").mkdir()
-        (repo / "kode.py").write_text("x=1\n")
-        (repo / "sub" / "d.py").write_text("y=1\n")
+        (repo / "kode.py").write_text("x=1\n", encoding="utf-8", newline="\n")
+        (repo / "sub" / "d.py").write_text("y=1\n", encoding="utf-8", newline="\n")
         s1 = self.commit(repo, "awal")
         git(repo, "update-index", "--add", "--cacheinfo", f"160000,{s1},vendor")
         git(repo, "commit", "-qm", "sub1"); base = git(repo, "rev-parse", "HEAD")
-        (repo / "kode.py").write_text("x=1/0  # BUG\n")
-        (repo / "sub" / "d.py").write_text("y=2\n")
+        (repo / "kode.py").write_text("x=1/0  # BUG\n", encoding="utf-8", newline="\n")
+        (repo / "sub" / "d.py").write_text("y=2\n", encoding="utf-8", newline="\n")
         git(repo, "add", "kode.py", "sub/d.py"); git(repo, "commit", "-qm", "ubah")
         s2 = git(repo, "rev-parse", "HEAD")
         git(repo, "update-index", "--cacheinfo", f"160000,{s2},vendor")
@@ -488,18 +488,18 @@ class TesKesetiaanBukti(Dasar):
         # ditandai TIDAK TERBUKTI; prompt tidak boleh lagi bilang biner
         # satu-satunya yang tidak ditampilkan.
         repo = self.repo_baru("sub")
-        (repo / "utama.py").write_text("u=1\n"); s1 = self.commit(repo, "awal")
+        (repo / "utama.py").write_text("u=1\n", encoding="utf-8", newline="\n"); s1 = self.commit(repo, "awal")
         git(repo, "update-index", "--add", "--cacheinfo", f"160000,{s1},pustaka")
         git(repo, "commit", "-qm", "tambah pustaka")
         tambah = git(repo, "rev-parse", "HEAD")
-        (repo / "utama.py").write_text("u=2\n")
+        (repo / "utama.py").write_text("u=2\n", encoding="utf-8", newline="\n")
         git(repo, "add", "utama.py")  # add -A menghapus gitlink tanpa direktori
         git(repo, "commit", "-qm", "isi lain"); s2 = git(repo, "rev-parse", "HEAD")
         # Berkas teks yang meniru kepala gitlink: baris isinya berawalan
         # "+", jadi penanda tidak boleh ikut terpicu di blok itu.
         (repo / "tiru.txt").write_text(
             "new file mode 160000\nindex abc..def 160000\n"
-            + judge.BARIS_SUBMODULE + "\n")
+            + judge.BARIS_SUBMODULE + "\n", encoding="utf-8", newline="\n")
         git(repo, "add", "tiru.txt")
         git(repo, "update-index", "--cacheinfo", f"160000,{s2},pustaka")
         git(repo, "commit", "-qm", "perbarui pustaka")
@@ -534,17 +534,17 @@ class TesKesetiaanBukti(Dasar):
                 ("nihil", f"Putusan: VALID.\nRentang: {s2}..{bump}\n"
                  "Tidak ada temuan.\n", 6)):
             akar = Path(self.tmp.name) / nama; akar.mkdir()
-            (akar / "v.txt").write_text(verdict)
+            (akar / "v.txt").write_text(verdict, encoding="utf-8", newline="\n")
             # Narasi nihil tidak boleh berpenanda T1: penanda tanpa
             # temuan di slot sekarang galat, bukan hiasan.
             (akar / "n.txt").write_text(
                 "T1: isi submodule tidak terlihat.\n" if nama == "blokir"
-                else "Diperiksa; submodule hanya terlihat hashnya.\n")
+                else "Diperiksa; submodule hanya terlihat hashnya.\n", encoding="utf-8", newline="\n")
             r = self.cli("nilai", "--repo", str(repo), "--base", s2, "--head", bump,
                          "--verdict", str(akar / "v.txt"), "--narasi", str(akar / "n.txt"),
                          "--hakim", "uji", "--log", str(akar / "log.jsonl"))
             self.assertEqual(r.returncode, kode, r.stdout + r.stderr)
-            baris = json.loads((akar / "log.jsonl").read_text().splitlines()[-1])
+            baris = json.loads((akar / "log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
             self.assertEqual(baris["blok_submodule_tak_ditampilkan"], [blok["id"]])
             self.assertIn("isi submodule tidak ditampilkan", r.stdout)
             self.assertEqual(baris["blok_biner_ditahan"], [])
@@ -596,7 +596,7 @@ class TesUjiBrutal(Dasar):
                      "--hakim", "uji")
         self.assertNotIn("Traceback", r.stderr)
         self.assertEqual(r.returncode, 1)  # pemblokir sah tetap menang
-        baris = (Path(self.tmp.name) / "judge-runs.jsonl").read_text().splitlines()
+        baris = (Path(self.tmp.name) / "judge-runs.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(baris), 1)  # jejaknya tidak hilang lagi
 
     def test_bom_utf8_tidak_menggugurkan_verdict(self):
@@ -622,10 +622,10 @@ class TesUjiBrutal(Dasar):
     def test_diff_sangat_besar_diperingatkan_di_nilai(self):
         repo = Path(self.tmp.name) / "besar"; repo.mkdir()
         git(repo, "init", "-q", "-b", "main")
-        (repo / "a.py").write_text("x=1\n"); git(repo, "add", "-A")
+        (repo / "a.py").write_text("x=1\n", encoding="utf-8", newline="\n"); git(repo, "add", "-A")
         git(repo, "commit", "-qm", "awal"); base = git(repo, "rev-parse", "HEAD")
         (repo / "a.py").write_text("\n".join(
-            f"nilai_{i} = {i}  # baris pengisi yang cukup panjang" for i in range(12000)) + "\n")
+            f"nilai_{i} = {i}  # baris pengisi yang cukup panjang" for i in range(12000)) + "\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "raksasa")
         head = git(repo, "rev-parse", "HEAD")
         v, n = self.tulis("besar",

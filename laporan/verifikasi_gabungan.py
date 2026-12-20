@@ -52,17 +52,17 @@ def cek(nama, ok, rincian=""):
 
 def git(*a):
     return subprocess.run(["git", "-C", str(AKAR), *a],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8")
 
 
 # 1. Regresi fail-open markdown, respons yang sama ke tiga jalur.
 with tempfile.TemporaryDirectory() as d:
     f = Path(d) / "verdict.md"
-    f.write_text(RESPONS)
+    f.write_text(RESPONS, encoding="utf-8", newline="\n")
     r = subprocess.run(
         [sys.executable,
          str(AKAR / "arsip/muse-harness-advisory/scripts/parse_verdict.py"),
-         str(f), "--no-log"], capture_output=True, text=True)
+         str(f), "--no-log"], capture_output=True, text=True, encoding="utf-8")
     lama = json.loads(r.stdout)
 cek("parser arsip masih fail-open (label advisory benar)",
     lama["verdict"] == "VALID" and lama["findings"] == []
@@ -79,7 +79,7 @@ cek("mode nilai aktif tidak meloloskannya senyap",
     == "UNCLEAR")
 
 # 2. Isolasi jalur aktif.
-pohon = ast.parse((AKAR / "judge.py").read_text())
+pohon = ast.parse((AKAR / "judge.py").read_text(encoding="utf-8"))
 impor = {a.name.split(".")[0] for n in ast.walk(pohon)
          if isinstance(n, ast.Import) for a in n.names} | {
         n.module.split(".")[0] for n in ast.walk(pohon)
@@ -102,7 +102,7 @@ cek("jalur aktif tidak menyebut arsip", not kotor, ", ".join(kotor))
 
 # 3. Label dan packaging.
 for rel in ("arsip/README.md", "arsip/muse-harness-advisory/README.md"):
-    baris = (AKAR / rel).read_text().splitlines()[0]
+    baris = (AKAR / rel).read_text(encoding="utf-8").splitlines()[0]
     cek(f"peringatan di baris pertama {rel}",
         baris.startswith("**ADVISORY") and "<!--" not in baris
         and all(k in baris for k in ("TIDAK DIPELIHARA",
@@ -111,9 +111,9 @@ cek("akar repo tanpa packaging yang bisa membungkus arsip",
     not any((AKAR / n).exists()
             for n in ("pyproject.toml", "setup.py", "setup.cfg")))
 py = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/pyproject.toml")
-               .read_text().splitlines() if not b.lstrip().startswith("#"))
+               .read_text(encoding="utf-8").splitlines() if not b.lstrip().startswith("#"))
 cargo = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/tools/"
-                     "judge-harness-rs/Cargo.toml").read_text().splitlines()
+                     "judge-harness-rs/Cargo.toml").read_text(encoding="utf-8").splitlines()
                   if not b.lstrip().startswith("#"))
 cek("arsip tanpa entry point Python maupun Rust",
     "[project.scripts]" not in py and "[build-system]" not in py
@@ -122,7 +122,7 @@ cek("arsip tanpa entry point Python maupun Rust",
 cek("skill arsip tidak terdeteksi sebagai skill aktif",
     not (AKAR / "arsip/muse-harness-advisory/SKILL.md").exists()
     and all((AKAR / "arsip/muse-harness-advisory" / n)
-            .read_text().startswith("**ADVISORY")
+            .read_text(encoding="utf-8").startswith("**ADVISORY")
             for n in ("SKILL-ARSIP.md", "SKILL-ARSIP.id.md")))
 
 # 4. Riwayat dan tag.

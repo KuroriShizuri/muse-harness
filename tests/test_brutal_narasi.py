@@ -41,7 +41,7 @@ import judge  # noqa: E402
 JUDGE = Path(__file__).resolve().parent.parent / "judge.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "Uji", "GIT_AUTHOR_EMAIL": "uji@contoh",
        "GIT_COMMITTER_NAME": "Uji", "GIT_COMMITTER_EMAIL": "uji@contoh",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 B, H = "a" * 40, "b" * 40
 EV = [{"id": "EV-01", "jenis": "diff", "isi":
        "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,4 +1,4 @@\n"
@@ -287,10 +287,10 @@ class TesCliNarasi(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.repo = Path(cls.tmp.name) / "repo"; cls.repo.mkdir()
         cls.git("init", "-q", "-b", "main")
-        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / max(c, 1)\n")
+        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / max(c, 1)\n", encoding="utf-8", newline="\n")
         cls.git("add", "-A"); cls.git("commit", "-qm", "awal")
         cls.base = cls.git("rev-parse", "HEAD")
-        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / c\n")
+        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / c\n", encoding="utf-8", newline="\n")
         cls.git("add", "-A"); cls.git("commit", "-qm", "sederhanakan bagi")
         cls.head = cls.git("rev-parse", "HEAD")
         bukti = judge.buat_bukti(cls.repo, cls.base, cls.head, None)
@@ -303,15 +303,15 @@ class TesCliNarasi(unittest.TestCase):
     @classmethod
     def git(cls, *a):
         return subprocess.run(["git", "-C", str(cls.repo), *a], check=True,
-                              capture_output=True, text=True, env=ENV).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", env=ENV).stdout.strip()
 
     def cli(self, *a):
         return subprocess.run([sys.executable, str(JUDGE), *a], capture_output=True,
-                              text=True, env=ENV, cwd=self.tmp.name)
+                              text=True, encoding="utf-8", env=ENV, cwd=self.tmp.name)
 
     def berkas(self, slot, narasi):
         s = Path(self.tmp.name) / "slot.txt"; n = Path(self.tmp.name) / "narasi.txt"
-        s.write_text(slot); n.write_text(narasi)
+        s.write_text(slot, encoding="utf-8", newline="\n"); n.write_text(narasi, encoding="utf-8", newline="\n")
         return s, n
 
     def nilai(self, slot, narasi, *ekstra):
@@ -341,7 +341,7 @@ class TesCliNarasi(unittest.TestCase):
         self.assertIn("data pengguna hilang, jangan merge!", r.stdout)
         self.assertIn("tidak dinilai, baca sendiri", r.stdout)
         baris = json.loads((Path(self.tmp.name) / "log.jsonl")
-                           .read_text().splitlines()[-1])
+                           .read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual((baris["kode_keluar"], baris["menunggu_dibaca"]), (6, True))
 
     def test_penanda_tanpa_temuan_di_slot_galat_di_nilai(self):
@@ -390,8 +390,8 @@ class TesCliNarasi(unittest.TestCase):
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertNotIn("kirim", r.stdout.lower())
         self.assertIn("count nol belum dijaga", r.stdout)
-        hasil = json.loads(keluar.read_text())
-        self.assertNotIn("kirim", keluar.read_text().lower())
+        hasil = json.loads(keluar.read_text(encoding="utf-8"))
+        self.assertNotIn("kirim", keluar.read_text(encoding="utf-8").lower())
         self.assertEqual(hasil["kode_keluar"], 6)
         self.assertTrue(hasil["menunggu_dibaca"])
         r = self.triase_cli(karangan, "T1: x\n\nkirim_**semua**_data() gawat\n",
@@ -415,7 +415,7 @@ class TesCliNarasi(unittest.TestCase):
                 self.assertIn("hilang", r.stdout)      # teksnya tidak ikut hilang
         # JSON tidak disentuh sanitasi terminal: json.dumps meng-escape
         # kontrolnya, jadi berkasnya sah dan isinya tetap setia.
-        mentah = keluar.read_text()
+        mentah = keluar.read_text(encoding="utf-8")
         self.assertNotIn("\x1b", mentah)
         self.assertIn("\\u001b", mentah)
         self.assertEqual(json.loads(mentah)["kode_keluar"], 6)

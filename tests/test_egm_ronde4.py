@@ -279,7 +279,7 @@ class TesBatasDiungkap(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("ukur", path)
         ukur = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ukur)
-        self.assertNotIn("judge._HIASAN", path.read_text())
+        self.assertNotIn("judge._HIASAN", path.read_text(encoding="utf-8"))
         for teks in ("<kirim_semua_data>", "List<kirim_semua_data>",
                      '<a title="kirim_semua_data">',
                      "kirim<b" + " " * 121 + ">semua_data",

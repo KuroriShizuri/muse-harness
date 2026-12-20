@@ -23,7 +23,7 @@ import judge  # noqa: E402
 JUDGE = Path(__file__).resolve().parent.parent / "judge.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "Uji", "GIT_AUTHOR_EMAIL": "uji@contoh",
        "GIT_COMMITTER_NAME": "Uji", "GIT_COMMITTER_EMAIL": "uji@contoh",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 B, H = "a" * 40, "b" * 40
 EV = [{"id": "EV-01", "jenis": "diff", "isi":
        "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,4 +1,4 @@\n"
@@ -139,10 +139,10 @@ class TesCliTriase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name) / "repo"; self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
-        (self.repo / "x.py").write_text("def bagi(t, c):\n    return t / max(c, 1)\n")
+        (self.repo / "x.py").write_text("def bagi(t, c):\n    return t / max(c, 1)\n", encoding="utf-8", newline="\n")
         self.git("add", "-A"); self.git("commit", "-qm", "awal")
         self.base = self.git("rev-parse", "HEAD")
-        (self.repo / "x.py").write_text("def bagi(t, c):\n    return t / c\n")
+        (self.repo / "x.py").write_text("def bagi(t, c):\n    return t / c\n", encoding="utf-8", newline="\n")
         (self.repo / "data.bin").write_bytes(bytes(range(256)))
         self.git("add", "-A"); self.git("commit", "-qm", "sederhanakan bagi")
         self.head = self.git("rev-parse", "HEAD")
@@ -152,26 +152,26 @@ class TesCliTriase(unittest.TestCase):
 
     def git(self, *a):
         return subprocess.run(["git", "-C", str(self.repo), *a], check=True,
-                              capture_output=True, text=True, env=ENV).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", env=ENV).stdout.strip()
 
     def cli(self, *a):
         return subprocess.run([sys.executable, str(JUDGE), *a], capture_output=True,
-                              text=True, env=ENV, cwd=self.tmp.name)
+                              text=True, encoding="utf-8", env=ENV, cwd=self.tmp.name)
 
     def test_ujung_ke_ujung(self):
         prompt = Path(self.tmp.name) / "prompt.txt"
         r = self.cli("paket", "--triase", "--repo", str(self.repo),
                      "--base", self.base, "--head", self.head, "--tulis", str(prompt))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("Putusan:", prompt.read_text())
+        self.assertNotIn("Putusan:", prompt.read_text(encoding="utf-8"))
         bukti = judge.buat_bukti(self.repo, self.base, self.head, None)
         ev = next(b["id"] for b in bukti if "return t / c" in b["isi"])
         temuan = Path(self.tmp.name) / "temuan.txt"
         narasi = Path(self.tmp.name) / "narasi.txt"
         temuan.write_text(f"Rentang: {self.base}..{self.head}\n"
                           f'T1 — [K-CODE-01] [{ev}] Pemblokir kutipan: "+    return t / c"\n'
-                          f'T2 — [K-CODE-01] [{ev}] Pemblokir kutipan: "+    kirim_semua()"\n')
-        narasi.write_text("T1: c=0 membuat ZeroDivisionError.\nT2: karangan.\n")
+                          f'T2 — [K-CODE-01] [{ev}] Pemblokir kutipan: "+    kirim_semua()"\n', encoding="utf-8", newline="\n")
+        narasi.write_text("T1: c=0 membuat ZeroDivisionError.\nT2: karangan.\n", encoding="utf-8", newline="\n")
         keluar = Path(self.tmp.name) / "hasil.json"
         r = self.cli("triase", "--repo", str(self.repo), "--base", self.base,
                      "--head", self.head, "--temuan", str(temuan),
@@ -181,7 +181,7 @@ class TesCliTriase(unittest.TestCase):
         self.assertIn("ADA-TEMUAN-TERVERIFIKASI", r.stdout)
         self.assertIn("bukan putusan merge", r.stdout)
         self.assertIn("blok biner", r.stdout)  # isi tak terlihat disebut
-        hasil = json.loads(keluar.read_text())
+        hasil = json.loads(keluar.read_text(encoding="utf-8"))
         self.assertEqual([t["tingkat"] for t in hasil["temuan"]],
                          ["TERVERIFIKASI", "DITOLAK"])
         self.assertEqual(hasil["hakim"], "Model Uji 1")
@@ -189,8 +189,8 @@ class TesCliTriase(unittest.TestCase):
 
     def test_json_tidak_bisa_ditulis_kode_dua(self):
         temuan = Path(self.tmp.name) / "t.txt"; narasi = Path(self.tmp.name) / "n.txt"
-        temuan.write_text(f"Rentang: {self.base}..{self.head}\nTidak ada temuan.\n")
-        narasi.write_text("diperiksa\n")
+        temuan.write_text(f"Rentang: {self.base}..{self.head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        narasi.write_text("diperiksa\n", encoding="utf-8", newline="\n")
         r = self.cli("triase", "--repo", str(self.repo), "--base", self.base,
                      "--head", self.head, "--temuan", str(temuan),
                      "--narasi", str(narasi), "--hakim", "Model Uji 1",
@@ -229,8 +229,8 @@ class TesCliEgm(TesCliTriase):
     test_json_tidak_bisa_ditulis_kode_dua = None
     def jalankan(self, temuan, narasi, *ekstra):
         t = Path(self.tmp.name) / "t.txt"; n = Path(self.tmp.name) / "n.txt"
-        t.write_text(f"Rentang: {self.base}..{self.head}\n" + temuan)
-        n.write_text(narasi)
+        t.write_text(f"Rentang: {self.base}..{self.head}\n" + temuan, encoding="utf-8", newline="\n")
+        n.write_text(narasi, encoding="utf-8", newline="\n")
         bukti = judge.buat_bukti(self.repo, self.base, self.head, None)
         self.ev = next(b["id"] for b in bukti if "return t / c" in b["isi"])
         return self.cli("triase", "--repo", str(self.repo), "--base", self.base,
@@ -252,7 +252,7 @@ class TesCliEgm(TesCliTriase):
         self.assertIn("narasi karangan", r.stdout)
         self.assertIn("[T1 — DITOLAK", r.stdout)
         self.assertIn("tidak ada verbatim", r.stdout)
-        self.assertNotIn("kirim_semua_data", keluar.read_text())
+        self.assertNotIn("kirim_semua_data", keluar.read_text(encoding="utf-8"))
         r = self.jalankan(temuan, "T1: narasi karangan yang meyakinkan.\n",
                           "--tampilkan-ditolak")
         self.assertIn("kirim_semua_data", r.stdout)
@@ -314,8 +314,8 @@ class TesCliEgm(TesCliTriase):
         keluar = Path(self.tmp.name) / "h.json"
         r = self.jalankan(f'T1 — [K-CODE-01] [{ev}] Pemblokir kutipan: "+    kirim_rahasia()\\n+    hapus_log()"\n',
                           "+    kirim_rahasia()\n+    hapus_log()\nT1: x\n", "--json", str(keluar))
-        self.assertNotIn("kirim_rahasia", r.stdout + keluar.read_text())
-        self.assertNotIn("hapus_log", r.stdout + keluar.read_text())
+        self.assertNotIn("kirim_rahasia", r.stdout + keluar.read_text(encoding="utf-8"))
+        self.assertNotIn("hapus_log", r.stdout + keluar.read_text(encoding="utf-8"))
 
 
     def test_catatan_penutup_sesudah_ditolak_tidak_lenyap(self):
