@@ -42,6 +42,7 @@ negatif gerbangnya, ada di laporan/.
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -170,6 +171,7 @@ MIN_KUTIPAN = 8  # karakter bukan-spasi, sama dengan kontrak terukur
 TANDA_BINER = "catatan-alat: isi biner ditahan"
 TANDA_NON_UTF8 = "catatan-alat: bukan UTF-8 sah"
 TANDA_SUBMODULE = "catatan-alat: isi submodule tidak ditampilkan"
+TANDA_LFS = "catatan-alat: pointer Git LFS (isi asli di luar repo)"
 BARIS_BINER = (f"{TANDA_BINER} (Binary files differ) — berkas ini mengandung "
                "byte NUL, jadi isinya tidak ditampilkan; perlakukan isinya "
                "sebagai TIDAK TERBUKTI.")
@@ -179,6 +181,10 @@ BARIS_SUBMODULE = (f"{TANDA_SUBMODULE} — blok ini gitlink (mode 160000); yang 
                    "terlihat hanya hash commit submodule, karena isinya ada "
                    "di repo lain dan tidak ikut paket ini; perlakukan isi "
                    "submodule sebagai TIDAK TERBUKTI.")
+BARIS_LFS = (f"{TANDA_LFS} — berkas ini hanya pointer Git LFS (versi, oid "
+             "sha256, ukuran); isi asli berkas besar di baliknya ada di luar "
+             "objek git dan tidak ikut paket ini; perlakukan isi aslinya "
+             "sebagai TIDAK TERBUKTI.")
 # Mode gitlink hanya dibaca dari kepala diff, sebelum hunk pertama,
 # dengan bentuk persis yang ditulis git. Baris isi selalu berawalan
 # "+", "-", atau spasi, dan nama berkas yang kebetulan memuat 160000
@@ -186,6 +192,19 @@ BARIS_SUBMODULE = (f"{TANDA_SUBMODULE} — blok ini gitlink (mode 160000); yang 
 RE_GITLINK = re.compile(
     rb"^(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000"
     rb"|(?:new file|deleted file|old|new) mode 160000)$")
+# Spesifikasi pointer Git LFS v1 (maks. 1024 byte, baris pertama
+# persis versi, wajib memuat oid sha256 64 heks dan size bilangan
+# bulat tak-negatif, opsional ext-<n>-<kunci>). Diperiksa dari blob
+# git utuh (<= 1024 byte) kedua sisi yang diperoleh lewat git diff
+# --raw -z, bukan potongan hunk, agar pointer ber-ext-* tidak lolos
+# dan dokumen teks yang mengutip contoh pointer tidak ikut tertandai.
+RE_HUNK_KEPALA = re.compile(rb"^(@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)(?: .*)?$")
+LFS_BATAS_BYTE = 1024
+LFS_VERSI = b"version https://git-lfs.github.com/spec/v1"
+RE_LFS_OID = re.compile(rb"^oid sha256:[0-9a-f]{64}$")
+RE_LFS_SIZE = re.compile(rb"^size [0-9]+$")
+RE_LFS_EXT = re.compile(rb"^ext-\d+-[a-z0-9.-]+ .+$")
+BATAS_BESAR = 400_000
 
 RE_PUTUSAN = re.compile(r"^Putusan: (VALID|TIDAK VALID)\.$")
 RE_RENTANG = re.compile(r"^Rentang: ([0-9a-f]{40}|[0-9a-f]{64})\.\.([0-9a-f]{40}|[0-9a-f]{64})$")
@@ -216,16 +235,76 @@ def mati(pesan):
 
 # ---------------------------------------------------------------- git
 
-def git(repo, *argumen):
+# Konfigurasi tampilan git yang dipatok di satu titik pada git().
+# -c menang atas konfigurasi sistem, global, repo (.git/config),
+# maupun variabel lingkungan GIT_CONFIG_*, sehingga opsi tampilan
+# lokal tidak pernah menggeser urutan blok, bentuk hunk, atau
+# encoding pesan commit antara mode paket dan nilai/triase.
+GIT_KONFIG = (
+    "core.quotepath=false",
+    f"core.attributesFile={os.devnull}",
+    "core.useReplaceRefs=false",
+    "color.ui=false",
+    f"diff.orderFile={os.devnull}",
+    "diff.suppressBlankEmpty=false",
+    "diff.renames=true",
+    "diff.renameLimit=0",
+    "diff.external=",
+    "diff.noprefix=false",
+    "diff.mnemonicPrefix=false",
+    "diff.relative=false",
+    "diff.ignoreSubmodules=none",
+    "diff.submodule=short",
+    "diff.interHunkContext=0",
+    "diff.context=3",
+    "diff.algorithm=myers",
+    "diff.indentHeuristic=true",
+    "diff.colorMoved=no",
+    "submodule.recurse=false",
+    "i18n.commitEncoding=utf-8",
+    "i18n.logOutputEncoding=utf-8",
+    "log.decorate=no",
+    "log.showSignature=false",
+    "log.mailmap=false",
+    "log.follow=false",
+    "log.showRoot=true",
+)
+
+
+# Variabel lingkungan GIT_* yang dapat menggeser keluaran atau mengarahkan
+# git ke repo/objek lain (mis. GIT_DIFF_OPTS, GIT_DIR, GIT_WORK_TREE,
+# GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY, GIT_CONFIG_*, GIT_EXTERNAL_DIFF,
+# GIT_NAMESPACE, GIT_REPLACE_REF_BASE). Hanya GIT_EXEC_PATH dan lokasi/flag
+# berkas konfigurasi global/sistem yang dipertahankan (agar safe.directory
+# dan GIT_CONFIG_NOSYSTEM tetap bekerja; opsi tampilan di dalamnya tetap
+# dikalahkan oleh -c di GIT_KONFIG). GIT_ATTR_NOSYSTEM=1 dipatok agar
+# /etc/gitattributes tidak pernah menggeser diff.
+_GIT_ENV_IZIN = frozenset({
+    "GIT_EXEC_PATH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+})
+
+
+def _env_git():
+    """Lingkungan bersih untuk subproses git agar env tidak menggeser repo/diff."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("GIT_") or k in _GIT_ENV_IZIN}
+    env["GIT_ATTR_NOSYSTEM"] = "1"
+    env["LC_ALL"] = "C"
+    return env
+
+
+def git(repo, *argumen, masukan=None):
     """Keluaran git sebagai byte; pemanggil yang memutuskan soal encoding.
 
     errors="replace" di sini dulu merusak diff non-UTF-8 diam-diam,
     jadi tidak ada lagi dekode yang menelan byte di lapisan ini.
     """
+    konfig = [x for k in GIT_KONFIG for x in ("-c", k)]
     try:
         hasil = subprocess.run(
-            ["git", "-C", str(repo), "-c", "core.quotepath=false", *argumen],
-            capture_output=True,
+            ["git", "-C", str(repo), *konfig, *argumen],
+            input=masukan, capture_output=True, env=_env_git(),
         )
     except OSError as e:
         mati(f"git tidak bisa dijalankan: {e}")
@@ -282,12 +361,121 @@ def selesaikan_rentang(repo, base, head):
 def leluhur(repo, base, head):
     if base == pohon_kosong(repo):
         return True  # pohon kosong mendahului commit apa pun
-    return subprocess.run(["git", "-C", str(repo), "merge-base",
+    konfig = [x for k in GIT_KONFIG for x in ("-c", k)]
+    return subprocess.run(["git", "-C", str(repo), *konfig, "merge-base",
                            "--is-ancestor", base, head],
-                          capture_output=True).returncode == 0
+                          capture_output=True, env=_env_git()).returncode == 0
 
 
-def _sajikan_bagian(baris):
+def _adalah_pointer_lfs(sisi):
+    """Apakah seluruh baris sisi berkas ini adalah pointer Git LFS v1 sah?"""
+    if len(sisi) < 3 or len(sisi) > 32 or sisi[0] != LFS_VERSI:
+        return False
+    if sum(len(b) + 1 for b in sisi) - 1 > LFS_BATAS_BYTE:
+        return False
+    try:
+        b"".join(sisi).decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    ada_oid = ada_size = False
+    kunci_ext = set()
+    for b in sisi[1:]:
+        if RE_LFS_OID.match(b):
+            if ada_oid:
+                return False
+            ada_oid = True
+        elif RE_LFS_SIZE.match(b):
+            if ada_size:
+                return False
+            ada_size = True
+        elif RE_LFS_EXT.match(b):
+            kunci = b.split(b" ", 1)[0]
+            if kunci in kunci_ext:
+                return False
+            kunci_ext.add(kunci)
+        else:
+            return False
+    return ada_oid and ada_size
+
+
+def _adalah_pointer_lfs_blob(blob):
+    """Periksa byte blob utuh (<= 1024 byte, tanpa NUL) sebagai pointer LFS v1."""
+    if not blob or len(blob) > LFS_BATAS_BYTE or b"\x00" in blob:
+        return False
+    return _adalah_pointer_lfs(blob.replace(b"\r\n", b"\n").splitlines())
+
+
+def _entri_raw_diff(repo, base, head):
+    """Daftar (mode_lama, mode_baru, sha_lama, sha_baru) sejajar blok --patch."""
+    mentah = git(repo, "diff", "--raw", "-z", "--no-abbrev",
+                 "--no-relative", "--ignore-submodules=none",
+                 "--find-renames", base, head, "--")
+    bagian = mentah.split(b"\x00")
+    entri, i = [], 0
+    while i < len(bagian):
+        meta = bagian[i]
+        if not meta or not meta.startswith(b":"):
+            i += 1
+            continue
+        kolom = meta[1:].decode("ascii").split(" ")
+        mode_lama, mode_baru, sha_lama, sha_baru, status = kolom[:5]
+        # R/C membawa dua path (lama dan baru), sisanya satu path.
+        i += 3 if status[:1] in ("R", "C") else 2
+        s_lama = None if set(sha_lama) == {"0"} else sha_lama
+        s_baru = None if set(sha_baru) == {"0"} else sha_baru
+        if status == "T":
+            # Di --patch, perubahan jenis (mis. berkas <-> symlink/gitlink)
+            # terbit sebagai dua blok: hapus jenis lama lalu tambah jenis baru.
+            entri.append((mode_lama, "000000", s_lama, None))
+            entri.append(("000000", mode_baru, None, s_baru))
+        else:
+            entri.append((mode_lama, mode_baru, s_lama, s_baru))
+    return entri
+
+
+def _sha_pointer_lfs(repo, entri):
+    """Himpunan SHA blob (<= 1024 byte) yang sah sebagai pointer Git LFS v1."""
+    kandidat = set()
+    for mode_lama, mode_baru, sha_lama, sha_baru in entri:
+        if mode_lama == mode_baru and sha_lama == sha_baru:
+            continue  # pindah nama murni tanpa perubahan isi/mode
+        if mode_lama in ("100644", "100755") and sha_lama:
+            kandidat.add(sha_lama)
+        if mode_baru in ("100644", "100755") and sha_baru:
+            kandidat.add(sha_baru)
+    if not kandidat:
+        return set()
+    cek = git(repo, "cat-file",
+              "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+              masukan=("\n".join(sorted(kandidat)) + "\n").encode("ascii"))
+    kecil = []
+    for baris in cek.splitlines():
+        bagian = baris.decode("ascii", "replace").split(" ")
+        if len(bagian) == 3 and bagian[1] == "blob":
+            ukuran = int(bagian[2])
+            if 0 < ukuran <= LFS_BATAS_BYTE:
+                kecil.append(bagian[0])
+    if not kecil:
+        return set()
+    data = git(repo, "cat-file", "--batch",
+               masukan=("\n".join(kecil) + "\n").encode("ascii"))
+    lfs, pos = set(), 0
+    while pos < len(data):
+        nl = data.find(b"\n", pos)
+        if nl == -1:
+            break
+        kepala = data[pos:nl].decode("ascii", "replace").split(" ")
+        pos = nl + 1
+        if len(kepala) == 3 and kepala[1] == "blob":
+            ukuran = int(kepala[2])
+            isi = data[pos:pos + ukuran]
+            pos += ukuran + 1  # melewati byte isi dan LF penutup
+            if _adalah_pointer_lfs_blob(isi):
+                lfs.add(kepala[0])
+    return lfs
+
+
+def _sajikan_bagian(baris, lfs=False):
     """Satu bagian berkas: biner asli ditahan, teks tidak pernah ditahan.
 
     --text memaksa git menampilkan semuanya, termasuk berkas yang
@@ -298,15 +486,21 @@ def _sajikan_bagian(baris):
     ditampilkan, ditandai di kepalanya supaya tandanya ikut ke tiap
     hunk, dengan byte yang tidak sah sebagai ⟨0xNN⟩.
 
-    Gitlink submodule (mode 160000) ditandai dengan cara yang sama.
-    Hashnya tetap terlihat, karena itulah perubahan yang dicatat repo
-    ini, tapi isinya ada di repo lain dan tidak pernah masuk paket.
-    Tanpa penanda, bump hash yang kelihatan rutin mengundang hakim
+    Gitlink submodule (mode 160000) dan pointer Git LFS ditandai dengan
+    cara yang sama. Hash/pointernya tetap terlihat, karena itulah
+    perubahan yang dicatat repo ini, tapi isi aslinya ada di luar
+    objek git dan tidak pernah masuk paket. Tanpa penanda, bump hash
+    atau pointer tiga baris yang kelihatan rutin mengundang hakim
     meloloskannya tanpa pernah tahu ada isi yang tak terlihat.
     """
     while baris and not baris[-1]:
         baris.pop()
     baris = [b[:-1] if b.endswith(b"\r") else b for b in baris]  # CRLF -> LF
+    # Teks konteks sesudah @@ pada kepala hunk bergantung pada xfuncname /
+    # .git/info/attributes / .gitattributes; buang agar diff deterministik
+    # terhadap seluruh permukaan atribut git.
+    baris = [m.group(1) if b.startswith(b"@@ ") and (m := RE_HUNK_KEPALA.match(b))
+             else b for b in baris]
     kepala = []
     for b in baris:
         if b.startswith(b"@@ "):
@@ -314,12 +508,15 @@ def _sajikan_bagian(baris):
         kepala.append(b)
     gitlink = any(RE_GITLINK.match(b) for b in kepala)
     if any(b"\x00" in b for b in baris):
-        # Ganti jenis biner menjadi gitlink (atau sebaliknya) kena
-        # keduanya: isi binernya ditahan, isi submodulenya tak ada.
-        tanda = [BARIS_BINER] + ([BARIS_SUBMODULE] if gitlink else [])
+        # Ganti jenis biner menjadi gitlink/LFS (atau sebaliknya) kena
+        # keduanya: isi binernya ditahan, isi luar reponya tak ada.
+        tanda = ([BARIS_BINER]
+                 + ([BARIS_SUBMODULE] if gitlink else [])
+                 + ([BARIS_LFS] if lfs and not gitlink else []))
         return "\n".join([teks_setia(b) for b in kepala] + tanda)
+    lfs = lfs and not gitlink
     mentah = b"\n".join(baris)
-    tanda = [BARIS_SUBMODULE] if gitlink else []
+    tanda = ([BARIS_SUBMODULE] if gitlink else []) + ([BARIS_LFS] if lfs else [])
     try:
         teks = mentah.decode("utf-8").split("\n")
     except UnicodeDecodeError:
@@ -357,7 +554,20 @@ def ambil_diff(repo, base, head):
             sekarang = [baris]; bagian.append(sekarang)
         elif sekarang is not None:
             sekarang.append(baris)
-    return "\n".join(_sajikan_bagian(b) for b in bagian)
+    entri = _entri_raw_diff(repo, base, head)
+    sha_lfs = _sha_pointer_lfs(repo, entri)
+    hasil = []
+    for idx, b in enumerate(bagian):
+        lfs = False
+        if idx < len(entri):
+            mode_lama, mode_baru, sha_lama, sha_baru = entri[idx]
+            if not (mode_lama == mode_baru and sha_lama == sha_baru):
+                lfs = (
+                    (mode_lama in ("100644", "100755") and sha_lama in sha_lfs)
+                    or (mode_baru in ("100644", "100755") and sha_baru in sha_lfs)
+                )
+        hasil.append(_sajikan_bagian(b, lfs=lfs))
+    return "\n".join(hasil)
 
 
 def pesan_commit(repo, base, head):
@@ -1048,6 +1258,8 @@ RE_PROSA_JINAK = re.compile(r"""(?ix)
 # lebih backtick, atau tiga atau lebih tilde, berapa pun panjangnya;
 # yang menentukan hiasan atau isi adalah sisanya, bukan panjangnya.
 RE_PAGAR = re.compile(r"^\s*(?:`{3,}|~{3,})(.*)$")
+RE_PEMISAH_MD = re.compile(
+    r"^(?:[-*_]{3,}|:?-{2,}:?|:-+:|:-|-:|:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+)$")
 
 
 def _sisa_pagar(baris):
@@ -1056,30 +1268,51 @@ def _sisa_pagar(baris):
     return m.group(1).strip() if m else None
 
 
+def _kupas_awalan_markdown(mentah):
+    """Kupas awalan blok, checkbox, tabel, dan pembungkus emphasis sampai stabil."""
+    b = mentah.strip()
+    judul = False
+    while True:
+        awal = b
+        if m := re.match(r"^#{1,6}\s+(.*)$", b):
+            judul, b = True, m.group(1).strip()
+            continue
+        if b.startswith("|") and b.endswith("|") and len(b) > 1:
+            b = b[1:-1].strip()
+            continue
+        baru = re.sub(r"^(?:>\s*|[-*+]\s+|\d{1,3}[.)]\s+|\|\s*|\[[ xX]\]\s+)", "", b)
+        if baru != b:
+            b = baru.strip()
+            continue
+        if not re.fullmatch(r"[*_]+", b):
+            dikupas = False
+            for bungkus in ("**", "__", "*", "_"):
+                n = len(bungkus)
+                if len(b) > 2 * n and b.startswith(bungkus) and b.endswith(bungkus):
+                    b = b[n:-n].strip()
+                    dikupas = True
+                    break
+            if dikupas:
+                continue
+        if b == awal:
+            break
+    return b, judul
+
+
 def _normalkan_baris(mentah):
     """Kembalikan (teks, apakah_judul); hiasan markdown di luar kutipan saja."""
-    b = mentah.strip()
-    if re.fullmatch(r"[-*_]{3,}", b):
+    b, judul = _kupas_awalan_markdown(mentah)
+    if RE_PEMISAH_MD.fullmatch(b):
         return "", False
-    judul = False
-    if m := re.match(r"#{1,6}\s+(.*)$", b):
-        judul, b = True, m.group(1).strip()
-    for _ in range(4):  # > - 1. dan sejenisnya bisa bertumpuk
-        baru = re.sub(r"^(>\s*|[-*+]\s+|\d{1,3}[.)]\s+)", "", b)
-        if baru == b:
-            break
-        b = baru
-    if b.startswith("|") and b.endswith("|") and len(b) > 1:
-        b = b[1:-1].strip()
     if (sisa := _sisa_pagar(b)) is not None:
         # Definisi pagar yang sama dengan _ekstrak_slot, tilde
         # termasuk, dan sesudah awalan seperti > dibuang, jadi
         # > ~~~ juga hiasan. Pagar kosong tidak membawa apa pun;
         # yang membawa teks menyerahkan sisanya sebagai barisnya,
         # karena _ekstrak_slot sudah menggagalkan pagar berteks yang
-        # berdiri sendiri dan penanda narasi seperti ```T1 tidak
-        # boleh hilang hanya karena pagarnya tiga backtick, bukan
-        # empat.
+        # berdiri sendiri maupun di balik blockquote/daftar, dan
+        # penanda narasi seperti ```T1 tidak boleh hilang hanya
+        # karena pagarnya tiga backtick, bukan empat.
         if not sisa:
             return "", False
         b = sisa
@@ -1122,14 +1355,16 @@ def _ekstrak_slot(teks, galat):
     """
     slot = []
     for mentah in teks.splitlines():
-        if (sisa := _sisa_pagar(mentah)) is not None:
-            # ```Bug dan ```Peringatan dulu tertelan sebagai tag bahasa
-            # pagarnya, jadi peringatan satu kata hilang tanpa galat.
-            # Pagar kosong tetap hiasan yang diabaikan, berapa pun
-            # panjang backtick atau tilde-nya, dan isinya dinilai
-            # baris per baris seperti teks biasa; pagar yang membawa
-            # teks apa pun di barisnya sendiri adalah galat, termasuk
-            # tag bahasa yang sebenarnya jinak.
+        kupas, _ = _kupas_awalan_markdown(mentah)
+        if (sisa := _sisa_pagar(kupas)) is not None:
+            # ```Bug dan ```Peringatan (termasuk di balik blockquote
+            # atau bullet seperti > ```summary / - ```hasil) dulu
+            # tertelan sebagai tag bahasa atau prosa jinak. Pagar
+            # kosong tetap hiasan yang diabaikan, berapa pun panjang
+            # backtick atau tilde-nya, dan isinya dinilai baris per
+            # baris seperti teks biasa; pagar yang membawa teks apa
+            # pun di barisnya sendiri adalah galat, termasuk tag
+            # bahasa yang sebenarnya jinak.
             if sisa:
                 galat.append(f"pagar kode berisi teks: {mentah.strip()!r}")
             continue
@@ -1139,6 +1374,8 @@ def _ekstrak_slot(teks, galat):
         if RE_PUTUSAN_TRIASE.match(b) or RE_RENTANG.match(b) or RE_TEMUAN_TRIASE.match(b) \
                 or b == "Tidak ada temuan." or RE_MIRIP_SLOT.match(b):
             slot.append(b)
+        elif re.search(r"(?:`{3,}|~{3,})", kupas):
+            galat.append(f"pagar kode berisi teks: {mentah.strip()!r}")
         elif judul and b.casefold().rstrip(":.!,") in JUDUL_JINAK:
             pass
         elif not judul and _jinak(b):
@@ -1160,15 +1397,47 @@ TINGKAT = ("TERVERIFIKASI", "BERBUKTI-KUTIPAN", "DITOLAK")
 
 
 def _menyentuh_perubahan(isi, kutipan):
-    """Apakah kemunculan unik kutipan ini menumpang baris + atau -?"""
+    """Apakah kemunculan unik kutipan ini menumpang perubahan di blok diff?
+
+    Blok diff tanpa hunk (biner, perubahan mode, berkas kosong baru/hapus,
+    rename murni) tidak punya baris + atau -; seluruh isi blok adalah
+    catatan perubahannya sendiri. Pada blok ber-hunk, hanya baris + atau -
+    di badan hunk (sesudah "@@ ", sehingga +++/--- asli di badan hunk
+    tetap sah sementara kepala diff +++ b/... dan --- a/... sebelum "@@ "
+    tidak naik) serta penanda catatan-alat perubahan tak-terlihat
+    (submodule / pointer LFS) yang dihitung menyentuh perubahan. Newline
+    di ujung kutipan tidak menyeret baris tetangganya.
+    """
     pos = isi.find(kutipan)
     if pos == -1:
         return False
-    awal = isi.rfind("\n", 0, pos) + 1
-    akhir = isi.find("\n", pos + len(kutipan))
-    potong = isi[awal:len(isi) if akhir == -1 else akhir]
-    return any(b[:1] in "+-" and not b.startswith(("+++", "---"))
-               for b in potong.split("\n"))
+    tanpa_kiri = kutipan.lstrip("\n")
+    tanpa_kanan = kutipan.rstrip("\n")
+    if not tanpa_kanan:
+        return False
+    pos_awal = pos + (len(kutipan) - len(tanpa_kiri))
+    pos_akhir = pos + len(tanpa_kanan) - 1
+    if pos_awal > pos_akhir:
+        return False
+
+    baris_isi = isi.split("\n")
+    if not any(b.startswith("@@ ") for b in baris_isi):
+        return True
+
+    di_hunk = False
+    offset = 0
+    for b in baris_isi:
+        akhir_baris = offset + len(b)
+        if b.startswith("@@ "):
+            di_hunk = True
+        elif pos_awal < akhir_baris and pos_akhir >= offset:
+            if di_hunk:
+                if b[:1] in "+-":
+                    return True
+            elif b.startswith((TANDA_SUBMODULE, TANDA_LFS)):
+                return True
+        offset = akhir_baris + 1
+    return False
 
 
 # Penanda yang wajar ditulis hakim ceroboh, bukan hanya bentuk
@@ -1189,6 +1458,41 @@ RE_PENANDA = re.compile(r"""^
     (?!\w)(.*)$""", re.X)
 
 
+# Lanjutan kode yang sempit dan asimetris: kehilangan penanda asli lebih
+# berbahaya daripada baris kode yang disangka penanda (yang kedua jatuh
+# UNCLEAR yang terlihat, yang pertama menghilangkan galat yatim).
+# Penolakan kode hanya berlaku untuk pengenal rapat polos (T2/t2/T_2/t_2,
+# opsional diawali awalan diff +/-; hiasan markdown lain seperti judul #,
+# blockquote >, tabel |, daftar bernomor, checkbox, bold/italic/backtick,
+# maupun bentuk berpemisah T-2/T 2/T#2 tetap dibaca sebagai penanda).
+# Penugasan/perbandingan rapat hanya ditolak bila sisi kanannya berbentuk
+# kode (bukan prosa multi-kata). Penolakan akses atribut/metode, tuple
+# unpacking, anotasi tipe rapat ber-assign tunggal bersisi kanan kode,
+# serta ekspresi biner numerik dibatasi ke variabel rapat berhuruf kecil t.
+# Bentuk t - n tanpa pemisah penanda (:, ., ,, ;, —, –, ), ], -) tetap
+# dianggap pengurangan.
+_TIPE_NAMA = (
+    r"(?:int|float|str|bytes|bool|None|complex|object|list|dict|set|tuple|"
+    r"frozenset|bytearray|memoryview|Any|Optional|Union|List|Dict|Set|Tuple|"
+    r"FrozenSet|Sequence|Mapping|Iterable|Callable|Final|ClassVar|Literal)"
+)
+_TIPE_ATOM = rf"{_TIPE_NAMA}(?:\[[A-Za-z0-9_.,\[\]\s|]+\])?"
+_OP_KETAT = r"(?:==|!=|<=|>=|:=|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<|>>|=(?!>))"
+_ATOM_KODE = (
+    r"(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\([^()]*\)|\[[^\[\]]*\])*"
+    r"|-?\d+(?:\.\d+)?|\"[^\"]*\"|'[^']*'|\[[^\[\]]*\]|\{[^{}]*\})"
+)
+_RHS_KODE = rf"{_ATOM_KODE}(?:\s*(?:[+\-*/%&|^<>]|==|!=|<=|>=)\s*{_ATOM_KODE})*\s*;?$"
+RE_LANJUTAN_KODE_KETAT = re.compile(rf"^\s*{_OP_KETAT}\s*{_RHS_KODE}")
+RE_LANJUTAN_KODE_T_KECIL = re.compile(
+    r"^(?:"
+    r"\.[A-Za-z_]\w*(?:\s*\(|$|\s*[=.,;)\]}]|(?:\s*[+\-*/%&|^<>!]=?))"
+    rf"|,\s*[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*(?:=(?!>)|\+=|-=|:=)\s*{_RHS_KODE}"
+    rf"|\s*:\s*{_TIPE_ATOM}(?:\s*\|\s*{_TIPE_ATOM})*\s*(?<!=)=(?![=>])\s*{_RHS_KODE}"
+    r"|\s*[-+*/%&|^<>]\s*\d+\s*[;)\]]*$"
+    r")")
+
+
 def _penanda_narasi(baris):
     """Id kanonis bila baris ini membuka segmen, selain itu None.
 
@@ -1199,11 +1503,29 @@ def _penanda_narasi(baris):
     normalisasi membuang tanda bintangnya. Sekarang tidak ada sisa
     ternormalkan yang bisa bocor ke keluaran.
     """
+    # Hiasan markdown (judul #, blockquote >, tabel |, daftar bernomor,
+    # checkbox, bold/italic/backtick) dan bentuk berpemisah (T-2, T 2, T#2)
+    # adalah bukti penanda. Penolakan operator/kode hanya berlaku untuk
+    # pengenal rapat polos (opsional diawali penanda diff +/-).
+    tanpa_diff = re.sub(r"^[+-]\s*", "", baris.strip())
+    polos = bool(re.match(r"^[Tt](?:\s*[-_#]\s*|\s+)?\d+(?![\w*`_])", tanpa_diff))
+    rapat = bool(re.match(r"^[Tt]_?\d+(?![\w*`_])", tanpa_diff))
+    if rapat and re.match(r"^t\d+\s+\*\s+\d+\s*[;)\]]*$", tanpa_diff):
+        return None
     b, _ = _normalkan_baris(baris)
     b = re.sub(r"^[^\w\[\(#]+", "", b)  # emoji atau simbol di depan
     m = RE_PENANDA.match(b)
     if not m or not re.match(r"(?:\s|[:.,;\])—–-]|$)", m.group(3)):
         return None  # "t1=5" adalah variabel, bukan penanda temuan
+    sisa = m.group(3)
+    if rapat:
+        if RE_LANJUTAN_KODE_KETAT.match(sisa):
+            return None  # "t2 = open_conn()", "T2 = 42", "t2 == 0" adalah kode
+        if re.match(r"^t_?\d+(?!\w)", b) and RE_LANJUTAN_KODE_T_KECIL.match(sisa):
+            return None  # "t2.close()", "t2, t3 = ...", "t2: int = 5", "t2 - 1"
+    if (polos and re.match(r"^t\s+-\s+\d+$", b[:m.start(3)])
+            and not re.match(r"^\s*[:.,;—–\)\]-]", sisa)):
+        return None  # "t - 1" tanpa pemisah penanda adalah pengurangan
     nomor = m.group(1) or m.group(2)
     # Nomor raksasa tidak boleh lewat int(); nol di depannya saja dibuang.
     return f"T{nomor.lstrip('0') or '0'}"
@@ -2271,6 +2593,11 @@ def cetak_triase(hasil, base, head, tampilkan_ditolak=False):
 
 # ----------------------------------------------------------------- CLI
 
+def _ukuran_bukti(bukti):
+    """Total karakter semua blok bukti (diff maupun log tes)."""
+    return sum(len(b["isi"]) for b in bukti)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="judge.py", description=__doc__.split("\n")[0])
     p.add_argument("--version", action="version", version=VERSI)
@@ -2335,7 +2662,7 @@ def main(argv=None):
     if a.mode == "paket":
         bangun = buat_prompt_triase if a.triase else buat_prompt
         prompt = bangun(base, head, pesan_commit(a.repo, base, head), bukti)
-        if len(prompt) > 400_000:
+        if len(prompt) > BATAS_BESAR:
             print(f"peringatan: prompt {len(prompt)} karakter; pertimbangkan "
                   "memecah rentang commitnya", file=sys.stderr)
         if a.tulis:
@@ -2378,6 +2705,7 @@ def main(argv=None):
             "sha256_log_tes": tes["sha256"] if tes else None,
             "blok_biner_ditahan": bertanda_triase(TANDA_BINER),
             "blok_submodule_tak_ditampilkan": bertanda_triase(TANDA_SUBMODULE),
+            "blok_pointer_lfs": bertanda_triase(TANDA_LFS),
             "blok_non_utf8": bertanda_triase(TANDA_NON_UTF8)})
         if a.json:
             keluar = hasil
@@ -2400,13 +2728,18 @@ def main(argv=None):
         # supaya daftar yang pendek tidak kelihatan lebih bersih daripada
         # paket yang sebenarnya dibaca hakim.
         for tanda, label in ((TANDA_BINER, "blok biner yang isinya ditahan"),
-                             (TANDA_SUBMODULE, "blok submodule yang isinya tidak ditampilkan")):
+                             (TANDA_SUBMODULE, "blok submodule yang isinya tidak ditampilkan"),
+                             (TANDA_LFS, "blok pointer Git LFS yang isi aslinya di luar repo")):
             if blok := bertanda_triase(tanda):
                 _cetak(f"  peringatan: {len(blok)} {label} ({', '.join(blok)}); "
                       "daftar di atas tidak menilai isinya")
-        if sum(len(b["isi"]) for b in bukti) > 400_000:
-            _cetak("  peringatan: diff sebesar ini hampir pasti tidak terbaca "
-                  "hakim utuh, pecah rentangnya")
+        if blok := bertanda_triase(TANDA_NON_UTF8):
+            _cetak(f"  peringatan: {len(blok)} blok bukan UTF-8 sah ({', '.join(blok)}); "
+                  "isinya tetap terlihat hakim sebagai penanda byte ⟨0xNN⟩, bukan ditahan")
+        ukuran = _ukuran_bukti(bukti)
+        if ukuran > BATAS_BESAR:
+            _cetak(f"  peringatan: bukti {ukuran} karakter; paket sebesar ini "
+                  "hampir pasti tidak terbaca hakim utuh, pecah rentangnya")
         return hasil["kode_keluar"]
 
     try:
@@ -2442,6 +2775,7 @@ def main(argv=None):
         "sha256_log_tes": tes["sha256"] if tes else None,
         "blok_biner_ditahan": bertanda(TANDA_BINER),
         "blok_submodule_tak_ditampilkan": bertanda(TANDA_SUBMODULE),
+        "blok_pointer_lfs": bertanda(TANDA_LFS),
         "blok_non_utf8": bertanda(TANDA_NON_UTF8),
     }
     try:
@@ -2463,13 +2797,18 @@ def main(argv=None):
     # hasilnya lebih bersih daripada kenyataannya.
     for kunci, label in (("blok_biner_ditahan", "isi biner ditahan"),
                          ("blok_submodule_tak_ditampilkan",
-                          "isi submodule tidak ditampilkan")):
+                          "isi submodule tidak ditampilkan"),
+                         ("blok_pointer_lfs",
+                          "pointer Git LFS (isi asli di luar repo)")):
         if catatan[kunci]:
             _cetak(f"  peringatan: {label} di {', '.join(catatan[kunci])}; "
                   "isi itu tidak terlihat hakim dan tidak ikut dinilai")
-    ukuran = sum(len(b["isi"]) for b in bukti if b["jenis"] == "diff")
-    if ukuran > 400_000:
-        _cetak(f"  peringatan: bukti {ukuran} karakter; diff sebesar ini "
+    if catatan["blok_non_utf8"]:
+        _cetak(f"  peringatan: bukan UTF-8 sah di {', '.join(catatan['blok_non_utf8'])}; "
+              "isinya tetap terlihat hakim sebagai penanda byte ⟨0xNN⟩, bukan ditahan")
+    ukuran = _ukuran_bukti(bukti)
+    if ukuran > BATAS_BESAR:
+        _cetak(f"  peringatan: bukti {ukuran} karakter; paket sebesar ini "
               "hampir pasti tidak terbaca hakim utuh, pecah rentangnya")
     for t in temuan:
         _cetak(f"  {t['id']} [{t['kriteria']}] [{t['bukti']}] {t['severity']}")

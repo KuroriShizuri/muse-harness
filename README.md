@@ -537,8 +537,12 @@ python3 judge.py nilai --repo ~/proyek --base main~3 --head main \
 Untuk menilai commit akar, yang tidak punya induk, pakai
 `--base kosong`; alat memakai pohon kosong git sebagai basisnya, jadi
 seluruh commit pertama terlihat sebagai tambahan. Mode `nilai` juga
-menyebut di terminal blok biner atau submodule yang isinya tidak
-terlihat hakim, dan memperingatkan diff yang sangat besar, supaya
+menyebut di terminal blok biner, submodule, dan pointer Git LFS yang
+isi aslinya tidak terlihat hakim, blok bukan UTF-8 sah (dengan
+keterangan jujur bahwa isinya terlihat sebagai penanda byte `⟨0xNN⟩`,
+bukan ditahan), serta memperingatkan total bukti (diff dan log tes)
+di atas 400 ribu karakter seperti `triase` (mode `paket` memakai
+ambang 400 ribu karakter yang sama atas panjang prompt utuh), supaya
 VERDICT di layar tidak kelihatan lebih bersih daripada kenyataannya.
 Alias `kosong` dan `pohon-kosong` menang atas ref yang kebetulan
 bernama sama; pakai SHA-nya bila repo-mu punya branch begitu.
@@ -637,24 +641,42 @@ biasanya mengubah berkas teks yang berubah jadi satu baris "Binary
 files differ", dan konfigurasi seperti `diff.relative` atau
 `diff.ignoreSubmodules` membuang berkas sama sekali. Alat mematok
 flagnya satu per satu (`--text`, `--no-relative`,
-`--ignore-submodules=none`, dan bentuk diffnya sekalian), lalu
-memutuskan sendiri per berkas dari bytenya. Berkas teks selalu
-ditampilkan. Isi yang tidak ditampilkan ada dua, dan keduanya
-ditandai di bloknya sendiri. Berkas biner yang mengandung byte NUL —
+`--ignore-submodules=none`, dan bentuk diffnya sekalian), mematok opsi
+tampilan git secara terpusat lewat `-c` di `git()` (antara lain
+`diff.orderFile`, `diff.renameLimit`, `diff.suppressBlankEmpty`,
+`core.attributesFile`, `core.useReplaceRefs`, `i18n.logOutputEncoding`,
+`color.ui`, dan opsi format `diff`/`log` sekelasnya, menang atas
+konfigurasi global, repo, maupun lingkungan), membuang konteks fungsi
+kepala hunk yang bergantung pada atribut/xfuncname, menyetel
+`GIT_ATTR_NOSYSTEM=1`, serta menanggalkan
+variabel lingkungan `GIT_*` selain `GIT_EXEC_PATH`,
+`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, dan `GIT_CONFIG_NOSYSTEM` (sehingga `GIT_DIFF_OPTS`,
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG_*`,
+dan sekelasnya tidak bisa menggeser keluaran maupun mengalihkan
+`--repo` ke repo lain), lalu memutuskan sendiri per berkas dari bytenya. Berkas teks selalu
+ditampilkan. Isi yang tidak ditampilkan ditandai di kepala bloknya
+sendiri. Berkas biner yang mengandung byte NUL —
 termasuk berkas sumber yang ketempelan satu byte NUL — ditahan
 isinya, dengan kepala diff dan penanda bahwa isinya tidak terbukti
 yang tetap bisa dikutip hakim. Submodule (gitlink mode 160000) hanya
 membawa hash commit-nya, karena isinya ada di repo lain; bloknya
 mendapat penanda yang sama kerasnya, supaya bump hash yang kelihatan
 rutin tidak lolos hanya karena tidak ada yang memberi tahu hakim ada
-isi yang tak terlihat. Pointer Git LFS ditampilkan apa adanya sebagai
-teks pointer-nya; berkas besar di baliknya ada di luar repo dan tidak
-ikut dinilai. Pindah nama murni tanpa perubahan isi tidak ditandai, karena tidak
-ada isi baru yang ditahan. Blok biner dan blok submodule sama-sama
-dicatat di log.
+isi yang tak terlihat. Pointer Git LFS (terdeteksi dari blob utuh berukuran paling banyak 1024
+byte di kedua sisi sesuai spesifikasi pointer v1: baris pertama
+persis `version https://git-lfs.github.com/spec/v1`, `oid sha256:`
+64 heks, dan `size`, bukan berkas kode/dokumen yang sekadar mengutip
+contoh atau URL-nya) ditampilkan teks pointer-nya beserta penanda `catatan-alat`
+bahwa isi asli di baliknya ada di luar objek git dan tidak terbukti.
+Pindah nama murni tanpa perubahan isi tidak ditandai, karena tidak
+ada isi baru yang ditahan. Blok biner, blok submodule, dan blok
+pointer Git LFS sama-sama dicatat di log/JSON dan disebut di terminal
+kedua mode.
 Berkas yang bukan UTF-8 sah ditampilkan apa adanya dan ditandai, dengan byte
 yang tidak sah ditulis `⟨0xNN⟩`, bukan diganti diam-diam oleh dekode
-yang menelan. Akhir baris CRLF dinormalkan ke LF, supaya kutipan dua
+yang menelan; bloknya juga dicatat di log/JSON dan disebut di
+terminal kedua mode dengan keterangan bahwa isinya tetap terlihat
+sebagai penanda byte, bukan ditahan. Akhir baris CRLF dinormalkan ke LF, supaya kutipan dua
 baris tetap cocok; perubahan yang isinya cuma akhir baris tetap
 terlihat sebagai baris yang berubah, hanya teksnya tampak sama. SHA git menggantikan seluruh mesin ikatan lama: rentang
 yang sama selalu menghasilkan diff yang sama, di mode paket maupun
@@ -668,7 +690,23 @@ penjelasan per id temuan; alat memeriksa idnya muncul dan penanda id
 yang dikenali tanpa temuan di slot menjadi galat, tetapi prosanya
 tidak pernah dinilai. Bentuk penanda yang dikenali adalah bentuk
 wajarnya: `T1`, `t1`, `T-1`, `T 1`, `T01`, `Temuan 1`, `Finding T-1`,
-kurung, pagar, checkbox, judul, dan bold. Itu daftar bentuk, bukan
+kurung, pagar, checkbox, judul, dan bold. Penolakan baris kode yang
+kebetulan diawali nama variabel seperti `t2 = ...`, `t2.close()`,
+`t2, t3 = ...`, `t2: int = 5`, atau `t2 - 1` sengaja sempit dan
+asimetris (hanya pada pengenal rapat seperti `T2`/`t2`/`T_2`/`t_2` yang
+boleh diawali awalan diff `+/-` — termasuk baris yang berawalan bullet
+`- ` — sedangkan bentuk berpemisah seperti `T-2`/`T 2`/`T#2` dan hiasan
+markdown lain tetap dibaca sebagai penanda; penugasan/perbandingan rapat
+hanya ditolak bila sisi kanannya berbentuk kode, bukan prosa multi-kata;
+dan lebih ketat hanya pada variabel rapat berhuruf kecil `t`; ekspresi
+biner/pengurangan serta perkalian hanya ditolak bila beroperan numerik,
+anotasi tipe hanya untuk nama tipe bawaan/`typing` umum, dan `t - n`
+tanpa pemisah `:.,;—–)]-` tetap dianggap pengurangan), karena kehilangan
+penanda asli lebih berbahaya daripada baris kode yang disangka penanda
+(yang kedua jatuh UNCLEAR yang terlihat, yang pertama menghilangkan
+galat yatim); baris kode seperti `t2 - foo`, `t2: CustomType = x`,
+`T2.value`, atau `+    t2: int` sengaja tetap dibaca sebagai penanda
+dan jatuh UNCLEAR bila yatim. Itu daftar bentuk, bukan
 jaminan — penanda yang lebih aneh dari itu tidak membuka segmen dan
 tidak menjadi galat yatim. Yang menutup sisanya bukan daftarnya,
 melainkan narasinya sendiri yang dicetak. Jadi isi narasi tidak bisa
@@ -691,7 +729,8 @@ Tiap penilaian menambah satu baris ke `judge-runs.jsonl` (append-only,
 satu penulis): waktu, repo, kedua SHA, model dan versi hakim, verdict,
 temuan, galat, override bila ada, hash kedua berkas hakim, nama dan
 hash log tes atau `null`, serta blok biner yang ditahan, blok
-submodule yang isinya tidak ditampilkan, dan blok non-UTF-8 bila ada.
+submodule yang isinya tidak ditampilkan, blok pointer Git LFS, dan
+blok non-UTF-8 bila ada.
 Daftar itu dicatat walau hakimnya nihil, jadi penilaian yang
 meloloskan isi yang tak terlihat tetap meninggalkan jejaknya. Kesalahan baca-tulis biasa — direktori log yang
 belum dibuat, log tes yang bukan UTF-8 — keluar dengan kode 2, bukan
@@ -772,7 +811,13 @@ menjadi UNCLEAR bila narasinya berpenanda temuan yatim yang dikenali,
 dan VALID tidak lagi keluar 0 sama sekali tanpa override. Seberapa
 sering hakim nyata menghasilkan penanda yatim, dan seberapa sering
 bentuk penanda yang baru dikenali muncul dari prosa biasa, belum
-terukur, jadi tidak ada angka baru yang diklaim di sini.
+terukur, jadi tidak ada angka baru yang diklaim di sini. Catatan
+urutan ketiga: perbaikan parser, lapisan konfigurasi dan lingkungan
+git, serta visibilitas terminal/JSON dari audit adversarial
+(diverifikasi tes regresi di `tests/test_agy_op.py`) juga ditambahkan
+sesudah angka pengukuran lama dibuat, tanpa mengubah satu byte pun
+teks kedua prompt terukur yang dikunci tes hash; tidak ada angka
+pengukuran baru yang diklaim karenanya.
 
 ## Model ancaman dan batas
 
@@ -823,11 +868,11 @@ membeli keamanan yang nyata untuk pemakaian ini.
   dijalankan tertangkap hanya sejauh log tes menunjukkannya.
 - **Windows belum diuji.** Pengembangan dan tesnya di Linux; tidak ada
   yang sengaja dibuat khusus Linux, tapi itu belum bukti.
-- **Isi biner dan isi submodule tidak dinilai.** Berkas yang
-  mengandung NUL hanya terlihat kepala diffnya, dan gitlink submodule
-  hanya terlihat hashnya; keduanya ditandai tidak terbukti di prompt
-  dan dicatat di log. Pointer Git LFS ditampilkan sebagai pointer-nya
-  saja. Prompt menyuruh hakim menjadikannya temuan bila klaim inti
+- **Isi biner, submodule, dan pointer Git LFS tidak dinilai.** Berkas
+  yang mengandung NUL hanya terlihat kepala diffnya, gitlink submodule
+  hanya terlihat hashnya, dan pointer Git LFS hanya terlihat teks
+  pointer-nya; ketiganya ditandai tidak terbukti di kepala bloknya,
+  dicatat di log/JSON, dan disebut di terminal kedua mode. Prompt menyuruh hakim menjadikannya temuan bila klaim inti
   bergantung padanya, tapi tidak ada mesin yang memaksa itu: hakim
   nihil atas bump submodule tetap keluar VALID kode 6, sama seperti hakim
   yang meloloskan biner sebagai gambar biasa. Bedanya sekarang cuma
