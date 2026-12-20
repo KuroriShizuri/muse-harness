@@ -1,3 +1,5 @@
+**ADVISORY, TIDAK DIPELIHARA, JANGAN DIPAKAI SEBAGAI GATE. Pemblokir markdown di kode ini bisa lolos tanpa error (fail-open). Hanya untuk riwayat dan perbandingan. Alat aktif ada di root repo.**
+
 # muse-harness
 
 A judge harness for AI agents: a mechanical way to have one model

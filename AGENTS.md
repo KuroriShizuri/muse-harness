@@ -22,3 +22,8 @@ Aturan yang menjaga alat ini tetap ramping:
   nama triase; itu perubahan perilaku gerbang yang belum diukur.
 - Laporan negatif gerbang tetap terbit di laporan/. Hasil triase yang
   bagus bukan alasan menghapus atau melunakkannya.
+- Repo ini hasil penggabungan 20 Desember 2026: alat aktif di akar,
+  harness lama di `arsip/` berstatus advisory. Jangan menghidupkan
+  kode arsip, memasukkannya ke CI atau packaging, atau melunakkan
+  peringatan di baris pertama README-nya. `laporan/verifikasi_gabungan.py`
+  satu-satunya yang menjalankannya, untuk membuktikan fail-open-nya.

@@ -1,4 +1,39 @@
-# Judge ramping
+# muse-harness
+
+Satu repo, satu alat aktif: `judge.py` di akar, bantuan triase untuk
+satu operator yang memeriksa kutipan temuan hakim LLM terhadap diff
+dari objek git sebelum operator membacanya. Alat ini bukan gerbang
+produksi dan bukan jaminan kode aman; `VALID` berarti hakim tidak
+melaporkan pemblokir dalam respons yang sah.
+
+Yang terbukti, persis sejauh datanya: pada alat final `80d9607`, 153 tes
+lulus tanpa skip, uji brutal 326 kasus tertutup sesudah perbaikannya,
+dan EGM blind lolos. Percobaan triase pra-registrasi 40 paket memberi
+42/42 kesepakatan dengan rater buta sekeluarga model untuk pemblokir
+berbukti kutipan, suntikan kutipan karangan teruji sintetis 0/120 sampai
+ke daftar operator, dan recall daftar 19/20. Yang belum diklaim sama
+jelasnya: belum ada validasi manusia, angka 42/42 bukan presisi
+terhadap kebenaran, hakim kedua belum terukur dalam laporan itu, dan
+Windows belum diuji.
+
+Kode lama di [`arsip/`](arsip/) berstatus advisory, tidak dipelihara,
+dan jangan dipakai sebagai gate, karena pemblokir markdown di sana
+bisa lolos tanpa peringatan.
+
+Reproduksi dari clone segar cukup satu perintah, tanpa instalasi atau
+dependensi selain Python 3.10+ dan git:
+
+```bash
+python3 -m unittest discover -s tests && python3 contoh/jalankan.py
+```
+
+Riwayatnya nyambung di repo ini: tag `legacy-final` menunjuk harness
+advisory `97a7cad`, tag `triage-final` menunjuk alat triase `80d9607`
+sebelum penggabungan, dan `laporan/verifikasi_gabungan.py` memeriksa
+isolasi arsip serta regresi fail-open markdown-nya. Penjelasan alat
+aktifnya dimulai tepat di bawah ini.
+
+## Alat aktif: judge ramping
 
 Alat triase untuk satu operator: hakim LLM membaca satu rentang commit
 git dan menyerahkan daftar temuan, lalu alat memeriksa tiap kutipan
