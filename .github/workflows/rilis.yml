@@ -53,7 +53,7 @@ jobs:
           python - <<'PY'
           import glob, tarfile, zipfile
           wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          assert [n for n in wheel if not n.startswith("muse_harness-")] == ["judge.py"], wheel
+          assert [n for n in wheel if ".dist-info/" not in n] == ["judge.py"], wheel
           sdist = tarfile.open(glob.glob("dist/*.tar.gz")[0]).getnames()
           akar = {n.split("/")[1] for n in sdist if "/" in n and n.split("/")[1]}
           boleh = {"LICENSE", "PKG-INFO", "README.md", "judge.py", "pyproject.toml",
@@ -61,6 +61,8 @@ jobs:
           assert akar <= boleh, sorted(akar)
           print("wheel hanya judge.py, sdist hanya isi yang disebut")
           PY
+          pip install --force-reinstall dist/*.whl
+          JUDGE_CMD=muse-harness python contoh/jalankan.py
       - name: Terbitkan rilis GitHub
         env:
           GH_TOKEN: ${{ github.token }}

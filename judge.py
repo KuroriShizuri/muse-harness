@@ -94,8 +94,24 @@ def _aman_terminal(teks):
     return RE_KONTROL.sub("", teks)
 
 
+class _PipaPutus(Exception):
+    """Pembaca stdout berhenti; hanya dari penulisan keluaran sendiri."""
+
+
+def _tulis_stdout(teks):
+    # EINVAL hanya berarti pipa tertutup di titik ini. Menangkapnya
+    # di sekeliling seluruh main() akan menelan galat I/O lain yang
+    # kebetulan ber-errno sama jadi keluar bersih.
+    try:
+        sys.stdout.write(teks)
+    except OSError as e:
+        if e.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
+        raise _PipaPutus from None
+
+
 def _cetak(teks=""):
-    print(_aman_terminal(teks))
+    _tulis_stdout(_aman_terminal(teks) + "\n")
 
 
 def _json_teks(objek, **kw):
@@ -2712,7 +2728,7 @@ def main(argv=None):
             # dicocokkan persis terhadapnya. Operator yang mencetaknya
             # ke terminal mewarisi karakter kontrol dari diff, pesan
             # commit, maupun log tes; --tulis menghindari itu.
-            sys.stdout.write(prompt)
+            _tulis_stdout(prompt)
         return 0
 
     if a.mode == "triase":
@@ -2875,9 +2891,10 @@ def jalankan():
     menemukan jalur yang diiklankan README justru yang tidak
     mendapat perbaikannya.
     """
+    globals()["_KODE_KELUAR"] = None
     try:
         return main()
-    except OSError as e:
+    except _PipaPutus:
         # Prompt yang dipipa ke `head` bukan galat alat, jadi paket
         # keluar nol tanpa traceback. Nilai dan triase lain soal:
         # kode keluarnya kontrak, dan pembaca yang berhenti di
@@ -2886,10 +2903,9 @@ def jalankan():
         # Windows melaporkan pipa yang ditutup sebagai EINVAL, bukan
         # BrokenPipeError, dan flush saat shutdown bisa menimpanya
         # dengan kode 120 kalau fd-nya tidak dialihkan dulu.
-        if e.errno not in (errno.EPIPE, errno.EINVAL):
-            raise
         try:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            fd = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(fd, sys.stdout.fileno()); os.close(fd)
         except OSError:
             pass
         return _KODE_KELUAR or 0
