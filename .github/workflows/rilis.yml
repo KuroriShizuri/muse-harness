@@ -8,7 +8,25 @@ permissions:
   contents: write
 
 jobs:
+  # Rilis menunggu matriks yang sama dengan CI. Tag dari commit yang
+  # merusak Windows tidak boleh terbit hanya karena Ubuntu hijau.
+  tes:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests
+      - run: python contoh/jalankan.py
+
   rilis:
+    needs: tes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,10 +42,10 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           assert tag == judge.__version__, (tag, judge.__version__)
           PY
-      - name: Tes penuh sebelum rilis
+      - name: Tag harus menunjuk commit di main
         run: |
-          python -m unittest discover -s tests
-          python contoh/jalankan.py
+          git fetch -q origin main
+          git merge-base --is-ancestor HEAD origin/main
       - name: Bangun sdist dan wheel
         run: |
           pip install "build==1.6.1"

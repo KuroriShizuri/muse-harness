@@ -91,14 +91,14 @@ Butuh Python 3.10+ dan git di PATH. Tidak ada dependensi runtime,
 jadi dua jalurnya sama-sama sah:
 
 ```bash
-pipx install git+https://github.com/KuroriShizuri/muse-harness
+pipx install git+https://github.com/KuroriShizuri/muse-harness@v1.2.0
 muse-harness --version
 
 # atau tanpa instalasi sama sekali, dari clone:
 python judge.py --version
 ```
 
-Paketnya hanya memuat `judge.py`. Harness lama tidak ikut terbungkus
+Wheel-nya hanya memuat `judge.py`, sdist-nya juga membawa tes. Harness lama tidak ikut terbungkus
 dan tidak punya entry point, dan CI memeriksa isi wheel-nya supaya itu
 tidak berubah diam-diam. Rilis bertag ada di GitHub Releases dengan
 sdist dan wheel; alat ini tidak diterbitkan ke PyPI, karena satu
@@ -939,7 +939,8 @@ membeli keamanan yang nyata untuk pemakaian ini.
   perbaikannya ada di `CHANGELOG.md`. Yang belum ada adalah pemakaian
   sungguhan di sana, dan satu bagian tes nama berkas ber-kutip, tab,
   dan newline hanya jalan di POSIX karena NTFS menolak nama seperti
-  itu.
+  itu di pohon kerja, padahal commit dari Linux bisa membawanya ke
+  clone Windows; jalur itu belum teruji di sana, bukan mustahil.
 - **Isi biner, submodule, dan pointer Git LFS tidak dinilai.** Berkas
   yang mengandung NUL hanya terlihat kepala diffnya, gitlink submodule
   hanya terlihat hashnya, dan pointer Git LFS hanya terlihat teks

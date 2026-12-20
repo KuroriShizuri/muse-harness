@@ -2867,9 +2867,16 @@ def main(argv=None):
     return kode
 
 
-if __name__ == "__main__":
+def jalankan():
+    """Titik masuk bersama perintah terpasang dan `python judge.py`.
+
+    Penanganan pipa dan Ctrl-C harus ada di sini, bukan di blok
+    __main__: entry point memanggil fungsi ini langsung, dan review
+    menemukan jalur yang diiklankan README justru yang tidak
+    mendapat perbaikannya.
+    """
     try:
-        raise SystemExit(main())
+        return main()
     except OSError as e:
         # Prompt yang dipipa ke `head` bukan galat alat, jadi paket
         # keluar nol tanpa traceback. Nilai dan triase lain soal:
@@ -2885,6 +2892,10 @@ if __name__ == "__main__":
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         except OSError:
             pass
-        raise SystemExit(_KODE_KELUAR or 0) from None
+        return _KODE_KELUAR or 0
     except KeyboardInterrupt:
-        raise SystemExit(130) from None
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(jalankan())

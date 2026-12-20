@@ -16,7 +16,7 @@ tertangkap apa pun.
 ### Diperbaiki
 
 - Windows, yang sebelumnya belum pernah diuji sama sekali. CI Windows
-  pertama gagal 45 fail dan 4 error, hampir semuanya satu akar: Python
+  pertama gagal 45 fail dan 4 error ([run-nya](https://github.com/KuroriShizuri/muse-harness/actions/runs/50631041003)), hampir semuanya satu akar: Python
   mewarisi cp1252 dari locale, jadi prompt dan peringatan yang memuat
   penanda `⟨0xNN⟩` jatuh dengan `UnicodeEncodeError`. Alat sekarang
   memaksa stdout/stderr ke UTF-8 ber-LF dan menulis berkas ber-LF,
@@ -53,14 +53,14 @@ tertangkap apa pun.
 - Cakupan dalam-proses 83%; jalur CLI dijalankan tes lewat subproses
   dan tidak terhitung di angka itu.
 
-## [1.1.0] - 2026-12-20
+## 1.1.0 (penomoran surut, tanpa tag) - 2026-12-20
 
 Sembilan temuan serangan adversarial tertutup dalam lima ronde
 (`2a729f5`, 177 tes), sesudah penggabungan satu repo di `935b4cd`:
 alat triase jadi isi utama, harness lama tinggal di `arsip/` berstatus
 advisory karena pemblokir markdown di sana masih bisa lolos diam-diam.
 
-## [1.0.0] - 2026-12-20
+## 1.0.0 (penomoran surut, tanpa tag) - 2026-12-20
 
 Alat triase final `80d9607` (tag `triage-final`), dengan percobaan
 triase pra-registrasi dan laporan negatif gerbangnya di `laporan/`.

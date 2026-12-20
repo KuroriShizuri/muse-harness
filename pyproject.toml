@@ -34,7 +34,7 @@ Repository = "https://github.com/KuroriShizuri/muse-harness"
 Changelog = "https://github.com/KuroriShizuri/muse-harness/blob/main/CHANGELOG.md"
 
 [project.scripts]
-muse-harness = "judge:main"
+muse-harness = "judge:jalankan"
 
 [tool.setuptools]
 # Satu modul, disebut eksplisit. Penemuan otomatis tidak dipakai
@@ -51,7 +51,7 @@ target-version = "py310"
 # gerbangnya kebenaran, bukan reformat. F = pyflakes, E9 = sintaks,
 # B = bugbear, UP = idiom usang, I = urutan impor.
 [tool.ruff.lint]
-select = ["F", "E9", "B", "UP", "I"]
+select = ["F", "E9", "B", "UP", "I", "BLE", "S110", "S112"]
 
 [tool.mypy]
 python_version = "3.10"

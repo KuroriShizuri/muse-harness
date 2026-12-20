@@ -119,12 +119,22 @@ for rel in ("arsip/README.md", "arsip/muse-harness-advisory/README.md"):
 akar_py = (AKAR / "pyproject.toml").read_text(encoding="utf-8")
 tanpa_komentar = "\n".join(b for b in akar_py.splitlines()
                           if not b.lstrip().startswith("#"))
+seksi = [b.strip() for b in tanpa_komentar.splitlines()
+         if b.strip().startswith("[")]
+baris_isi = [b.strip() for b in tanpa_komentar.splitlines() if b.strip()]
 cek("packaging akar hanya membungkus judge, tanpa penemuan otomatis",
-    'py-modules = ["judge"]' in tanpa_komentar
-    and "packages" not in tanpa_komentar
-    and 'muse-harness = "judge:main"' in tanpa_komentar
-    and tanpa_komentar.count("[project.scripts]") == 1
-    and not any((AKAR / n).exists() for n in ("setup.py", "setup.cfg")))
+    seksi == ["[build-system]", "[project]", "[project.optional-dependencies]",
+              "[project.urls]", "[project.scripts]", "[tool.setuptools]",
+              "[tool.setuptools.dynamic]", "[tool.ruff]", "[tool.ruff.lint]",
+              "[tool.mypy]", "[tool.coverage.run]", "[tool.coverage.report]"]
+    and 'py-modules = ["judge"]' in baris_isi
+    and 'muse-harness = "judge:jalankan"' in baris_isi
+    and sum(b.startswith("muse-harness =") for b in baris_isi) == 1
+    and not any(k in tanpa_komentar for k in
+                ("packages", "data-files", "gui-scripts", "entry-points",
+                 "package-dir", "include-package-data", "arsip"))
+    and not any((AKAR / n).exists()
+                for n in ("setup.py", "setup.cfg", "MANIFEST.in")))
 py = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/pyproject.toml")
                .read_text(encoding="utf-8").splitlines() if not b.lstrip().startswith("#"))
 cargo = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/tools/"

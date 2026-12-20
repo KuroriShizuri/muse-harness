@@ -58,6 +58,7 @@ jobs:
           pip install --force-reinstall dist/*.whl
           muse-harness --version
           muse-harness --help
+          JUDGE_CMD=muse-harness python contoh/jalankan.py
           python - <<'PY'
           import glob, tarfile, zipfile
           wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()

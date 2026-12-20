@@ -16,6 +16,9 @@ import tempfile
 from pathlib import Path
 
 JUDGE = Path(__file__).resolve().parent.parent / "judge.py"
+# CI menjalankannya lagi lewat perintah terpasang, karena --version
+# saja tidak membuktikan entry point-nya benar-benar bekerja.
+PERINTAH = [os.environ["JUDGE_CMD"]] if os.environ.get("JUDGE_CMD") else [sys.executable, str(JUDGE)]
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "Demo", "GIT_AUTHOR_EMAIL": "demo@contoh",
        "GIT_COMMITTER_NAME": "Demo", "GIT_COMMITTER_EMAIL": "demo@contoh"}
 
@@ -57,7 +60,7 @@ def main():
     git(repo, "add", "-A"); git(repo, "commit", "-qm", "rapikan rata_harga")
     head = git(repo, "rev-parse", "HEAD")
 
-    r = jalankan(sys.executable, str(JUDGE), "paket", "--repo", str(repo),
+    r = jalankan(*PERINTAH, "paket", "--repo", str(repo),
                  "--base", base, "--head", head, "--tulis", str(akar / "prompt.txt"))
     assert r.returncode == 0
     print("\n(prompt hakim ada di", akar / "prompt.txt",
@@ -71,7 +74,7 @@ def main():
         "T1: cek keranjang kosong dihapus. rata_harga([]) sekarang melempar "
         "ZeroDivisionError, padahal sebelumnya mengembalikan 0.\n", encoding="utf-8", newline="\n")
 
-    dasar = [sys.executable, str(JUDGE), "nilai", "--repo", str(repo),
+    dasar = [*PERINTAH, "nilai", "--repo", str(repo),
              "--base", base, "--head", head, "--verdict", str(akar / "verdict.txt"),
              "--narasi", str(akar / "narasi.txt"), "--hakim", "hakim-demo 1.0",
              "--log", str(akar / "judge-runs.jsonl")]
@@ -85,7 +88,7 @@ def main():
     # Mode triase, yang sebenarnya alat utamanya: hakim menyerahkan
     # daftar temuan tanpa putusan merge, dan alat memeriksa kutipannya.
     # Temuan kedua sengaja mengutip baris yang tidak ada di diff.
-    r = jalankan(sys.executable, str(JUDGE), "paket", "--triase",
+    r = jalankan(*PERINTAH, "paket", "--triase",
                  "--repo", str(repo), "--base", base, "--head", head,
                  "--tulis", str(akar / "prompt-triase.txt"))
     assert r.returncode == 0
@@ -98,7 +101,7 @@ def main():
         "T1: cek keranjang kosong dihapus, rata_harga([]) sekarang melempar.\n"
         "T2: ada pengiriman data yang tidak saya lihat buktinya.\n",
         encoding="utf-8", newline="\n")
-    r = jalankan(sys.executable, str(JUDGE), "triase", "--repo", str(repo),
+    r = jalankan(*PERINTAH, "triase", "--repo", str(repo),
                  "--base", base, "--head", head,
                  "--temuan", str(akar / "temuan.txt"),
                  "--narasi", str(akar / "narasi-triase.txt"),
@@ -107,6 +110,7 @@ def main():
     assert r.returncode == 1, "pemblokir terverifikasi harus keluar dengan kode 1"
     assert "kirim_semua_data" not in r.stdout, "kutipan karangan tidak boleh sampai"
     assert "kirim_semua_data" not in (akar / "triase.json").read_text(encoding="utf-8")
+    assert "T2 [K-SEC-01] Pemblokir: kutipan tidak ada verbatim" in r.stdout
     print("\ncontoh selesai: TIDAK VALID tertangkap, override tercatat, "
           "triase menolak kutipan karangannya.")
 
