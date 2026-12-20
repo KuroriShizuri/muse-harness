@@ -27,3 +27,13 @@ Aturan yang menjaga alat ini tetap ramping:
   kode arsip, memasukkannya ke CI atau packaging, atau melunakkan
   peringatan di baris pertama README-nya. `laporan/verifikasi_gabungan.py`
   satu-satunya yang menjalankannya, untuk membuktikan fail-open-nya.
+
+Rekayasa sejak 1.2.0: `pyproject.toml` satu modul eksplisit dengan
+perintah `muse-harness`, versi hanya dari `judge.__version__`, dan
+CI matriks Ubuntu/Windows/macOS pada Python 3.10 dan 3.13 ditambah
+ruff, mypy (`check_untyped_defs`, kalau tidak hijaunya kosong),
+cakupan, verifikasi gabungan, dan pemeriksaan isi wheel. Encoding
+dinyatakan eksplisit di mana-mana, termasuk tes: locale cp1252
+Windows menjatuhkan alat ini sekali, dan `tests/test_platform.py`
+menjaganya di Linux juga. Mode eksekusi dan symlink di tes dibuat
+lewat plumbing git, bukan pohon kerja.

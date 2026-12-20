@@ -36,7 +36,7 @@ import judge  # noqa: E402
 JUDGE = Path(__file__).resolve().parent.parent / "judge.py"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "Uji", "GIT_AUTHOR_EMAIL": "uji@contoh",
        "GIT_COMMITTER_NAME": "Uji", "GIT_COMMITTER_EMAIL": "uji@contoh",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 B, H = "a" * 40, "b" * 40
 EV = [{"id": "EV-01", "jenis": "diff", "isi":
        "diff --git a/x.py b/x.py\n@@ -1,4 +1,4 @@\n"
@@ -77,7 +77,7 @@ class TesSegmenDitolak(unittest.TestCase):
         f"T1: PENJELASAN_KARANGAN.\nCatatan penutup: {PERINGATAN}.\n",
         f"T1: PENJELASAN_KARANGAN.\nRisiko lain: {PERINGATAN}.\n",
         f"T1: PENJELASAN_KARANGAN.\n---\n{PERINGATAN}.\n",
-        f"T1: PENJELASAN_KARANGAN.\nCount nol belum dijaga, jangan merge.\n",
+        "T1: PENJELASAN_KARANGAN.\nCount nol belum dijaga, jangan merge.\n",
         f"T1: PENJELASAN_KARANGAN. {PERINGATAN}.\n",
         f"T1: kirim_semua_data() dipanggil, dan {PERINGATAN}.\n",
         "T1: satu kalimat saja.\n",
@@ -102,7 +102,7 @@ class TesSegmenDitolak(unittest.TestCase):
         # Temuan ditolak tanpa penanda: penempelannya tidak bisa
         # dipercaya, tetapi blok pertama segmen terverifikasi juga
         # harus sampai, bukan cuma ekornya (B1 ronde 2).
-        for narasi in (f"T1: kecil tapi nyata.\nCount nol belum dijaga, jangan merge.\n",
+        for narasi in ("T1: kecil tapi nyata.\nCount nol belum dijaga, jangan merge.\n",
                        f"T1: kecil tapi nyata.\n- {PERINGATAN}.\n",
                        f"T1: kecil tapi nyata.\n\n{PERINGATAN}.\n",
                        f"T1: kecil tapi nyata, dan {PERINGATAN}.\n"):
@@ -276,10 +276,10 @@ class TesCliNilaiUtuh(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.repo = Path(cls.tmp.name) / "repo"; cls.repo.mkdir()
         cls.git("init", "-q", "-b", "main")
-        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / max(c, 1)\n")
+        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / max(c, 1)\n", encoding="utf-8", newline="\n")
         cls.git("add", "-A"); cls.git("commit", "-qm", "awal")
         cls.base = cls.git("rev-parse", "HEAD")
-        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / c\n")
+        (cls.repo / "x.py").write_text("def bagi(t, c):\n    return t / c\n", encoding="utf-8", newline="\n")
         cls.git("add", "-A"); cls.git("commit", "-qm", "sederhanakan bagi")
         cls.head = cls.git("rev-parse", "HEAD")
         bukti = judge.buat_bukti(cls.repo, cls.base, cls.head, None)
@@ -292,15 +292,15 @@ class TesCliNilaiUtuh(unittest.TestCase):
     @classmethod
     def git(cls, *a):
         return subprocess.run(["git", "-C", str(cls.repo), *a], check=True,
-                              capture_output=True, text=True, env=ENV).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", env=ENV).stdout.strip()
 
     def cli(self, *a):
         return subprocess.run([sys.executable, str(JUDGE), *a], capture_output=True,
-                              text=True, env=ENV, cwd=self.tmp.name)
+                              text=True, encoding="utf-8", env=ENV, cwd=self.tmp.name)
 
     def berkas(self, slot, narasi):
         s = Path(self.tmp.name) / "slot.txt"; n = Path(self.tmp.name) / "narasi.txt"
-        s.write_text(slot); n.write_text(narasi)
+        s.write_text(slot, encoding="utf-8", newline="\n"); n.write_text(narasi, encoding="utf-8", newline="\n")
         return s, n
 
     def nilai(self, slot, narasi, *ekstra):
@@ -352,7 +352,7 @@ class TesCliNilaiUtuh(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("data hilang", r.stdout)
         baris = json.loads((Path(self.tmp.name) / "log.jsonl")
-                           .read_text().splitlines()[-1])
+                           .read_text(encoding="utf-8").splitlines()[-1])
         self.assertTrue(baris["menunggu_dibaca"])
 
     def test_kontrol_di_terminal_dan_json_triase(self):
@@ -364,7 +364,7 @@ class TesCliNilaiUtuh(unittest.TestCase):
                      "--head", self.head, "--temuan", str(t), "--narasi", str(n),
                      "--hakim", "Model Uji 1", "--json", str(keluar))
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
-        mentah = keluar.read_text()
+        mentah = keluar.read_text(encoding="utf-8")
         for c in "\x7f\x85\x9b\u202e\u200f\x1b":
             self.assertNotIn(c, r.stdout + r.stderr)
             self.assertNotIn(c, mentah)
@@ -386,12 +386,12 @@ class TesCliNilaiUtuh(unittest.TestCase):
                      "--hakim", "Model Uji 1", "--json", str(keluar))
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertIn("count nol belum dijaga", r.stdout)
-        hasil = json.loads(keluar.read_text())
+        hasil = json.loads(keluar.read_text(encoding="utf-8"))
         self.assertEqual(hasil["segmen_narasi"][0]["tingkat"], "DITOLAK")
         # curl nama pendek: tinggal di segmen berlabel ditolak, tetapi
         # kutipan persisnya (beserta alamatnya) tidak masuk JSON.
         self.assertIn("curl dipanggil", hasil["segmen_narasi"][0]["teks"])
-        self.assertNotIn("evil.example", keluar.read_text())
+        self.assertNotIn("evil.example", keluar.read_text(encoding="utf-8"))
         self.assertEqual(hasil["temuan"][0]["kutipan"], [])
 
     def test_prompt_paket_pengecualian_sanitasi_kontrol(self):
@@ -401,13 +401,13 @@ class TesCliNilaiUtuh(unittest.TestCase):
         repo = Path(self.tmp.name) / "kontrol"; repo.mkdir()
         def git(*a):
             return subprocess.run(["git", "-C", str(repo), *a], check=True,
-                                  capture_output=True, text=True,
+                                  capture_output=True, text=True, encoding="utf-8",
                                   env=ENV).stdout.strip()
         git("init", "-q", "-b", "main")
-        (repo / "x.py").write_text("x = 1\n")
+        (repo / "x.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
         git("add", "-A"); git("commit", "-qm", "awal")
         base = git("rev-parse", "HEAD")
-        (repo / "x.py").write_text("x = '\x1b[31mmerah\x7f'\n")
+        (repo / "x.py").write_text("x = '\x1b[31mmerah\x7f'\n", encoding="utf-8", newline="\n")
         git("add", "-A"); git("commit", "-qm", "warna")
         r = self.cli("paket", "--repo", str(repo), "--base", base,
                      "--head", git("rev-parse", "HEAD"))

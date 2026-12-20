@@ -40,6 +40,7 @@ negatif gerbangnya, ada di laporan/.
 """
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -49,7 +50,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSI = "judge-ramping 1.1"
+__version__ = "1.2.0"
+VERSI = f"judge-ramping {__version__}"
 
 # Satu kode untuk keadaan yang sama di kedua mode: slotnya tidak
 # menahan apa pun, tetapi keluaran ini masih memuat narasi yang tidak
@@ -92,8 +94,24 @@ def _aman_terminal(teks):
     return RE_KONTROL.sub("", teks)
 
 
+class _PipaPutus(Exception):
+    """Pembaca stdout berhenti; hanya dari penulisan keluaran sendiri."""
+
+
+def _tulis_stdout(teks):
+    # EINVAL hanya berarti pipa tertutup di titik ini. Menangkapnya
+    # di sekeliling seluruh main() akan menelan galat I/O lain yang
+    # kebetulan ber-errno sama jadi keluar bersih.
+    try:
+        sys.stdout.write(teks); sys.stdout.flush()
+    except OSError as e:
+        if e.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
+        raise _PipaPutus from None
+
+
 def _cetak(teks=""):
-    print(_aman_terminal(teks))
+    _tulis_stdout(_aman_terminal(teks) + "\n")
 
 
 def _json_teks(objek, **kw):
@@ -228,6 +246,31 @@ RE_TEMUAN_TRIASE = re.compile(
 )
 
 
+def _siapkan_keluaran():
+    """Paksa stdout/stderr ke UTF-8 dengan akhir baris LF.
+
+    Di Windows, Python mewarisi cp1252 dari locale, dan keluaran alat
+    ini memang memuat penanda seperti ⟨0xNN⟩ yang tidak ada di sana:
+    CI Windows pertama (20 Desember 2026) menjatuhkan prompt dan
+    peringatan non-UTF-8 dengan UnicodeEncodeError, bukan galat bersih.
+    Isi diff yang dikutip operator juga tidak boleh berubah hanya
+    karena locale mesin yang menjalankannya. Aliran yang tidak bisa
+    dikonfigurasi ulang (mis. pengganti StringIO di tes) dibiarkan.
+    """
+    for aliran in (sys.stdout, sys.stderr):
+        try:
+            aliran.reconfigure(  # type: ignore[union-attr]
+                encoding="utf-8", newline="\n")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+# Kode keluar yang sudah ditentukan sebelum keluaran dicetak. Pipa
+# yang putus di tengah pencetakan tidak boleh mengubah pemblokir
+# atau peringatan jadi nol hanya karena pembacanya berhenti membaca.
+_KODE_KELUAR = None
+
+
 def mati(pesan):
     print(_aman_terminal(f"kesalahan: {pesan}"), file=sys.stderr)
     raise SystemExit(2)
@@ -334,7 +377,9 @@ def teks_setia(mentah):
 
 def pohon_kosong(repo):
     """SHA pohon kosong git; base untuk menilai commit akar."""
-    return git(repo, "hash-object", "-t", "tree", "/dev/null"
+    # --stdin dengan masukan kosong, bukan /dev/null: path itu tidak
+    # ada di Windows, dan pohon kosong harus sama di semua platform.
+    return git(repo, "hash-object", "-t", "tree", "--stdin", masukan=b""
                ).decode("ascii", "replace").strip()
 
 
@@ -1094,7 +1139,8 @@ def _urai_verdict_penuh(teks, narasi, base, head, bukti):
     membedakan peringatan itu dari penjelasan biasa, jadi tidak ada
     lagi yang disaring di sini.
     """
-    galat, temuan = [], []
+    galat: list[str] = []
+    temuan: list[dict] = []
     per_id = {b["id"]: b for b in bukti}
     # Whitespace di ujung baris dibuang: hakim ceroboh menghasilkannya
     # dengan mudah, dan tidak ada slot yang melemah karenanya — spasi
@@ -1821,7 +1867,8 @@ _SELA_ZERO_WIDTH = rf"[{_ZERO_WIDTH}]{{0,32}}"
 
 def _pola_klitik(kata_kata):
     # Zero-width di antara hurufnya, dari definisi yang sama.
-    return "(?:%s)" % "|".join(_SELA_ZERO_WIDTH.join(k) for k in kata_kata)
+    dalam = "|".join(_SELA_ZERO_WIDTH.join(k) for k in kata_kata)
+    return f"(?:{dalam})"
 
 
 _KLITIK = (rf"(?i:{_pola_klitik(_KLITIK_PEMILIK)}"
@@ -1964,14 +2011,14 @@ def _inti_dikenal(teks):
     Satu bacaan saja buta terhadap sisanya, dan kebutaan yang sama
     persis di saringan awal yang membuat nama di dalam tag bocor.
     """
-    dikenal = set()
+    dikenal: set[str] = set()
     for bacaan in _bacaan_hiasan(teks, "."):
         token = list(re.finditer(r"[^\W_]+", bacaan))
         for m in token:
             if len(m.group()) <= 128 + _KLITIK_TERPANJANG:
                 _tambah_inti(dikenal, m.group())
         # Rentetan token yang disambung hiasan pola saja.
-        rentetan = []
+        rentetan: list[re.Match[str]] = []
         for m in token:
             if rentetan and _RE_HIASAN_PENUH.fullmatch(
                     bacaan[rentetan[-1].end():m.start()]):
@@ -2066,7 +2113,7 @@ def _pengenal_karangan(kutipan, bukti):
     division, selector CSS #, judul markdown, dan #define sebagai
     komentar di ronde 3.
     """
-    dikenal = set()
+    dikenal: set[str] = set()
     for teks in [b["isi"] for b in bukti] + sorted(ID_KRITERIA):
         dikenal |= _inti_dikenal(teks)
     hasil = {}
@@ -2131,7 +2178,7 @@ def _penyunting(kutipan, bukti):
     # sisanya sebagai substring, jadi kutipan yang tandanya dibalik —
     # baris yang ditambah diklaim dihapus — terbaca nyata dan lolos
     # utuh ke operator.
-    bertanda = {"+": [], "-": []}
+    bertanda: dict[str, list[str]] = {"+": [], "-": []}
     for isi in isi_bukti:
         for baris in isi.splitlines():
             if baris[:1] in bertanda:
@@ -2183,7 +2230,7 @@ def _penyunting(kutipan, bukti):
             # pergi tanpa membawa isi aslinya.
             bentuk = {x, x[1:].strip() if x[0] in bertanda else x}
             persis.update(b for b in bentuk if not nyata(b))
-    persis = sorted((x for x in persis if len(x) >= 4), key=len, reverse=True)
+    persis_urut = sorted((x for x in persis if len(x) >= 4), key=len, reverse=True)
     pengenal = _pengenal_karangan(kutipan, bukti)
     pola = {}
     akhiran = rf"(?:{_KLITIK_AKHIRAN})?"
@@ -2206,7 +2253,7 @@ def _penyunting(kutipan, bukti):
         return "\\n".join(bagian) + akhiran
 
     def sunting(teks):
-        for k in persis:
+        for k in persis_urut:
             teks = _ganti_sah(re.compile(pola_persis(k)), teks,
                               "<kutipan ditolak>")
         if not pengenal:
@@ -2262,7 +2309,8 @@ def urai_triase(teks, narasi, base, head, bukti, tampilkan_ditolak=False):
     kecuali tingkat teratas sudah punya Pemblokir, sama seperti pemblokir
     resmi menang atas kerusakan lain di mode nilai.
     """
-    galat, temuan = [], []
+    galat: list[str] = []
+    temuan: list[dict] = []
     per_id = {b["id"]: b for b in bukti}
     baris = _ekstrak_slot(teks, galat)
     if baris and RE_PUTUSAN_TRIASE.match(baris[0]):
@@ -2283,7 +2331,7 @@ def urai_triase(teks, narasi, base, head, bukti, tampilkan_ditolak=False):
     if not narasi.strip():
         galat.append("berkas narasi kosong")
     pembuka, segmen = _segmen_narasi(narasi)
-    penjelasan = {}
+    penjelasan: dict[str, str] = {}
     for tid, isi in segmen:
         penjelasan.setdefault(tid, isi)
 
@@ -2328,7 +2376,7 @@ def urai_triase(teks, narasi, base, head, bukti, tampilkan_ditolak=False):
                 turun.append("tidak ada kutipan yang menumpang baris berubah di blok yang dirujuk")
         if tid not in penjelasan and not re.search(rf"\b{tid}\b", narasi):
             turun.append(f"{tid} tidak hadir di narasi")
-        tingkat = "DITOLAK" if tolak else "BERBUKTI-KUTIPAN" if turun else "TERVERIFIKASI"
+        tingkat: str | None = "DITOLAK" if tolak else "BERBUKTI-KUTIPAN" if turun else "TERVERIFIKASI"
         temuan.append({"id": tid, "kriteria": kriteria, "bukti": ev,
                        "severity": severity, "kutipan": kutipan,
                        "tingkat": tingkat, "alasan": tolak or turun,
@@ -2402,7 +2450,8 @@ def urai_triase(teks, narasi, base, head, bukti, tampilkan_ditolak=False):
     for tid, isi in segmen:
         slot = [t for t in temuan if t["id"] == tid]
         if not slot:
-            tingkat, penempelan = None, "tanpa temuan di slot"
+            tingkat = None
+            penempelan = "tanpa temuan di slot"
             label = f"{tid} — tanpa temuan di slot"
             disunting = not tampilkan_ditolak
         elif ambigu:
@@ -2599,7 +2648,8 @@ def _ukuran_bukti(bukti):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="judge.py", description=__doc__.split("\n")[0])
+    _siapkan_keluaran()
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--version", action="version", version=VERSI)
     sub = p.add_subparsers(dest="mode", required=True)
     for nama, bantuan in [("paket", "bangun prompt hakim dari git diff base..head"),
@@ -2667,7 +2717,7 @@ def main(argv=None):
                   "memecah rentang commitnya", file=sys.stderr)
         if a.tulis:
             try:
-                Path(a.tulis).write_text(prompt, encoding="utf-8")
+                Path(a.tulis).write_text(prompt, encoding="utf-8", newline="\n")
             except OSError as e:
                 mati(f"prompt tidak bisa ditulis ke {a.tulis}: {e}")
             _cetak(f"prompt ditulis ke {a.tulis}: {len(bukti)} blok bukti, "
@@ -2678,7 +2728,7 @@ def main(argv=None):
             # dicocokkan persis terhadapnya. Operator yang mencetaknya
             # ke terminal mewarisi karakter kontrol dari diff, pesan
             # commit, maupun log tes; --tulis menghindari itu.
-            sys.stdout.write(prompt)
+            _tulis_stdout(prompt)
         return 0
 
     if a.mode == "triase":
@@ -2690,6 +2740,7 @@ def main(argv=None):
         hasil = urai_triase(teks_temuan, teks_narasi, base, head, bukti,
                             a.tampilkan_ditolak)
         hasil["kode_keluar"] = _kode_triase(hasil)
+        globals()["_KODE_KELUAR"] = hasil["kode_keluar"]
         tes = next((b for b in bukti if b["jenis"] == "tes"), None)
 
         def bertanda_triase(tanda):
@@ -2720,7 +2771,7 @@ def main(argv=None):
                     for t in hasil["temuan"]]}
             try:
                 Path(a.json).write_text(
-                    _json_teks(keluar, indent=1), encoding="utf-8")
+                    _json_teks(keluar, indent=1), encoding="utf-8", newline="\n")
             except OSError as e:
                 mati(f"hasil triase tidak bisa ditulis ke {a.json}: {e}")
         cetak_triase(hasil, base, head, a.tampilkan_ditolak)
@@ -2753,6 +2804,7 @@ def main(argv=None):
     verdict, putusan = penuh["verdict"], penuh["putusan"]
     temuan, galat, narasi = penuh["temuan"], penuh["galat"], penuh["narasi"]
     kode = _kode_nilai(verdict, narasi, bool(a.override))
+    globals()["_KODE_KELUAR"] = kode
 
     tes = next((b for b in bukti if b["jenis"] == "tes"), None)
 
@@ -2831,5 +2883,38 @@ def main(argv=None):
     return kode
 
 
+def jalankan():
+    """Titik masuk bersama perintah terpasang dan `python judge.py`.
+
+    Penanganan pipa dan Ctrl-C harus ada di sini, bukan di blok
+    __main__: entry point memanggil fungsi ini langsung, dan review
+    menemukan jalur yang diiklankan README justru yang tidak
+    mendapat perbaikannya.
+    """
+    globals()["_KODE_KELUAR"] = None
+    try:
+        return main()
+    except _PipaPutus:
+        # Prompt yang dipipa ke `head` bukan galat alat, jadi paket
+        # keluar nol tanpa traceback. Nilai dan triase lain soal:
+        # kode keluarnya kontrak, dan pembaca yang berhenti di
+        # tengah tidak boleh mengubah pemblokir atau peringatan jadi
+        # bersih, jadi kode yang sudah ditentukan tetap dipakai.
+        # Windows melaporkan pipa yang ditutup sebagai EINVAL, bukan
+        # BrokenPipeError, dan flush saat shutdown bisa menimpanya
+        # dengan kode 120 kalau fd-nya tidak dialihkan dulu.
+        try:
+            fd = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(fd, sys.stdout.fileno())
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        return _KODE_KELUAR or 0
+    except KeyboardInterrupt:
+        return 130
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(jalankan())

@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "muse-harness"
+dynamic = ["version"]
+description = "Bantuan triase untuk satu operator: memeriksa kutipan temuan hakim LLM terhadap diff dari objek git sebelum operator membacanya. Bukan gerbang produksi."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "KuroriShizuri" }]
+keywords = ["llm", "code-review", "git", "triage", "verification"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# Alat pengembangan dipatok persis; tidak ada dependensi runtime yang
+# perlu dikunci, karena judge.py hanya memakai pustaka baku dan git.
+dev = ["ruff==0.17.8", "mypy==2.5.0", "coverage==7.18.0", "build==1.6.1"]
+
+[project.urls]
+Repository = "https://github.com/KuroriShizuri/muse-harness"
+Changelog = "https://github.com/KuroriShizuri/muse-harness/blob/main/CHANGELOG.md"
+
+[project.scripts]
+muse-harness = "judge:jalankan"
+
+[tool.setuptools]
+# Satu modul, disebut eksplisit. Penemuan otomatis tidak dipakai
+# karena arsip/ memuat harness lama berstatus advisory yang tidak
+# boleh ikut terbungkus, terimpor, atau punya entry point.
+py-modules = ["judge"]
+
+[tool.setuptools.dynamic]
+version = { attr = "judge.__version__" }
+
+[tool.ruff]
+target-version = "py310"
+# judge.py sengaja padat (titik koma, baris panjang di teks prompt);
+# gerbangnya kebenaran, bukan reformat. F = pyflakes, E9 = sintaks,
+# B = bugbear, UP = idiom usang, I = urutan impor.
+[tool.ruff.lint]
+select = ["F", "E9", "B", "UP", "I", "BLE", "S110", "S112"]
+
+[tool.mypy]
+python_version = "3.10"
+files = "judge.py"
+# Fungsinya belum beranotasi penuh, jadi tanpa baris ini mypy
+# melewati hampir semuanya dan hijaunya tidak berarti apa-apa.
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[tool.coverage.run]
+source = ["judge"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

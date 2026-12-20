@@ -4,3 +4,10 @@ judge-runs.jsonl
 prompt.txt
 verdict.txt
 narasi.txt
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/

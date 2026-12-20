@@ -24,8 +24,8 @@ ENV = {
     "GIT_AUTHOR_EMAIL": "uji@contoh",
     "GIT_COMMITTER_NAME": "Uji",
     "GIT_COMMITTER_EMAIL": "uji@contoh",
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
 }
 B, H = "a" * 40, "b" * 40
 RENTANG = f"Rentang: {B}..{H}\n"
@@ -34,16 +34,31 @@ RENTANG = f"Rentang: {B}..{H}\n"
 def git(repo, *a):
     return subprocess.run(
         ["git", "-C", str(repo), *a],
-        check=True, capture_output=True, text=True, env=ENV,
+        check=True, capture_output=True, text=True, encoding="utf-8", env=ENV,
     ).stdout.strip()
 
 
 def cli(cwd, *a, env=None):
     return subprocess.run(
         [sys.executable, str(JUDGE), *a],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
         env={**ENV, **(env or {})}, cwd=cwd,
     )
+
+
+def pasang_blob(repo, mode, isi, nama):
+    """Pasang entri index lewat plumbing git, tanpa pohon kerja.
+
+    Mode eksekusi dan symlink tidak bisa dibuat andal dari pohon
+    kerja Windows (core.fileMode mati, symlink butuh hak khusus),
+    padahal objek git-nya sama persis di semua platform. Tes yang
+    melewati plumbing karena itu menguji alatnya, bukan sistem
+    berkas runner-nya.
+    """
+    sha = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+                         input=isi.encode("utf-8"), check=True,
+                         capture_output=True, env=ENV).stdout.decode().strip()
+    git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{nama}")
 
 
 def init_repo(path):
@@ -64,16 +79,17 @@ class TesMenyentuhPerubahan(unittest.TestCase):
 
     def test_blok_tanpa_hunk_biner_mode_kosong_rename_terverifikasi(self):
         repo = init_repo(self.root / "repo1")
-        (repo / "config.ini").write_text("mode=prod\n", encoding="utf-8")
-        (repo / "lama.txt").write_text("tetap sama\n", encoding="utf-8")
+        (repo / "config.ini").write_text("mode=prod\n", encoding="utf-8", newline="\n")
+        (repo / "lama.txt").write_text("tetap sama\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
         base = git(repo, "rev-parse", "HEAD")
 
         (repo / "payload.bin").write_bytes(b"\x00\x01\x02\x03biner")
-        os.chmod(repo / "config.ini", 0o755)
         (repo / "kosong.txt").write_bytes(b"")
         git(repo, "mv", "lama.txt", "baru.txt")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "empat blok tanpa hunk")
+        git(repo, "add", "-A")
+        git(repo, "update-index", "--chmod=+x", "config.ini")
+        git(repo, "commit", "-qm", "empat blok tanpa hunk")
         head = git(repo, "rev-parse", "HEAD")
 
         bukti = judge.buat_bukti(repo, base, head, None)
@@ -117,17 +133,17 @@ class TesMenyentuhPerubahan(unittest.TestCase):
         (repo / "mig.sql").write_text(
             "SELECT id FROM users\n"
             "-- wajib pertahankan filter tenant_id\n"
-            "WHERE active = 1;\n", encoding="utf-8")
+            "WHERE active = 1;\n", encoding="utf-8", newline="\n")
         (repo / "retry.js").write_text(
-            "function step() {\n  return ok();\n}\n", encoding="utf-8")
+            "function step() {\n  return ok();\n}\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
         base = git(repo, "rev-parse", "HEAD")
 
         (repo / "mig.sql").write_text(
-            "SELECT id FROM users\nWHERE active = 1;\n", encoding="utf-8")
+            "SELECT id FROM users\nWHERE active = 1;\n", encoding="utf-8", newline="\n")
         (repo / "retry.js").write_text(
             "function step() {\n++retry_counter;\n  return ok();\n}\n",
-            encoding="utf-8")
+            encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "ubah")
         head = git(repo, "rev-parse", "HEAD")
 
@@ -343,13 +359,13 @@ class TesKonfigGitTerpusat(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.repo = init_repo(self.root / "repo")
-        (self.repo / "a.py").write_text("alpha = 1\n\nbeta = 2\ngamma = 3\n", encoding="utf-8")
-        (self.repo / "z.py").write_text("batas = 1\n", encoding="utf-8")
+        (self.repo / "a.py").write_text("alpha = 1\n\nbeta = 2\ngamma = 3\n", encoding="utf-8", newline="\n")
+        (self.repo / "z.py").write_text("batas = 1\n", encoding="utf-8", newline="\n")
         git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "init")
         self.base = git(self.repo, "rev-parse", "HEAD")
 
-        (self.repo / "a.py").write_text("alpha = 1\n\nbeta = 2\ngamma = 4\n", encoding="utf-8")
-        (self.repo / "z.py").write_text("batas = 0\n", encoding="utf-8")
+        (self.repo / "a.py").write_text("alpha = 1\n\nbeta = 2\ngamma = 4\n", encoding="utf-8", newline="\n")
+        (self.repo / "z.py").write_text("batas = 0\n", encoding="utf-8", newline="\n")
         git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "perbaiki café naïve")
         self.head = git(self.repo, "rev-parse", "HEAD")
         self.diff_bersih = judge.ambil_diff(self.repo, self.base, self.head)
@@ -360,7 +376,7 @@ class TesKonfigGitTerpusat(unittest.TestCase):
 
     def test_konfig_repo_dan_env_tidak_mengubah_diff_maupun_pesan(self):
         order = self.root / "order.txt"
-        order.write_text("z.py\na.py\n", encoding="utf-8")
+        order.write_text("z.py\na.py\n", encoding="utf-8", newline="\n")
 
         # Pasang langsung di .git/config repo (isolasi global saja tidak cukup!)
         opsi = [
@@ -390,8 +406,8 @@ class TesKonfigGitTerpusat(unittest.TestCase):
             f"Putusan: TIDAK VALID.\nRentang: {self.base}..{self.head}\n"
             'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: '
             '" alpha = 1\\n \\n beta = 2\\n-gamma = 3\\n+gamma = 4"\n',
-            encoding="utf-8")
-        narasi.write_text("T1: gamma berubah pada a.py.\n", encoding="utf-8")
+            encoding="utf-8", newline="\n")
+        narasi.write_text("T1: gamma berubah pada a.py.\n", encoding="utf-8", newline="\n")
         env = {
             "GIT_CONFIG_COUNT": "3",
             "GIT_CONFIG_KEY_0": "diff.orderFile",
@@ -418,7 +434,7 @@ class TesKonfigGitTerpusat(unittest.TestCase):
         # Bangun repo kedua dengan isi berbeda untuk memastikan GIT_DIR /
         # GIT_WORK_TREE / GIT_OBJECT_DIRECTORY tidak mengalihkan target --repo.
         repo_lain = init_repo(self.root / "repo_lain")
-        (repo_lain / "lain.txt").write_text("isi repo lain\n", encoding="utf-8")
+        (repo_lain / "lain.txt").write_text("isi repo lain\n", encoding="utf-8", newline="\n")
         git(repo_lain, "add", "-A"); git(repo_lain, "commit", "-qm", "lain")
 
         paket_bersih = cli(self.root, "paket", "--repo", str(self.repo),
@@ -448,8 +464,8 @@ class TesKonfigGitTerpusat(unittest.TestCase):
             f"Rentang: {self.base}..{self.head}\n"
             'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: '
             '" alpha = 1\\n \\n beta = 2\\n-gamma = 3\\n+gamma = 4"\n',
-            encoding="utf-8")
-        n.write_text("T1: gamma berubah pada a.py.\n", encoding="utf-8")
+            encoding="utf-8", newline="\n")
+        n.write_text("T1: gamma berubah pada a.py.\n", encoding="utf-8", newline="\n")
         r_triase = cli(self.root, "triase", "--repo", str(self.repo),
                        "--base", self.base, "--head", self.head,
                        "--temuan", str(t), "--narasi", str(n),
@@ -465,10 +481,10 @@ class TesPeringatanUkuranSeragam(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.repo = init_repo(self.root / "repo")
-        (self.repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (self.repo / "a.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
         git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "init")
         self.base = git(self.repo, "rev-parse", "HEAD")
-        (self.repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+        (self.repo / "a.py").write_text("x = 2\n", encoding="utf-8", newline="\n")
         git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "edit")
         self.head = git(self.repo, "rev-parse", "HEAD")
 
@@ -477,14 +493,14 @@ class TesPeringatanUkuranSeragam(unittest.TestCase):
 
     def test_log_tes_besar_memicu_peringatan_di_paket_triase_dan_nilai(self):
         log_besar = self.root / "besar.log"
-        log_besar.write_text("PASS\n" * 100_000, encoding="utf-8")
+        log_besar.write_text("PASS\n" * 100_000, encoding="utf-8", newline="\n")
         log_kecil = self.root / "kecil.log"
-        log_kecil.write_text("PASS\n", encoding="utf-8")
+        log_kecil.write_text("PASS\n", encoding="utf-8", newline="\n")
 
         v = self.root / "v.txt"; t = self.root / "t.txt"; n = self.root / "n.txt"
-        v.write_text(f"Putusan: VALID.\nRentang: {self.base}..{self.head}\nTidak ada temuan.\n")
-        t.write_text(f"Rentang: {self.base}..{self.head}\nTidak ada temuan.\n")
-        n.write_text("Diperiksa.\n")
+        v.write_text(f"Putusan: VALID.\nRentang: {self.base}..{self.head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        t.write_text(f"Rentang: {self.base}..{self.head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        n.write_text("Diperiksa.\n", encoding="utf-8", newline="\n")
 
         p_paket = cli(self.root, "paket", "--repo", str(self.repo),
                       "--base", self.base, "--head", self.head, "--log-tes", str(log_besar))
@@ -524,20 +540,20 @@ class TesVisibilitasLFSDanNonUTF8(unittest.TestCase):
         repo = init_repo(self.root / "lfs")
         (repo / "hapus.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
-            f"oid sha256:{self.OID1}\nsize 100\n", encoding="utf-8")
+            f"oid sha256:{self.OID1}\nsize 100\n", encoding="utf-8", newline="\n")
         (repo / "ubah.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
-            f"oid sha256:{self.OID1}\nsize 200\n", encoding="utf-8")
+            f"oid sha256:{self.OID1}\nsize 200\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
         base = git(repo, "rev-parse", "HEAD")
 
         (repo / "hapus.bin").unlink()
         (repo / "ubah.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
-            f"oid sha256:{self.OID2}\nsize 300\n", encoding="utf-8")
+            f"oid sha256:{self.OID2}\nsize 300\n", encoding="utf-8", newline="\n")
         (repo / "baru.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
-            f"oid sha256:{self.OID2}\nsize 400\n", encoding="utf-8")
+            f"oid sha256:{self.OID2}\nsize 400\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "kelola lfs")
         head = git(repo, "rev-parse", "HEAD")
 
@@ -554,11 +570,11 @@ class TesVisibilitasLFSDanNonUTF8(unittest.TestCase):
         temuan.write_text(
             f"Rentang: {base}..{head}\n"
             f'T1 — [K-TRACE-01] [{ev_baru}] Pemblokir kutipan: "{judge.TANDA_LFS}"\n',
-            encoding="utf-8")
-        verdict.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n")
-        narasi.write_text("T1: isi asli pointer LFS tidak terlihat di paket.\n")
+            encoding="utf-8", newline="\n")
+        verdict.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        narasi.write_text("T1: isi asli pointer LFS tidak terlihat di paket.\n", encoding="utf-8", newline="\n")
         narasi_nihil = self.root / "n_nihil.txt"
-        narasi_nihil.write_text("Diperiksa semua berkas.\n")
+        narasi_nihil.write_text("Diperiksa semua berkas.\n", encoding="utf-8", newline="\n")
 
         r_triase = cli(self.root, "triase", "--repo", str(repo),
                        "--base", base, "--head", head,
@@ -581,29 +597,29 @@ class TesVisibilitasLFSDanNonUTF8(unittest.TestCase):
 
     def test_kasus_palsu_lfs_di_kode_dan_dokumen_tidak_ditandai(self):
         repo = init_repo(self.root / "lfs_palsu")
-        (repo / "doc.md").write_text("# Panduan\n\nBaris pembuka.\n", encoding="utf-8")
+        (repo / "doc.md").write_text("# Panduan\n\nBaris pembuka.\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
         base = git(repo, "rev-parse", "HEAD")
 
         # 1. Kode Python yang mengutip URL LFS
         (repo / "parser.py").write_text(
             'LFS = "version https://git-lfs.github.com/spec/v1"\n'
-            'def cek(x): return x.startswith(LFS)\n', encoding="utf-8")
+            'def cek(x): return x.startswith(LFS)\n', encoding="utf-8", newline="\n")
         # 2. Dokumen markdown yang menyisipkan contoh pointer lengkap di tengah berkas
         (repo / "doc.md").write_text(
             "# Panduan\n\nBaris pembuka.\n\n"
             "version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\n"
-            "size 12345\n", encoding="utf-8")
+            "size 12345\n", encoding="utf-8", newline="\n")
         # 3. Berkas teks yang meniru baris pertama tapi oid/size tidak sah
         (repo / "palsu.txt").write_text(
             "version https://git-lfs.github.com/spec/v1\n"
             "oid sha256:terlalu-pendek\n"
-            "size bukan-angka\n", encoding="utf-8")
+            "size bukan-angka\n", encoding="utf-8", newline="\n")
         # 4. Pointer cacat dengan kunci size ganda
         (repo / "dup_size.bin").write_text(
             "version https://git-lfs.github.com/spec/v1\n"
-            f"oid sha256:{self.OID1}\nsize 100\nsize 200\n", encoding="utf-8")
+            f"oid sha256:{self.OID1}\nsize 100\nsize 200\n", encoding="utf-8", newline="\n")
         # 5. Pointer cacat dengan byte non-UTF-8 di ext-* (harus non-UTF-8 saja, bukan LFS)
         (repo / "nutf_ext.bin").write_bytes(
             b"version https://git-lfs.github.com/spec/v1\n"
@@ -627,9 +643,9 @@ class TesVisibilitasLFSDanNonUTF8(unittest.TestCase):
         head = git(repo, "rev-parse", "HEAD")
 
         t = self.root / "t.txt"; v = self.root / "v.txt"; n = self.root / "n.txt"
-        t.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n")
-        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n")
-        n.write_text("Diperiksa.\n")
+        t.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        n.write_text("Diperiksa.\n", encoding="utf-8", newline="\n")
 
         r_triase = cli(self.root, "triase", "--repo", str(repo),
                        "--base", base, "--head", head,
@@ -715,21 +731,21 @@ class TesBlockerEgm2(unittest.TestCase):
         # End-to-end CLI: yatim ## t2: ... jadi UNCLEAR (rc=3) di nilai & triase,
         # dan Pemblokir sah T1 dengan ## t1: ... tetap TERVERIFIKASI (rc=1)
         repo = init_repo(self.root / "b1")
-        (repo / "auth.py").write_text("def cek(role):\n    return role == 'user'\n")
+        (repo / "auth.py").write_text("def cek(role):\n    return role == 'user'\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "init")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "auth.py").write_text("def cek(role):\n    return True\n")
+        (repo / "auth.py").write_text("def cek(role):\n    return True\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "ubah")
         head = git(repo, "rev-parse", "HEAD")
 
         v_nihil = self.root / "v_nihil.txt"
         t_nihil = self.root / "t_nihil.txt"
         n_yatim = self.root / "n_yatim.txt"
-        v_nihil.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n")
-        t_nihil.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n")
+        v_nihil.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        t_nihil.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
         n_yatim.write_text(
             "Pemeriksaan awal.\n\n## t2: celah otorisasi saat role == admin\n"
-            "Fungsi selalu mengembalikan True.\n")
+            "Fungsi selalu mengembalikan True.\n", encoding="utf-8", newline="\n")
 
         rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
                  "--verdict", str(v_nihil), "--narasi", str(n_yatim),
@@ -749,8 +765,8 @@ class TesBlockerEgm2(unittest.TestCase):
         n_sah = self.root / "n_sah.txt"
         t_sah.write_text(
             f"Rentang: {base}..{head}\n"
-            'T1 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+    return True"\n')
-        n_sah.write_text("## t1: celah otorisasi saat role == admin\nBypass penuh.\n")
+            'T1 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+    return True"\n', encoding="utf-8", newline="\n")
+        n_sah.write_text("## t1: celah otorisasi saat role == admin\nBypass penuh.\n", encoding="utf-8", newline="\n")
         rs = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
                  "--temuan", str(t_sah), "--narasi", str(n_sah),
                  "--hakim", "Hakim Uji", "--json", str(self.root / "b1_sah.json"))
@@ -817,7 +833,7 @@ class TesBlockerEgm2(unittest.TestCase):
         repo = init_repo(self.root / "b3")
         for i in range(3):
             (repo / f"mod_{i}.py").write_text(
-                f"def proses_{i}():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(10)))
+                f"def proses_{i}():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(10)), encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
         base = git(repo, "rev-parse", "HEAD")
 
@@ -825,15 +841,15 @@ class TesBlockerEgm2(unittest.TestCase):
             git(repo, "mv", f"mod_{i}.py", f"baru_{i}.py")
             (repo / f"baru_{i}.py").write_text(
                 f"def proses_{i}():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(9))
-                + "    langkah_9 = 999\n")
+                + "    langkah_9 = 999\n", encoding="utf-8", newline="\n")
         (repo / "mod_2.py").write_text(
             "def proses_2():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(9))
-            + "    langkah_9 = 777\n")
+            + "    langkah_9 = 777\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "refactor")
         head = git(repo, "rev-parse", "HEAD")
 
         # Buat commit ketiga untuk menguji refs/replace/*
-        (repo / "mod_2.py").write_text("def proses_2():\n    return 0\n")
+        (repo / "mod_2.py").write_text("def proses_2():\n    return 0\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "palsu")
         palsu = git(repo, "rev-parse", "HEAD")
 
@@ -846,10 +862,10 @@ class TesBlockerEgm2(unittest.TestCase):
         v = self.root / "v.txt"; n = self.root / "n.txt"
         v.write_text(
             f"Putusan: TIDAK VALID.\nRentang: {base}..{head}\n"
-            f'T1 — [K-CODE-01] [{ev_mod2}] Pemblokir kutipan: "+    langkah_9 = 777"\n')
-        n.write_text("T1: nilai salah.\n")
+            f'T1 — [K-CODE-01] [{ev_mod2}] Pemblokir kutipan: "+    langkah_9 = 777"\n', encoding="utf-8", newline="\n")
+        n.write_text("T1: nilai salah.\n", encoding="utf-8", newline="\n")
         cfg_rl = self.root / "rl.gitconfig"
-        cfg_rl.write_text("[diff]\n\trenameLimit = 1\n")
+        cfg_rl.write_text("[diff]\n\trenameLimit = 1\n", encoding="utf-8", newline="\n")
         r_rl = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
                    "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji",
                    "--log", str(self.root / "rl.jsonl"),
@@ -859,19 +875,19 @@ class TesBlockerEgm2(unittest.TestCase):
 
         # 2. core.attributesFile + xfuncname, .git/info/attributes, dirty .gitattributes
         attr_g = self.root / "attr_global"
-        attr_g.write_text("*.py diff=pycustom\n")
+        attr_g.write_text("*.py diff=pycustom\n", encoding="utf-8", newline="\n")
         cfg_xf = self.root / "xf.gitconfig"
         cfg_xf.write_text(
-            f'[core]\n\tattributesFile = {attr_g}\n'
+            f'[core]\n\tattributesFile = {attr_g.as_posix()}\n'
             '[diff "pycustom"]\n\txfuncname = "^    langkah_[0-9]+"\n'
-            f'[safe]\n\tdirectory = {repo}\n')
+            f'[safe]\n\tdirectory = {repo.as_posix()}\n', encoding="utf-8", newline="\n")
         p_xf = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
                    env={"GIT_CONFIG_GLOBAL": str(cfg_xf)})
         self.assertEqual(p_xf.returncode, 0, p_xf.stderr)
         self.assertEqual(p_xf.stdout, p_bersih.stdout)
 
-        (repo / ".git" / "info" / "attributes").write_text("*.py diff=tex\n")
-        (repo / ".gitattributes").write_text("*.py diff=pycustom\n")
+        (repo / ".git" / "info" / "attributes").write_text("*.py diff=tex\n", encoding="utf-8", newline="\n")
+        (repo / ".gitattributes").write_text("*.py diff=pycustom\n", encoding="utf-8", newline="\n")
         p_info = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
                      env={"GIT_CONFIG_GLOBAL": str(cfg_xf)})
         self.assertEqual(p_info.stdout, p_bersih.stdout)
@@ -879,7 +895,7 @@ class TesBlockerEgm2(unittest.TestCase):
         # 3. refs/replace/* + core.useReplaceRefs=true tidak menggeser isi diff/log
         git(repo, "replace", head, palsu)
         cfg_rep = self.root / "rep.gitconfig"
-        cfg_rep.write_text("[core]\n\tuseReplaceRefs = true\n")
+        cfg_rep.write_text("[core]\n\tuseReplaceRefs = true\n", encoding="utf-8", newline="\n")
         p_rep = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
                     env={"GIT_CONFIG_GLOBAL": str(cfg_rep)})
         self.assertEqual(p_rep.stdout, p_bersih.stdout)
@@ -902,59 +918,68 @@ class TesBlockerEgm2(unittest.TestCase):
         repo = init_repo(self.root / "b4")
         exts = "\n".join(f"ext-{i}-meta sha256:{self.OID1}" for i in range(4))
         (repo / "model.safetensors").write_text(
-            f"version https://git-lfs.github.com/spec/v1\n{exts}\noid sha256:{self.OID1}\nsize 102400\n")
+            f"version https://git-lfs.github.com/spec/v1\n{exts}\noid sha256:{self.OID1}\nsize 102400\n", encoding="utf-8", newline="\n")
         prosa = "\n".join(f"Paragraf dokumentasi baris ke-{i}: penjelasan." for i in range(6, 22))
         (repo / "PANDUAN-LFS.md").write_text(
             f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\n"
-            f"size 12345\next-0-contoh sha256:{self.OID1}\next-1-contoh sha256:{self.OID1}\n{prosa}\n")
+            f"size 12345\next-0-contoh sha256:{self.OID1}\next-1-contoh sha256:{self.OID1}\n{prosa}\n", encoding="utf-8", newline="\n")
         (repo / "pindah_murni.bin").write_text(
-            f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 50\n")
-        (repo / "ubah_jenis.txt").write_text("berkas biasa\n")
+            f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 50\n", encoding="utf-8", newline="\n")
+        (repo / "ubah_jenis.txt").write_text("berkas biasa\n", encoding="utf-8", newline="\n")
+        # Nama berkas ber-kutip/tab/newline mustahil di NTFS, jadi
+        # bagian nama aneh ini hanya jalan di POSIX. Sisa tesnya
+        # (ext, dokumen peniru, rename murni, ubah jenis) jalan di
+        # mana-mana, dan itu memang bagian yang menentukan.
+        nama_aneh = os.name != "nt"
         nama_aneh_lfs = 'aneh "kutip"\tbaris\ndiff --git.bin'
         nama_aneh_teks = 'aneh "kutip"\tbaris\ndiff --git.md'
-        (repo / nama_aneh_lfs).write_text(
-            f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n")
-        (repo / nama_aneh_teks).write_text(
-            f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n{prosa}\n")
+        if nama_aneh:
+            (repo / nama_aneh_lfs).write_text(
+                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n", encoding="utf-8", newline="\n")
+            (repo / nama_aneh_teks).write_text(
+                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n{prosa}\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
         base = git(repo, "rev-parse", "HEAD")
 
         (repo / "model.safetensors").write_text(
-            f"version https://git-lfs.github.com/spec/v1\n{exts}\noid sha256:{self.OID2}\nsize 999999\n")
+            f"version https://git-lfs.github.com/spec/v1\n{exts}\noid sha256:{self.OID2}\nsize 999999\n", encoding="utf-8", newline="\n")
         (repo / "PANDUAN-LFS.md").write_text(
             f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\n"
-            f"size 12345\next-0-contoh sha256:{self.OID1}\next-1-contoh sha256:{self.OID1}\n{prosa}\n")
+            f"size 12345\next-0-contoh sha256:{self.OID1}\next-1-contoh sha256:{self.OID1}\n{prosa}\n", encoding="utf-8", newline="\n")
         git(repo, "mv", "pindah_murni.bin", "pindah_murni_baru.bin")
-        (repo / "ubah_jenis.txt").unlink()
-        (repo / "ubah_jenis.txt").symlink_to("PANDUAN-LFS.md")
-        (repo / nama_aneh_lfs).write_text(
-            f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 88\n")
-        (repo / nama_aneh_teks).write_text(
-            f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 77\n{prosa}\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "head")
+        if nama_aneh:
+            (repo / nama_aneh_lfs).write_text(
+                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 88\n", encoding="utf-8", newline="\n")
+            (repo / nama_aneh_teks).write_text(
+                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 77\n{prosa}\n", encoding="utf-8", newline="\n")
+        git(repo, "add", "-A")
+        pasang_blob(repo, "120000", "PANDUAN-LFS.md", "ubah_jenis.txt")
+        git(repo, "commit", "-qm", "head")
         head = git(repo, "rev-parse", "HEAD")
 
         bukti = judge.buat_bukti(repo, base, head, None)
         blok_model = next(b for b in bukti if "model.safetensors" in b["isi"])
         blok_dok = next(b for b in bukti if "PANDUAN-LFS.md" in b["isi"])
         blok_pindah = next(b for b in bukti if "pindah_murni_baru.bin" in b["isi"])
-        blok_aneh_lfs = next(b for b in bukti if "diff --git.bin" in b["isi"])
-        blok_aneh_teks = next(b for b in bukti if "diff --git.md" in b["isi"])
+        blok_aneh_lfs = next((b for b in bukti if "diff --git.bin" in b["isi"]), None)
+        blok_aneh_teks = next((b for b in bukti if "diff --git.md" in b["isi"]), None)
 
         self.assertIn(judge.TANDA_LFS, blok_model["isi"])
-        self.assertIn(judge.TANDA_LFS, blok_aneh_lfs["isi"])
         self.assertNotIn(judge.TANDA_LFS, blok_dok["isi"])
         self.assertNotIn(judge.TANDA_LFS, blok_pindah["isi"])
-        self.assertNotIn(judge.TANDA_LFS, blok_aneh_teks["isi"])
+        if nama_aneh:
+            self.assertIn(judge.TANDA_LFS, blok_aneh_lfs["isi"])
+            self.assertNotIn(judge.TANDA_LFS, blok_aneh_teks["isi"])
 
         v = self.root / "v.txt"; n = self.root / "n.txt"; logf = self.root / "b4.jsonl"
-        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n")
-        n.write_text("Diperiksa.\n")
+        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        n.write_text("Diperiksa.\n", encoding="utf-8", newline="\n")
         r = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
                 "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji", "--log", str(logf))
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         cat = json.loads(logf.read_text(encoding="utf-8").splitlines()[-1])
-        self.assertEqual(set(cat["blok_pointer_lfs"]), {blok_model["id"], blok_aneh_lfs["id"]})
+        harap = {blok_model["id"]} | ({blok_aneh_lfs["id"]} if nama_aneh else set())
+        self.assertEqual(set(cat["blok_pointer_lfs"]), harap)
 
 
 class TesBlockerEgm3(unittest.TestCase):
@@ -1018,17 +1043,17 @@ class TesBlockerEgm3(unittest.TestCase):
 
         # E2E CLI: yatim berhuruf kecil polos/bullet jatuh UNCLEAR (rc=3), bukan rc=6
         repo = init_repo(self.root / "b1_egm3")
-        (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (repo / "app.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+        (repo / "app.py").write_text("x = 2\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "head")
         head = git(repo, "rev-parse", "HEAD")
 
         v_nihil = self.root / "v_nihil.txt"
         t_nihil = self.root / "t_nihil.txt"
-        v_nihil.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n")
-        t_nihil.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n")
+        v_nihil.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        t_nihil.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
         for label, nar_teks in (
             ("plain_t2_sqli", "Pemeriksaan selesai.\n\nt2 - SQLi\nQuery tanpa escape.\n"),
             ("bullet_t2_overflow", "Pemeriksaan selesai.\n\n- t2 - Overflow\nBuffer tidak dibatasi.\n"),
@@ -1036,7 +1061,7 @@ class TesBlockerEgm3(unittest.TestCase):
         ):
             with self.subTest(label=label):
                 n = self.root / f"n_{label}.txt"
-                n.write_text(nar_teks, encoding="utf-8")
+                n.write_text(nar_teks, encoding="utf-8", newline="\n")
                 rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
                          "--verdict", str(v_nihil), "--narasi", str(n),
                          "--hakim", "Hakim Uji", "--log", str(self.root / f"{label}.jsonl"))
@@ -1051,15 +1076,15 @@ class TesBlockerEgm3(unittest.TestCase):
                 self.assertTrue(any("narasi T2 tanpa temuan di slot" in g for g in dt["galat"]))
 
         # Pasangan sah: t1 yang ada di slot tetap TERVERIFIKASI (rc=1)
-        (repo / "app.py").write_text("return True\n", encoding="utf-8")
+        (repo / "app.py").write_text("return True\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "head2")
         head2 = git(repo, "rev-parse", "HEAD")
         t_sah = self.root / "t_sah.txt"
         n_sah = self.root / "n_sah.txt"
         t_sah.write_text(
             f"Rentang: {base}..{head2}\n"
-            'T1 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+return True"\n')
-        n_sah.write_text("t1 - SQLi\nQuery tanpa escape.\n")
+            'T1 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+return True"\n', encoding="utf-8", newline="\n")
+        n_sah.write_text("t1 - SQLi\nQuery tanpa escape.\n", encoding="utf-8", newline="\n")
         rs = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head2,
                  "--temuan", str(t_sah), "--narasi", str(n_sah), "--hakim", "Hakim Uji")
         self.assertEqual(rs.returncode, 1, rs.stdout + rs.stderr)
@@ -1169,10 +1194,10 @@ class TesBlockerEgm3(unittest.TestCase):
         # UNCLEAR (rc=3) di mode nilai maupun triase, sedangkan kontrol
         # kode inti tetap VALID (rc=6).
         repo = init_repo(self.root / "egm4_e2e")
-        (repo / "auth.py").write_text("def cek(role):\n    return role=='admin'\n")
+        (repo / "auth.py").write_text("def cek(role):\n    return role=='admin'\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "b")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "auth.py").write_text("def cek(role):\n    return True\n")
+        (repo / "auth.py").write_text("def cek(role):\n    return True\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "h")
         head = git(repo, "rev-parse", "HEAD")
 
@@ -1180,8 +1205,8 @@ class TesBlockerEgm3(unittest.TestCase):
         t = self.root / "egm4_t.txt"
         n = self.root / "egm4_n.txt"
         log = self.root / "egm4_log.jsonl"
-        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n")
-        t.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n")
+        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        t.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
 
         kasus_yatim = [
             "Pemeriksaan selesai.\n\nT-2 = bypass otorisasi di auth\nFungsi selalu True.\n",
@@ -1196,7 +1221,7 @@ class TesBlockerEgm3(unittest.TestCase):
         ]
         for nar in kasus_yatim:
             with self.subTest(nar=nar.splitlines()[0]):
-                n.write_text(nar)
+                n.write_text(nar, encoding="utf-8", newline="\n")
                 rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
                          "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji", "--log", str(log))
                 rt = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
@@ -1204,7 +1229,7 @@ class TesBlockerEgm3(unittest.TestCase):
                 self.assertEqual(rn.returncode, 3, rn.stdout + rn.stderr)
                 self.assertEqual(rt.returncode, 3, rt.stdout + rt.stderr)
 
-        n.write_text("Diperiksa:\nt2 = open_conn()\nT2 = 42\n- T2 = 1\nt2.close()\n")
+        n.write_text("Diperiksa:\nt2 = open_conn()\nT2 = 42\n- T2 = 1\nt2.close()\n", encoding="utf-8", newline="\n")
         rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
                  "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji", "--log", str(log))
         rt = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
@@ -1214,7 +1239,7 @@ class TesBlockerEgm3(unittest.TestCase):
 
     def test_egm4_symlink_berbagi_blob_pointer_lfs_tidak_ditandai(self):
         repo = init_repo(self.root / "egm4_lfs_sym")
-        (repo / "awal.txt").write_text("awal\n")
+        (repo / "awal.txt").write_text("awal\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
         base = git(repo, "rev-parse", "HEAD")
 
@@ -1223,9 +1248,10 @@ class TesBlockerEgm3(unittest.TestCase):
             f"oid sha256:{self.OID1}\n"
             f"size 4096\n"
         )
-        (repo / "data.bin").write_text(isi_lfs)
-        os.symlink(isi_lfs, repo / "tautan_lfs")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "lfs dan symlink")
+        (repo / "data.bin").write_text(isi_lfs, encoding="utf-8", newline="\n")
+        git(repo, "add", "-A")
+        pasang_blob(repo, "120000", isi_lfs, "tautan_lfs")
+        git(repo, "commit", "-qm", "lfs dan symlink")
         head = git(repo, "rev-parse", "HEAD")
 
         diff = judge.ambil_diff(repo, base, head)
