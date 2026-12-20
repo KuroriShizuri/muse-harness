@@ -5,8 +5,10 @@
 Direktori ini menyimpan riwayat, bukan alat yang boleh dipakai.
 
 `muse-harness-advisory/` adalah pohon muse-harness lama pada
-`97a7cad` (tag `legacy-final`), dipindahkan utuh kecuali peringatan
-advisory di baris pertama README-nya, supaya riwayat git dan isi laporannya tetap
+`97a7cad` (tag `legacy-final`), dipindahkan utuh kecuali empat berkas yang
+dinetralkan saat pengarsipan: peringatan advisory di baris pertama
+README-nya, skill yang diganti nama tanpa frontmatter pemicu, binari
+Rust yang dinonaktifkan, dan label quickstart, supaya riwayat git dan isi laporannya tetap
 bisa ditelusuri. Statusnya **advisory, bukan gerbang produksi**: parser
 default-nya bisa melewatkan pemblokir yang ditulis hakim di luar format
 baris yang sempit, termasuk bentuk markdown wajar, dan respons seperti

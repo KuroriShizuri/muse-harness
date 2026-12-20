@@ -94,7 +94,7 @@ BOLEH = {"README.md", "AGENTS.md", "laporan/verifikasi_gabungan.py"}
 LARANG = ("arsip", "parse_verdict", "ci_local", "run_judge",
           "judge-harness-rs", "a*/", "muse-harness-advisory")
 aktif = [p for p in AKAR.rglob("*") if p.is_file()
-         and ".git" not in p.parts and "arsip" not in p.relative_to(AKAR).parts
+         and ".git" not in p.parts and p.relative_to(AKAR).parts[0] != "arsip"
          and str(p.relative_to(AKAR)) not in BOLEH]
 kotor = [str(p.relative_to(AKAR)) for p in aktif
          if any(k in p.read_text(errors="replace").lower() for k in LARANG)]
@@ -112,16 +112,18 @@ cek("akar repo tanpa packaging yang bisa membungkus arsip",
             for n in ("pyproject.toml", "setup.py", "setup.cfg")))
 py = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/pyproject.toml")
                .read_text().splitlines() if not b.lstrip().startswith("#"))
-cargo = (AKAR / "arsip/muse-harness-advisory/tools/judge-harness-rs/"
-         "Cargo.toml").read_text()
+cargo = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/tools/"
+                     "judge-harness-rs/Cargo.toml").read_text().splitlines()
+                  if not b.lstrip().startswith("#"))
 cek("arsip tanpa entry point Python maupun Rust",
     "[project.scripts]" not in py and "[build-system]" not in py
     and "[[bin]]" not in cargo and "autobins = false" in cargo
     and "publish = false" in cargo)
 cek("skill arsip tidak terdeteksi sebagai skill aktif",
     not (AKAR / "arsip/muse-harness-advisory/SKILL.md").exists()
-    and (AKAR / "arsip/muse-harness-advisory/SKILL-ARSIP.md")
-    .read_text().startswith("**ADVISORY"))
+    and all((AKAR / "arsip/muse-harness-advisory" / n)
+            .read_text().startswith("**ADVISORY")
+            for n in ("SKILL-ARSIP.md", "SKILL-ARSIP.id.md")))
 
 # 4. Riwayat dan tag.
 for tag, sha in (("legacy-final", "97a7cad"), ("triage-final", "80d9607")):
