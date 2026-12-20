@@ -103,7 +103,7 @@ def _tulis_stdout(teks):
     # di sekeliling seluruh main() akan menelan galat I/O lain yang
     # kebetulan ber-errno sama jadi keluar bersih.
     try:
-        sys.stdout.write(teks)
+        sys.stdout.write(teks); sys.stdout.flush()
     except OSError as e:
         if e.errno not in (errno.EPIPE, errno.EINVAL):
             raise
@@ -2905,7 +2905,10 @@ def jalankan():
         # dengan kode 120 kalau fd-nya tidak dialihkan dulu.
         try:
             fd = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(fd, sys.stdout.fileno()); os.close(fd)
+            try:
+                os.dup2(fd, sys.stdout.fileno())
+            finally:
+                os.close(fd)
         except OSError:
             pass
         return _KODE_KELUAR or 0
