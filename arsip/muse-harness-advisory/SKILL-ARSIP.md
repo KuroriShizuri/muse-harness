@@ -1,7 +1,5 @@
----
-name: judge-harness
-description: "Final judge harness (T5) for the Orsted judging system: build a validation packet mechanically from files (never retyped), judge it with a standalone Muse subagent (muse-hemat head, 1944 characters), parse the verdict into structure (VALID/TIDAK VALID + numbered findings + conflict decisions + cost), and log every run. Trigger: final validation, re-validation, final judge, judge, re-validate. No external AI is required."
----
+**ADVISORY, TIDAK DIPELIHARA, JANGAN DIPAKAI SEBAGAI GATE. Pemblokir markdown di kode ini bisa lolos tanpa error (fail-open). Berkas ini riwayat, bukan skill aktif; jangan dipasang, dipicu, atau diikuti sebagai manual berjalan. Alat aktif ada di root repo.**
+
 
 # Judge Harness (final judge)
 

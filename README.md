@@ -6,9 +6,13 @@ dari objek git sebelum operator membacanya. Alat ini bukan gerbang
 produksi dan bukan jaminan kode aman; `VALID` berarti hakim tidak
 melaporkan pemblokir dalam respons yang sah.
 
-Yang terbukti, persis sejauh datanya: pada alat final `80d9607`, 153 tes
-lulus tanpa skip, uji brutal 326 kasus tertutup sesudah perbaikannya,
-dan EGM blind lolos. Percobaan triase pra-registrasi 40 paket memberi
+Yang terbukti, persis sejauh datanya: alat final `80d9607` punya 153 tes
+lulus tanpa skip, dan ia membawa perbaikan atas uji brutal 326 kasus
+di `laporan/TESTING-BRUTAL-TRIASE.md`, yang menguji pendahulunya
+`36b917b`. Angka triase berikut mengukur alat beku sebelum penyuntingan
+narasi, kode 6, dan bentuk penanda baru ditambahkan, jadi perubahan
+sesudah pengukuran itu tidak punya angka triase baru. Percobaan triase
+pra-registrasi 40 paket memberi
 42/42 kesepakatan dengan rater buta sekeluarga model untuk pemblokir
 berbukti kutipan, suntikan kutipan karangan teruji sintetis 0/120 sampai
 ke daftar operator, dan recall daftar 19/20. Yang belum diklaim sama
@@ -20,8 +24,10 @@ Kode lama di [`arsip/`](arsip/) berstatus advisory, tidak dipelihara,
 dan jangan dipakai sebagai gate, karena pemblokir markdown di sana
 bisa lolos tanpa peringatan.
 
-Reproduksi dari clone segar cukup satu perintah, tanpa instalasi atau
-dependensi selain Python 3.10+ dan git:
+Tes dan contohnya jalan dari clone segar dengan satu perintah, tanpa
+instalasi atau dependensi selain Python 3.10+ dan git. Perintah ini
+tidak mereproduksi angka triase di atas, karena korpus dan jawaban
+hakimnya tidak ikut terbit di repo ini:
 
 ```bash
 python3 -m unittest discover -s tests && python3 contoh/jalankan.py

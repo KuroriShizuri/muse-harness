@@ -80,31 +80,48 @@ cek("mode nilai aktif tidak meloloskannya senyap",
 
 # 2. Isolasi jalur aktif.
 pohon = ast.parse((AKAR / "judge.py").read_text())
-impor = {n.names[0].name.split(".")[0] for n in ast.walk(pohon)
-         if isinstance(n, ast.Import)} | {
+impor = {a.name.split(".")[0] for n in ast.walk(pohon)
+         if isinstance(n, ast.Import) for a in n.names} | {
         n.module.split(".")[0] for n in ast.walk(pohon)
         if isinstance(n, ast.ImportFrom) and n.module}
 cek("judge.py hanya pustaka standar",
     impor <= sys.stdlib_module_names, ", ".join(sorted(impor)))
-aktif = [AKAR / "judge.py"] + [p for d in ("tests", "contoh", ".github")
-                               for p in (AKAR / d).rglob("*") if p.is_file()]
+# Seluruh pohon di luar arsip dipindai, bukan daftar direktori: Makefile
+# atau skrip baru di laporan/ tidak boleh jadi pintu belakang. Tiga
+# berkas boleh menyebut arsip karena memang tugasnya menjelaskan atau
+# membuktikannya.
+BOLEH = {"README.md", "AGENTS.md", "laporan/verifikasi_gabungan.py"}
+LARANG = ("arsip", "parse_verdict", "ci_local", "run_judge",
+          "judge-harness-rs", "a*/", "muse-harness-advisory")
+aktif = [p for p in AKAR.rglob("*") if p.is_file()
+         and ".git" not in p.parts and "arsip" not in p.relative_to(AKAR).parts
+         and str(p.relative_to(AKAR)) not in BOLEH]
 kotor = [str(p.relative_to(AKAR)) for p in aktif
-         if "arsip" in p.read_text(errors="replace")]
+         if any(k in p.read_text(errors="replace").lower() for k in LARANG)]
 cek("jalur aktif tidak menyebut arsip", not kotor, ", ".join(kotor))
 
 # 3. Label dan packaging.
 for rel in ("arsip/README.md", "arsip/muse-harness-advisory/README.md"):
     baris = (AKAR / rel).read_text().splitlines()[0]
     cek(f"peringatan di baris pertama {rel}",
-        all(k in baris for k in ("ADVISORY", "TIDAK DIPELIHARA",
+        baris.startswith("**ADVISORY") and "<!--" not in baris
+        and all(k in baris for k in ("TIDAK DIPELIHARA",
                                  "JANGAN DIPAKAI SEBAGAI GATE", "fail-open")))
 cek("akar repo tanpa packaging yang bisa membungkus arsip",
     not any((AKAR / n).exists()
             for n in ("pyproject.toml", "setup.py", "setup.cfg")))
 py = "\n".join(b for b in (AKAR / "arsip/muse-harness-advisory/pyproject.toml")
                .read_text().splitlines() if not b.lstrip().startswith("#"))
-cek("arsip tanpa entry point atau build system",
-    "[project.scripts]" not in py and "[build-system]" not in py)
+cargo = (AKAR / "arsip/muse-harness-advisory/tools/judge-harness-rs/"
+         "Cargo.toml").read_text()
+cek("arsip tanpa entry point Python maupun Rust",
+    "[project.scripts]" not in py and "[build-system]" not in py
+    and "[[bin]]" not in cargo and "autobins = false" in cargo
+    and "publish = false" in cargo)
+cek("skill arsip tidak terdeteksi sebagai skill aktif",
+    not (AKAR / "arsip/muse-harness-advisory/SKILL.md").exists()
+    and (AKAR / "arsip/muse-harness-advisory/SKILL-ARSIP.md")
+    .read_text().startswith("**ADVISORY"))
 
 # 4. Riwayat dan tag.
 for tag, sha in (("legacy-final", "97a7cad"), ("triage-final", "80d9607")):
@@ -115,7 +132,15 @@ for tag, sha in (("legacy-final", "97a7cad"), ("triage-final", "80d9607")):
         git("merge-base", "--is-ancestor", tag, "HEAD").returncode == 0)
 riwayat = git("log", "--follow", "--format=%h", "119221b", "--",
               "arsip/muse-harness-advisory/README.md").stdout.split()
-cek("git log --follow mencapai riwayat lama",
+# --follow dari HEAD salah mendeteksi README arsip sebagai kelanjutan
+# README triase, karena merge mempertemukan dua README yang mirip.
+# Garis yang benar dibuktikan bertahap: pemindahannya leluhur HEAD,
+# berkasnya masih ada sekarang, dan --follow dari pemindahan itu
+# mencapai riwayat lama.
+cek("pemindahan arsip leluhur HEAD dan berkasnya masih ada",
+    git("merge-base", "--is-ancestor", "119221b", "HEAD").returncode == 0
+    and (AKAR / "arsip/muse-harness-advisory/README.md").exists())
+cek("git log --follow dari pemindahan mencapai riwayat lama",
     "97a7cad" in riwayat and len(riwayat) > 3, f"{len(riwayat)} commit")
 
 print()

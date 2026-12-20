@@ -17,7 +17,7 @@ read leaves no structured trace at all.
 **Status: advisory — not a production merge gate.** The default
 parser (`scripts/parse_verdict.py`) reads an LLM judge's output in
 one specific format, and that format is stricter than the
-`SKILL.md` verdict contract states. The contract asks for numbered
+`SKILL-ARSIP.md` verdict contract states. The contract asks for numbered
 findings (`T1`, `T2`, …) with a level; the line-initial rule, the
 uppercase `T`, and the exact separator live in the code (uppercase
 `T` plus digits at the start of a line, after optional whitespace,
@@ -252,7 +252,9 @@ prove absence; the declaration, manifest, and runner checks in
 No single layer is trusted alone. Parent verification (full battery +
 full read of the result) is the out-of-bag check.
 
-## Quickstart — one download
+## Quickstart — one download (arsip, jangan dipasang)
+
+> Bagian di bawah ini riwayat cara pakai lama, bukan petunjuk pemasangan. Jangan menjalankan skrip atau workflow dari direktori ini sebagai alat berjalan; alat aktif ada di root repo.
 
 One clone is the whole install. The Python harness is **standard
 library only** (Python 3.10+): no third-party packages, no other
@@ -356,7 +358,7 @@ prefixed. Do not run the self-tests under `python3 -O`.
    does not match the default parser's finding regex and is not read
    as findings by it; the default parser's input is its own line
    format described in Status, which is stricter than the
-   `SKILL.md` contract states.
+   `SKILL-ARSIP.md` contract states.
 8. **Attribution scorer** (`scripts/attribution_score.py`,
    `references/attribution-score.md`) — scores *which* defect the judge
    pointed at (file, span IoU, criterion labels), not just the verdict:
@@ -394,8 +396,8 @@ prefixed. Do not run the self-tests under `python3 -O`.
    above), and canary-shadow sampling
    with IPW estimates and a stopping rule (`scripts/canary_shadow.py`).
 
-`SKILL.md` is the full operating manual (English edition;
-`SKILL.id.md` is the Indonesian edition, kept in
+`SKILL-ARSIP.md` is the full operating manual (English edition;
+`SKILL-ARSIP.id.md` is the Indonesian edition, kept in
 structural mirror).
 
 ## Measured results (read the caveats)
@@ -780,8 +782,8 @@ text alone.
 
 ## Layout
 
-- `SKILL.md` — how to use the harness (operating manual);
-  `SKILL.id.md` — Indonesian edition (structural mirror).
+- `SKILL-ARSIP.md` — how to use the harness (operating manual);
+  `SKILL-ARSIP.id.md` — Indonesian edition (structural mirror).
 - `scripts/` — `build_packet.py`, `parse_verdict.py`, `preflight.py`,
   `preflight_agent.py`, `run_judge.py`, `run_calibration.py`,
   `ci_calibration.py`, `ci_local.py`, `monitor.py`,

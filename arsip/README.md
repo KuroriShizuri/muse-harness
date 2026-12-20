@@ -19,5 +19,5 @@ pemakaian utama dan mode nilai lama yang hasil negatifnya wajib dibaca
 dulu. Tidak ada jalur aktif, contoh, tes, atau CI di akar repo yang
 memanggil kode arsip ini; satu-satunya yang menjalankannya adalah
 `laporan/verifikasi_gabungan.py`, yang memang membuktikan label
-advisory ini dengan menunjukkan fail-open-nya masih ada. Jangan memasang `SKILL.md`, skrip, atau
+advisory ini dengan menunjukkan fail-open-nya masih ada. Skill lamanya diganti nama jadi `SKILL-ARSIP.md` tanpa frontmatter pemicu dan binari Rust-nya dinonaktifkan, supaya tidak ada yang menemukannya sebagai alat aktif. Jangan memasang skill, skrip, atau
 workflow dari arsip sebagai alat berjalan.

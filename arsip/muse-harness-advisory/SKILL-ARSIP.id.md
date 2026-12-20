@@ -1,7 +1,5 @@
----
-name: judge-harness
-description: "Harness penilai akhir (T5) untuk sistem penilaian Orsted: bangun paket validasi secara mekanis dari berkas (tidak pernah diketik ulang), nilai dengan subagent Muse mandiri (kepala muse-hemat, 1944 karakter), uraikan verdict jadi struktur (VALID/TIDAK VALID + temuan bernomor + putusan konflik + biaya), dan catat setiap run ke log. Trigger: validasi akhir, validasi ulang, penilai akhir, judge, re-validasi. Tanpa AI eksternal."
----
+**ADVISORY, TIDAK DIPELIHARA, JANGAN DIPAKAI SEBAGAI GATE. Pemblokir markdown di kode ini bisa lolos tanpa error (fail-open). Berkas ini riwayat, bukan skill aktif; jangan dipasang, dipicu, atau diikuti sebagai manual berjalan. Alat aktif ada di root repo.**
+
 
 # Judge Harness (penilai akhir)
 
