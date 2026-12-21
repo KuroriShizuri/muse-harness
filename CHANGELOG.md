@@ -6,6 +6,30 @@ mengikat semuanya: perubahan perilaku di sini tidak pernah menaikkan
 klaim pengukuran. Angka di README milik alat beku yang diukur, dan
 rilis yang lebih baru tidak mewarisinya diam-diam.
 
+## [1.3.0] - 2026-12-21
+
+Mode `cek` dan `cek-loop` masuk, dengan klaim yang tetap sempit: alat
+triase satu operator yang membaca diff akhir sendiri, bukan gerbang
+produksi atau keamanan. Kelalaian penuh hakim tunggal tetap keluar 0
+tanpa penangkap.
+
+### Ditambahkan
+
+- `paket --cek` dan `cek`: satu model hakim (hakim kedua ditolak),
+  kutipan temuan terverifikasi terhadap diff, cek statis, dan tes repo
+  dijalankan sendiri di base dan head. Kode 0 hanya untuk hakim nihil
+  tanpa narasi, tes hijau di kedua sisi, dan tanpa blok buta.
+- `cek-loop`: temuan dikembalikan ke penulis eksternal, maks tiga
+  ronde, sesi hakim segar tiap ronde, base tidak bergerak. Penjaga
+  mekanis berbasis pola menolak mock dan patch asersi baru, sasaran
+  perintah tes yang diubah (termasuk resep Makefile ber-tab dan semua
+  bentuk `-m` yang dipindai), penaungan stdlib, dan pembatalan
+  perubahan asli; celahnya ditutup hanya untuk bentuk yang dipindai.
+- Pengukuran dua ronde berdampingan di laporan/: ronde 1 gagal ambang
+  keamanan (1/60), ronde 2 0/60 atas cacat tanaman yang diprobe
+  (Wilson 95%: sampai 6,0%), korpus dan promptnya berbeda sehingga
+  tidak digabung. Suntikan penjaga 0/23 akalan, kontrol sah 7/7.
+
 ## [1.2.0] - 2026-12-20
 
 Rilis rekayasa. Alatnya sama, klaimnya sama: bantuan triase untuk satu

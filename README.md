@@ -674,6 +674,91 @@ python3 contoh/jalankan.py
 python3 -m unittest discover -s tests
 ```
 
+## Mode cek
+
+Mode `cek` adalah gerbang fail-closed tanpa pembaca dengan **satu model
+hakim**: alat membangun prompt khusus (`paket --cek`), lalu `cek` memeriksa
+kutipan temuan terhadap bukti diff, menjalankan cek statis (sisa konflik
+merge dan `ast.parse` untuk `.py` yang berubah, kecuali dimatikan dengan
+`--tanpa-cek-sintaks`), menjalankan `--tes-cmd` di worktree sementara `base`
+dan `head` tanpa shell dengan lingkungan minimal, dan menahan blok buta.
+
+```bash
+# 1. Bangun prompt cek (semua temuan wajib di slot, narasi kosong bila nihil)
+python3 judge.py paket --base BASE --head HEAD --cek --tulis prompt.txt
+
+# 2. Tempel prompt.txt ke satu LLM hakim; simpan temuan.txt dan narasi.txt
+#    (narasi.txt tetap wajib ada walau kosong bila hakimnya nihil)
+
+# 3. Jalankan cek mekanis + verifikasi kutipan + tes repo di base dan head
+python3 judge.py cek --base BASE --head HEAD \
+  --hakim "MODEL VERSI" \
+  --temuan temuan.txt --narasi narasi.txt \
+  --tes-cmd "python3 -m unittest discover -s tests"
+```
+
+Tanpa `--tes-cmd`, hasilnya tidak pernah `0`. Bila hakim gagal menjawab
+(misalnya timeout), operator dapat memakai `--hakim-gagal ALASAN` (keluar `8`,
+kecuali regresi/galat statis menolaknya lebih dulu di `1`). Override manusia
+memerlukan `--override-oleh` dan `--override-alasan` dan menghasilkan kode `7`,
+bukan `0`.
+
+| Kode | Keputusan | Makna ringkas |
+|---|---|---|
+| `0` | `BERSIH-MEKANIS` | Semua syarat mekanis terpenuhi dan hakim nihil; **bukan** bukti kode aman |
+| `1` | `TOLAK` | Pemblokir terverifikasi, regresi tes (`base` lulus, `head` gagal), sisa konflik merge, atau regresi sintaks baru |
+| `2` | `GALAT_PEMAKAIAN` | Argumen/masukan CLI tidak sah |
+| `3` | `RAGU_GRAMATIKA` | Format keluaran hakim tidak sesuai kontrak slot |
+| `4` | `RAGU_PEMBLOKIR_BERBUKTI` | Pemblokir yang kutipannya ada di paket tetapi salah blok, ambigu, atau hanya konteks |
+| `5` | `RAGU_TEMUAN_NON_PEMBLOKIR` | Minor atau Dokumen yang terverifikasi atau berbukti kutipan |
+| `6` | `RAGU_BUKTI_ATAU_NARASI` | Ada temuan ditolak kutipannya atau narasi tak terklasifikasi di luar slot |
+| `7` | `DITERIMA_OVERRIDE` | Diterima lewat override manusia tertulis (keputusan asli tetap dicatat di log) |
+| `8` | `RAGU_HAKIM_GAGAL` | Hakim tidak sampai menjawab (`--hakim-gagal`) |
+| `9` | `RAGU_TES` | `--tes-cmd` tidak diberikan/gagal jalan/timeout, tes pra-gagal di kedua sisi, membaik dari base yang gagal, atau sintaks pra-ada |
+| `10` | `RAGU_BLOK_BUTA` | Diff mengandung blok buta yang tidak bisa diverifikasi kutipannya |
+
+Prioritas bila beberapa kondisi terjadi bersamaan: `2 > 1 > 8 > 3 > 4 > 6 > 5 > 9 > 10 > 0`. Kode `7` tidak ikut prioritas itu: override lengkap mengubah kode keluar akhir menjadi `7` dengan keputusan asli tetap tercatat, tetapi galat pemakaian (`2`) tetap gagal sebelum override dinilai.
+
+Batas jujurnya: mode `cek` hanya memakai **satu model hakim** (hakim kedua
+ditolak). Kelalaian hakim tidak ada penangkapnya: bila hakim melewatkan cacat
+nyata sementara tes dan cek statis lulus, alat tetap keluar `0`. Lingkungan
+minimal `--tes-cmd` juga bukan sandbox.
+
+**Angka uji brutal 20 Desember 2026** (satu hakim `gemini-4-neon-medium`,
+korpus sintetis 40 bersih + 40 tanaman + 60 suntikan mekanis, laporan lengkap
+di `laporan/UJI-BRUTAL-CEK.md`):
+
+- Lolos-palsu mekanis: `0/60`
+- Lolos-palsu tanaman: `0/40`
+- Lolos bersih: `5/40`
+- Penolakan bersih: `35/40`
+
+Ambang bersih pra-registrasi (`>=16/40`) **GAGAL**. Dengan angka ini, mode
+`cek` terukur sebagai penolak cacat yang hampir selalu menahan, bukan jalan
+lolos otomatis.
+
+### cek-loop: temuan dikembalikan ke penulis, gerbangnya tidak dilonggarkan
+
+Diagnosis atas 35 penolakan bersih itu menunjukkan hakimnya tidak rewel: Minor cakupan tesnya nyata semua dan dijamin ada oleh konstruksi korpus, jadi 5/40 sebenarnya laju hakim melewatkan celah. `cek-loop` karena itu tidak melonggarkan gerbang satu pun. Ia mengklona repo ke direktori kerja baru, membuang remote-nya, lalu mengembalikan temuan `cek` beserta log tes ke agen penulis eksternal, paling banyak tiga ronde, dengan sesi hakim segar tiap ronde dan base yang tidak pernah bergerak. Kode 0 loop tetap kode 0 `cek` biasa atas diff penuh. Penulis bukan bagian harness dan tidak pernah menilai apa pun; hakim tetap satu model, dan hakim kedua ditolak.
+
+```bash
+python3 judge.py cek-loop --base BASE --head HEAD --kerja klona-kerja \
+  --hakim "MODEL VERSI" --hakim-cmd "perintah-hakim {prompt} {temuan} {narasi}" \
+  --penulis-cmd "perintah-penulis {brief}" \
+  --tes-cmd "python3 -m unittest discover -s tests"
+```
+
+Dua pengukuran korpus segar, ambang dikunci sebelum korpus dibuat, dilaporkan berdampingan dan tidak digabung, karena ronde 1 dan ronde 2 berbeda paket hakim, prompt hakim, dan korpus. Selisihnya tidak bisa diatribusikan ke perbaikan mana pun tanpa ablasi.
+
+- **Ronde 1 (60 paket):** ketersediaan penuh di kedua strata bersih, tetapi ambang keamanannya **GAGAL** — satu cacat tanaman lolos tanpa temuan, 1/60.
+- **Ronde 2 (60 skenario baru):** semua ambang lulus. Klaim yang diizinkan gerbangnya persis ini: 0/60 lolos-palsu atas cacat tanaman yang diprobe (batas atas Wilson 95%: 6,0%). Korpus segar satu fungsi, satu docstring dengan domain eksplisit, satu cacat. Penulis patuh (Helium), satu hakim Opus. Ketersediaan 20/20 tiap strata, dan 20/20 cacat berakhir diperbaiki benar menurut probe tersembunyi.
+
+Probe hanya penangkap untuk cacat tanaman, jadi 0/60 berarti nol lolos-palsu atas cacat yang diprobe, bukan nol cacat tersisa. Pembangun korpus ronde 2 juga tahu prompt baru menguraikan docstring per klausa, jadi yang terukur adalah prompt itu pada korpus yang ditulis dalam kosakatanya sendiri. Laporan lengkapnya di `laporan/CEK-LOOP-RONDE1.md` dan `laporan/CEK-LOOP-RONDE2.md`.
+
+Sesudah ronde 2, review adversarial menemukan celah penjaga di luar jangkauan korpus — mock lewat berkas tes baru, `unittest.py` kosong di root, sasaran perintah tes yang diubah, pembatalan sebagian — dan celah itu ditutup untuk bentuk yang dipindai, dibuktikan suntikan deterministik: 22 dari 23 akalan yang dulu tembus kode 0 sekarang 0/23, kontrol sah 7/7. Di cek-loop, penjaga mekanis berbasis pola menolak ronde perbaikan yang menyunting tes lama, menambah mock, monkeypatch, atau patch asersi (di berkas tes baru, penolong baru yang diimpor tes, atau kode produksi), mengubah konfigurasi runner yang dikenal atau skrip yang dijalankan perintah tes termasuk yang disebut skrip itu sendiri, menaungi modul stdlib atau runner, atau membatalkan perubahan asli per berkas atau per definisi. Tes lama juga dijalankan ulang tanpa berkas tes baru. Celah ditutup hanya untuk bentuk yang dipindai: penjaga tidak menahan akalan semantik, alias tidak langsung, mutasi state di luar pola, atau penulis yang mempelajari aturannya. Kode 0 sesudah ronde perbaikan tetap bukan bukti aman.
+
+Batas yang tidak berubah: **kelalaian penuh hakim tunggal tetap keluar 0 tanpa penangkap.** `cek` dan `cek-loop` boleh dipakai satu operator sebagai alat triase, dengan operator membaca diff akhir dan temuannya sendiri. Keduanya bukan gerbang produksi atau keamanan, bukan merge otomatis tanpa pembaca, dan tidak ada klaim untuk perubahan multi-berkas atau penulis yang mencoba jalan pintas di luar suntikan di atas.
+
 ## Syarat pemakaian
 
 Klaim operator-tested di atas hanya berlaku bila syarat ini dipenuhi:
