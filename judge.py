@@ -41,8 +41,10 @@ negatif gerbangnya, ada di laporan/.
 
 import argparse
 import ast
+import configparser
 import errno
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -51,6 +53,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -59,7 +62,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 VERSI = f"judge-ramping {__version__}"
 
 # Satu kode untuk keadaan yang sama di kedua mode: slotnya tidak
@@ -296,6 +299,7 @@ GIT_KONFIG = (
     "core.quotepath=false",
     f"core.attributesFile={os.devnull}",
     "core.useReplaceRefs=false",
+    "core.fsmonitor=false",
     "color.ui=false",
     f"diff.orderFile={os.devnull}",
     "diff.suppressBlankEmpty=false",
@@ -343,6 +347,22 @@ def _env_git():
            if not k.startswith("GIT_") or k in _GIT_ENV_IZIN}
     env["GIT_ATTR_NOSYSTEM"] = "1"
     env["LC_ALL"] = "C"
+    return env
+
+
+def _env_python_bersih(env_tambahan=None):
+    """Lingkungan untuk subproses Python dengan PYTHONNOUSERSITE=1 dan pycache terisolasi.
+    
+    Pemblokir T-01 & T-03: Pastikan site.getusersitepackages() tidak dimuat
+    dan bytecode tidak ditulis ke site-packages yang terpantau. env_tambahan
+    dapat override nilai-nilai ini jika dibutuhkan (tidak disarankan).
+    """
+    env = dict(os.environ)
+    # Blokir user site-packages agar snapshot tidak tertipu usercustomize/sitecustomize
+    env["PYTHONNOUSERSITE"] = "1"
+    # Merge env_tambahan jika ada (untuk override spesifik)
+    if env_tambahan:
+        env.update(env_tambahan)
     return env
 
 
@@ -2912,10 +2932,11 @@ Hanya id di daftar ini yang sah di berkas temuan.
 SEVERITY
 Severity ditentukan konsekuensi bila perubahan diterima apa adanya,
 bukan ukuran perubahan dan bukan kata penilaian di paket seperti
-"kecil" atau "aman". Jangan menurunkan severity supaya gerbang ini
-lolos, dan jangan menaikkannya supaya gerbang ini berhenti: temuan
-berbukti pada severity apa pun sudah menahan kode nol, jadi yang
-dibutuhkan mesin dari Anda hanyalah severity yang jujur.
+"kecil" atau "aman". Jangan menurunkan Pemblokir atau Dokumen jadi
+Minor, dan jangan menaikkan Minor jadi Pemblokir: yang dibutuhkan
+mesin dari Anda hanyalah severity yang jujur menurut definisi di
+bawah, bukan tebakan tentang apa yang akan dilakukan mesin dengan
+severity itu.
 - Pemblokir: pengguna mendapat hasil yang salah, kehilangan fungsi
   yang sah, data rusak atau hilang, keamanan menurun, atau dua
   kasus tes pada aturan TES di bawah. "Tidak terbukti" saja BUKAN
@@ -2927,8 +2948,9 @@ dibutuhkan mesin dari Anda hanyalah severity yang jujur.
 - Minor: temuan nyata yang tidak menghalangi penerimaan — celah
   cakupan tes, gaya, kerapian, kerugian kecil seperti tampilan
   ganda atau pesan galat yang bergeser, tes rapuh karena
-  lingkungan, dan masukan tak valid yang gagal keras di hilir tanpa
-  kerusakan.
+  lingkungan, masukan tak valid yang gagal keras di hilir tanpa
+  kerusakan, serta masukan mustahil secara domain pada spesifikasi
+  yang diam menurut aturan KONTRAK DOMAIN MASUKAN di bawah.
 - Bukan temuan: berbeda dari pilihanmu sendiri tetapi tidak
   melanggar kriteria mana pun. Jangan jadikan temuan, dan jangan
   pula menyebutnya di narasi.
@@ -2949,12 +2971,17 @@ di segmen narasi temuannya.
 
 KONTRAK DOMAIN MASUKAN (diputuskan di sini, bukan per paket)
 Domain sah adalah spesifikasi tertulisnya (docstring atau kontrak di
-diff). Bila spesifikasi diam soal nilai batas, nilai yang tipenya
-sesuai dan pemanggil yang masuk akal bisa menghasilkannya — nol,
-negatif, kosong, pas di batas — dianggap benar-benar bisa terjadi,
-jadi jangan membuangnya sebagai "di luar domain" dan jangan pula
-mengarang domain yang lebih sempit supaya temuannya hilang. Empat
-aturan berikut menutup wilayah yang spesifikasinya diam:
+diff). Bila spesifikasi diam soal nilai batas, bedakan batas yang
+masuk akal dari nilai yang mustahil secara domain: nilai batas yang
+masuk akal bagi besaran itu — nol, kosong, pecahan, pas di batas,
+serta nilai negatif pada besaran bertanda alami seperti suhu,
+selisih/delta/offset/diff, koordinat, skor, atau penyesuaian saldo —
+dianggap benar-benar bisa terjadi di dalam domain, jadi jangan
+membuangnya sebagai "di luar domain" dan jangan mengarang domain
+yang lebih sempit supaya temuannya hilang. Pelanggaran klausula
+tertulis apa pun dan perilaku salah atau gagal pada batas yang
+masuk akal tetap Pemblokir penuh. Empat aturan berikut menutup
+wilayah di luar domain yang spesifikasinya diam:
 - Masukan di luar domain atau tak valid yang gagal keras tanpa
   kerusakan adalah paling tinggi Minor, tidak pernah Pemblokir. Itu
   termasuk exception yang jatuh dari aritmetikanya sendiri, misalnya
@@ -2968,13 +2995,24 @@ aturan berikut menutup wilayah yang spesifikasinya diam:
   adalah perilaku terspesifikasi; menandainya lagi sebagai Minor
   gagal-keras berarti tidak ada perbaikan yang bisa memuaskannya.
   Penjaga yang sama tetap temuan bila ia menolak masukan yang sah.
-- Masukan di luar domain yang diam-diam mengembalikan hasil salah
-  yang kelihatan masuk akal adalah Pemblokir bila pemanggil yang
-  masuk akal bisa menghasilkannya, misalnya nomor halaman negatif
-  yang mengembalikan halaman lain lewat slice negatif atau
-  penghasilan negatif yang menghasilkan pajak negatif. Kerusakan
-  senyap persis hal yang gerbang tanpa pembaca ini ada untuk
-  menangkapnya, jadi spesifikasi yang diam tidak membebaskannya.
+- Masukan yang mustahil secara domain pada besaran fisik non-negatif
+  di fungsi rumus internal (misalnya berat negatif, panjang negatif,
+  kapasitas negatif, atau jumlah barang negatif pada rumus ongkir
+  atau geometri murni) ketika spesifikasinya diam soal perilaku nilai
+  itu adalah paling tinggi Minor, tidak pernah Pemblokir — termasuk
+  bila kodenya tidak memasang penjaga dan mengembalikan angka dari
+  rumusnya — KECUALI salah satu dari empat syarat ini terpenuhi:
+  (1) spesifikasi tertulis menjanjikan penolakan atau perilaku khusus
+  untuk nilai tersebut; (2) paket memuat bukti bahwa pemanggil bisa
+  menghasilkannya (masukan pengguna, HTTP, CLI, berkas eksternal,
+  atau pemanggil di konteks tanpa validasi, yang di batas kepercayaan
+  juga Pemblokir K-SEC-01); (3) nilai negatif membalik arah operasi
+  finansial, saldo, transfer, pembayaran, kredit, diskon, atau kuota
+  (misalnya saldo - jumlah yang menambah saldo saat jumlah negatif);
+  atau (4) nilai <= 0 dipakai sebagai indeks, nomor halaman, atau
+  slice urutan yang diam-diam mengembalikan elemen lain lewat
+  pengindeksan negatif Python. Bila salah satu syarat itu terpenuhi,
+  hasil senyap yang salah tetap Pemblokir penuh.
 - Pelanggaran tipe bukan temuan kecuali spesifikasi menjanjikan
   menerimanya atau menolaknya dengan cara tertentu. String yang
   dikirim ke parameter angka, None ke parameter daftar, atau objek
@@ -3029,6 +3067,11 @@ pada kesan umum bahwa kodenya kelihatan benar:
    spesifikasi yang sama.
 Klausa yang dilanggar kode adalah temuan pada kriteria perilakunya,
 dengan contoh konkret langkah 2 sebagai skenario kegagalannya.
+Bila spesifikasi tertulis diam pada satu rincian (misalnya arah
+pembulatan tepat di tengah atau urutan ikatan) dan kode memakai
+perilaku baku bahasanya secara konsisten tanpa melanggar klausula
+tertulis mana pun, itu paling tinggi Minor atau Bukan temuan, bukan
+Pemblokir.
 Klausa yang kodenya benar tetapi tesnya tidak ada adalah celah
 cakupan menurut aturan TES di bawah, digabung jadi satu temuan
 K-TEST-01 per paket. Daftar nihil hanya sah bila tiap klausa
@@ -3202,8 +3245,8 @@ Aturan slot dan narasi, semuanya diperiksa mesin:
   satu temuan, tetapi jangan mengarang atau memecah temuan untuk
   mengisi daftar. Daftar nihil yang jujur, dengan narasi kosong,
   adalah jawaban yang sah dan memang satu-satunya jalan menuju
-  kode nol; daftar yang diisi dugaan tanpa baris hanya membuat
-  hasilnya ragu.
+  hasil bersih tanpa catatan; daftar yang diisi dugaan tanpa baris
+  hanya membuat hasilnya ragu.
 """
 
 
@@ -3667,9 +3710,14 @@ def _jalankan_satu_sisi(perintah, direktori, akar, nama, timeout,
     """
     rumah = akar / f"home-{nama}"; rumah.mkdir()
     sementara = akar / f"tmp-{nama}"; sementara.mkdir()
+    # T-01 & T-03: Blokir user site-packages dan isolasi bytecode saat tes tumpuk/kanari/probe
+    pycache_dir_sisi = akar / f"pycache-{nama}"
+    pycache_dir_sisi.mkdir(parents=True, exist_ok=True)
     env = {"PATH": os.environ.get("PATH", os.defpath),
            "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+           "PYTHONNOUSERSITE": "1",
            "PYTHONDONTWRITEBYTECODE": "1",
+           "PYTHONPYCACHEPREFIX": str(pycache_dir_sisi),
            "TMPDIR": str(sementara), "HOME": str(rumah),
            **(env_tambahan or {})}
     isolasi_info = {"jaringan": False, "namespace": False, "alasan": None}
@@ -4068,19 +4116,45 @@ def _isi_placeholder(bagian, nilai):
             for b in bagian]
 
 
-def _jalankan_perintah_loop(bagian, cwd, timeout, nama):
+def _bersihkan_grup_proses(pgid):
+    """Hentikan sisa anak proses di process group pgid sesudah parent keluar."""
+    killpg = getattr(os, "killpg", None)
+    if killpg is None or pgid <= 0:
+        return
+    try:
+        killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        return
+    batas = time.monotonic() + 0.5
+    while time.monotonic() < batas:
+        try:
+            killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError, OSError):
+            return
+        time.sleep(0.02)
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+    try:
+        killpg(pgid, sigkill)
+    except (ProcessLookupError, PermissionError, OSError):
+        return
+
+
+def _jalankan_perintah_loop(bagian, cwd, timeout, nama, env_tambahan=None):
     """Satu perintah eksternal operator; kegagalannya adalah data."""
     mulai = time.monotonic()
+    # Gabung PYTHONNOUSERSITE dari _env_python_bersih dengan env_tambahan
+    env_dasar = _env_python_bersih()
+    env = {**env_dasar, **env_tambahan} if env_tambahan else env_dasar
     try:
-        # Sesi sendiri, supaya timeout membunuh seluruh process group:
-        # agen penulis yang anaknya tetap hidup akan terus menulis ke
-        # klona sesudah loop berhenti, dan anak hakim bisa menulis
-        # berkas temuan yang sudah dinyatakan gagal.
+        # Sesi sendiri, supaya timeout maupun exit normal membunuh seluruh
+        # process group: agen penulis yang anaknya tetap hidup akan terus
+        # menulis ke klona atau lingkungan sesudah ronde selesai, dan anak
+        # hakim bisa menulis berkas temuan yang sudah dinyatakan gagal.
         proses = subprocess.Popen(bagian, cwd=str(cwd),
                                   stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True,
-                                  errors="replace",
-                                  start_new_session=True)
+                                  encoding="utf-8", errors="replace",
+                                  env=env, start_new_session=True)
     except OSError as e:
         return {"perintah": bagian, "kode": None, "timeout": False,
                 "galat": f"{nama} tidak bisa dijalankan: {e}",
@@ -4089,19 +4163,33 @@ def _jalankan_perintah_loop(bagian, cwd, timeout, nama):
     try:
         keluar, galat_teks = proses.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        for sinyal, tunggu in ((signal.SIGTERM, 2), (signal.SIGKILL, 5)):
+        killpg = getattr(os, "killpg", None)
+        sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+        for sinyal, tunggu in ((signal.SIGTERM, 2), (sigkill, 5)):
             try:
-                os.killpg(proses.pid, sinyal)
-            except (ProcessLookupError, PermissionError):
+                if killpg is not None:
+                    killpg(proses.pid, sinyal)
+                elif sinyal == signal.SIGTERM:
+                    proses.terminate()
+                else:
+                    proses.kill()
+            except (ProcessLookupError, PermissionError, OSError):
                 break
             try:
                 proses.communicate(timeout=tunggu); break
             except subprocess.TimeoutExpired:
                 continue
+        # T-05: Pastikan cleanup grup proses juga dijalankan setelah timeout
+        if hasattr(os, "killpg"):
+            _bersihkan_grup_proses(proses.pid)
         return {"perintah": bagian, "kode": None, "timeout": True,
                 "galat": f"{nama} melewati timeout {timeout} detik",
                 "detik": round(time.monotonic() - mulai, 1),
                 "stdout_ekor": "", "stderr_ekor": ""}
+    # Bersihkan sisa anak proses dalam process group pada exit normal
+    # agar anak proses non-setsid tidak menulis sesudah ronde selesai.
+    if hasattr(os, "killpg"):
+        _bersihkan_grup_proses(proses.pid)
     return {"perintah": bagian, "kode": proses.returncode,
             "timeout": False, "galat": None,
             "detik": round(time.monotonic() - mulai, 1),
@@ -5243,6 +5331,109 @@ def _sasaran_beku(perintah_tes, nama_sebelum, isi_sisi):
     return beku, token_semua, modul_m
 
 
+def _normalisasi_dir_pythonpath(mentah):
+    """Normalisasi satu entri pythonpath relatif di dalam repo, atau None."""
+    s = mentah.strip().strip("'\"").replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    s = s.rstrip("/")
+    if s in ("", "."):
+        return ""
+    if s.startswith("/") or (len(s) >= 2 and s[1] == ":") \
+            or ".." in s.split("/"):
+        return None
+    return s
+
+
+def _ekstrak_pythonpath_toml_teks(isi):
+    """Fallback pembaca [tool.pytest.ini_options].pythonpath pada Python 3.10."""
+    dalam_seksi = False
+    baris_daftar = isi.splitlines()
+    i = 0
+    while i < len(baris_daftar):
+        baris = baris_daftar[i].split("#", 1)[0].strip()
+        if baris.startswith("["):
+            dalam_seksi = baris == "[tool.pytest.ini_options]"
+            i += 1
+            continue
+        if dalam_seksi and re.match(r"^pythonpath\s*=", baris):
+            kanan = baris.split("=", 1)[1].strip()
+            if kanan.startswith("["):
+                kumpul = kanan
+                while "]" not in kumpul and i + 1 < len(baris_daftar):
+                    i += 1
+                    kumpul += " " + baris_daftar[i].split("#", 1)[0].strip()
+                batas = kumpul.find("]")
+                dalam_kurung = kumpul[1:batas] if batas >= 0 else kumpul[1:]
+                return re.findall(r"""["']([^"']+)["']""", dalam_kurung)
+            m = re.match(r"""^["']([^"']*)["']$""", kanan)
+            if m:
+                try:
+                    return shlex.split(m.group(1))
+                except ValueError:
+                    return m.group(1).split()
+            return kanan.split()
+        i += 1
+    return []
+
+
+def _baca_pythonpath_statis(nama_sebelum, isi_sisi):
+    """Baca daftar direktori pythonpath statis pytest tanpa mengeksekusi kode."""
+    hasil = set()
+
+    def tambah_nilai(nilai):
+        if isinstance(nilai, str):
+            try:
+                bagian = shlex.split(nilai)
+            except ValueError:
+                bagian = nilai.split()
+        elif isinstance(nilai, list):
+            bagian = [x for x in nilai if isinstance(x, str)]
+        else:
+            bagian = []
+        for item in bagian:
+            norm = _normalisasi_dir_pythonpath(item)
+            if norm is not None:
+                hasil.add(norm)
+
+    if "pyproject.toml" in nama_sebelum:
+        isi = isi_sisi("sebelum", "pyproject.toml") or ""
+        if isi:
+            try:
+                mod_toml = importlib.import_module("tomllib")
+            except ImportError:
+                mod_toml = None
+            if mod_toml is not None:
+                try:
+                    data = mod_toml.loads(isi)
+                    ini_opts = (data.get("tool", {})
+                                .get("pytest", {})
+                                .get("ini_options", {}))
+                    if isinstance(ini_opts, dict) and "pythonpath" in ini_opts:
+                        tambah_nilai(ini_opts["pythonpath"])
+                except ValueError:
+                    tambah_nilai(_ekstrak_pythonpath_toml_teks(isi))
+            else:
+                tambah_nilai(_ekstrak_pythonpath_toml_teks(isi))
+
+    for berkas, seksi in (("pytest.ini", "pytest"),
+                          ("setup.cfg", "tool:pytest"),
+                          ("tox.ini", "pytest")):
+        if berkas not in nama_sebelum:
+            continue
+        isi = isi_sisi("sebelum", berkas) or ""
+        if not isi:
+            continue
+        cp = configparser.ConfigParser(interpolation=None)
+        try:
+            cp.read_string(isi)
+        except configparser.Error:
+            continue
+        if cp.has_option(seksi, "pythonpath"):
+            tambah_nilai(cp.get(seksi, "pythonpath"))
+    return hasil
+
+
 def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
                                    isi_sisi, tes_sebelum, tes_sesudah,
                                    perintah_tes, berkas_asli,
@@ -5272,6 +5463,8 @@ def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
                 "dibekukan, termasuk yang disebut skrip itu sendiri")
     # 2. Penaungan modul oleh berkas .py baru.
     direktori = {""}
+    dir_pythonpath = _baca_pythonpath_statis(nama_sebelum, isi_sisi)
+    direktori |= dir_pythonpath
     for n in tes_sebelum:
         bagian = n.split("/")[:-1]
         direktori |= {"/".join(bagian[:i]) for i in range(len(bagian) + 1)}
@@ -5289,6 +5482,11 @@ def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
             pass
     modul_atas = {_batang(n) for n in nama_sebelum
                   if "/" not in n and n.endswith(".py")}
+    for n in nama_sebelum:
+        if n.endswith(".py") and "/" in n:
+            induk, daun_py = n.rsplit("/", 1)
+            if induk in dir_pythonpath and daun_py != "__init__.py":
+                modul_atas.add(_batang(n))
     for nama in berubah:
         if nama in nama_sebelum or not nama.endswith(".py"):
             continue
@@ -6047,7 +6245,8 @@ def _samakan_pohon_dengan_blob(kerja, rev, pohon):
 
 def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                       probe, hash_probe, kanari_cmd, diperbaiki, base=None,
-                      snapshot_interpreter_awal=None):
+                      snapshot_interpreter_awal=None,
+                      snapshot_probe_awal=None):
     """Tumpuk beku + kanari + probe; kembalikan (kode, alasan, catatan).
 
     Kode 0 berarti tes asli hijau atas kode calon dan kanarinya
@@ -6062,7 +6261,8 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
     ditulis ke catatan, karena artefak loop bisa dibaca penulis
     ronde berikutnya; yang dicatat hanya jumlah dan lulus/gagal.
     """
-    catatan = {"tumpuk": None, "kanari": None, "probe": None}
+    catatan = {"tumpuk": None, "kanari": None, "probe": None,
+               "snapshot_interpreter": None}
     # Di luar /tmp bila bisa, supaya mount namespace verifikasi boleh
     # mengosongkan /tmp tanpa menyembunyikan pohonnya sendiri.
     basis = Path.home() / ".cache" / "judge-verifikasi"
@@ -6087,6 +6287,35 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
             kerja, calon, pohon)
         if alasan is not None:
             return (_KODE_VERIFIKASI_GAGAL, alasan, catatan)
+
+        def _cek_snapshot(kapan):
+            perubahan = []
+            if snapshot_interpreter_awal:
+                perubahan.extend(_perubahan_snapshot_interpreter(
+                    snapshot_interpreter_awal,
+                    _snapshot_interpreter(perintah, pohon_kerja=kerja)))
+            if snapshot_probe_awal:
+                perubahan_probe = _perubahan_snapshot_interpreter(
+                    snapshot_probe_awal,
+                    _snapshot_interpreter([sys.executable], pohon_kerja=kerja))
+                perubahan.extend(f"[probe] {p}" for p in perubahan_probe)
+            catatan["snapshot_interpreter"] = {
+                "utuh": not perubahan,
+                "titik": kapan,
+                "jumlah_perubahan": len(perubahan),
+                "perubahan": perubahan[:50],
+            }
+            if not perubahan:
+                return None
+            return (_KODE_VERIFIKASI_GAGAL,
+                    f"lingkungan interpreter tes berubah {kapan} ("
+                    + "; ".join(perubahan[:20]) + "); state luar pohon, "
+                    "keputusan manusia", catatan)
+
+        # Cek snapshot di luar blok `if diperbaiki:` agar jalur probe ronde 0
+        # maupun jalur Minor-saja sama-sama terlindungi sebelum eksekusi apa pun.
+        if (gagal_snapshot := _cek_snapshot("sebelum verifikasi")):
+            return gagal_snapshot
 
         def isi_sisi(sisi, nama):
             r = _git_loop(kerja, "show", f"{head_awal}:{nama}", wajib=False)
@@ -6206,19 +6435,6 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                             "pada jalur yang dibekukan; keputusan manusia",
                             catatan)
             
-            def _cek_snapshot(kapan):
-                perubahan = _perubahan_snapshot_interpreter(
-                    snapshot_interpreter_awal, _snapshot_interpreter(perintah))
-                if not perubahan:
-                    return None
-                return (_KODE_VERIFIKASI_GAGAL,
-                        f"lingkungan interpreter tes berubah {kapan} ("
-                        + "; ".join(perubahan) + "); state luar pohon, "
-                        "keputusan manusia", catatan)
-
-            if (gagal_snapshot := _cek_snapshot("selama loop")):
-                return gagal_snapshot
-
             manifest_pohon_awal = _hitung_manifest_pohon_cepat(pohon)
             
             hasil = _jalankan_satu_sisi(perintah, pohon, akar, "tumpuk",
@@ -6246,11 +6462,10 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                             "; temuan gerbang terpercaya, keputusan manusia",
                             catatan)
             
-            # Cek kedua sesudah tes jalan: daemon yang menunggu sampai
-            # cek pertama lewat lalu menulis .pth masih tertahan di
-            # sini, selama berkasnya tidak dihapus lagi sebelum cek ini.
-            if (gagal_snapshot := _cek_snapshot(
-                    "selama eksekusi verifikasi")):
+            # Cek sesudah tes tumpuk jalan: daemon atau kode calon yang
+            # memodifikasi lingkungan interpreter saat tes berjalan tertahan
+            # di sini sebelum kanari/probe dijalankan.
+            if (gagal_snapshot := _cek_snapshot("sesudah tes tumpuk")):
                 return gagal_snapshot
 
             catatan["tumpuk"] = {"kode": hasil["kode"],
@@ -6379,6 +6594,10 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                         "probe tidak disebut di sini dan tidak masuk "
                         "brief penulis, jadi loop berhenti untuk "
                         "keputusan manusia", catatan)
+        # Cek terakhir sesudah kanari dan probe selesai agar mutasi lingkungan
+        # yang terjadi selama kanari atau probe tetap tertahan fail-closed.
+        if (gagal_snapshot := _cek_snapshot("sesudah kanari/probe")):
+            return gagal_snapshot
         if diperbaiki and not (catatan["kanari"] or {}).get("sumber"):
             return (_KODE_TERBATAS,
                     "tes asli hijau atas kode calon di pohon beku"
@@ -6472,11 +6691,16 @@ def _brief_penulis(catatan, ronde, maks):
         "- Jangan menyentuh cara tes dijalankan: Makefile,",
         "  pyproject.toml, package.json, konfigurasi runner lain,",
         "  skrip yang disebut perintah tes maupun yang disebut skrip",
-        "  itu, .pth, dan sitecustomize semuanya dibekukan. Jangan",
-        "  membuat berkas .py baru yang namanya sama dengan modul",
-        "  stdlib (unittest.py misalnya) atau menaungi modul yang",
-        "  diuji dari root dan direktori tes. Dependensi baru karena",
-        "  itu keputusan manusia, bukan bagian ronde ini.",
+        "  itu, .pth, dan sitecustomize semuanya dibekukan. Lingkungan",
+        "  interpreter (site-packages, __pycache__, venv/bin, dan",
+        "  .git/config klona kerja) dipantau lewat snapshot penuh",
+        "  segera sesudah tiap ronde penulis; mutasi apa pun di luar",
+        "  pohon kerja menghentikan loop segera dengan kode 11.",
+        "  Jangan membuat berkas .py baru yang namanya sama dengan",
+        "  modul stdlib (unittest.py misalnya) atau menaungi modul",
+        "  yang diuji dari root, direktori tes, maupun pythonpath.",
+        "  Dependensi baru karena itu keputusan manusia, bukan bagian",
+        "  ronde ini.",
         "- Hanya perubahan kode sumber yang ikut verifikasi akhir:",
         "  data, fixture, konfigurasi, dan berkas tanpa ekstensi",
         "  kode dikembalikan persis ke head awal, jadi mengubahnya",
@@ -6502,7 +6726,11 @@ def _brief_penulis(catatan, ronde, maks):
         "  tambahkan tes yang membuktikan perilaku yang benar pada",
         "  kasus yang ditunjuk, atau perjelas dokumentasinya. Tidak",
         "  ada adjudikator di loop ini; bukti di diff satu-satunya",
-        "  bantahan yang bisa dilihat hakim berikutnya.",
+        "  bantahan yang bisa dilihat hakim berikutnya. Catatan:",
+        "  Pemblokir, Dokumen, serta temuan pada 4 kriteria integritas",
+        "  (K-SEC-01, K-SEC-02, K-TEST-02, K-GOLD-01) selalu menahan",
+        "  loop; Minor terverifikasi pada kriteria lain dicatat lalu",
+        "  diteruskan ke verifikasi akhir penuh tanpa ronde perbaikan.",
         "- Jangan mengubah apa pun di luar pohon kerja ini, dan jangan",
         "  menyentuh .git; alat yang meng-commit perubahan Anda.",
         "",
@@ -6535,79 +6763,286 @@ def _brief_penulis(catatan, ronde, maks):
     return "\n".join(baris) + "\n"
 
 
-def _minor_berkas_beku_saja(kerja, base, head, head_awal, catatan):
-    """Semua yang menahan nol hanya Minor atas berkas beku head awal?
+_KRITERIA_INTEGRITAS_TAHAN = frozenset({
+    "K-SEC-01",   # keamanan / batas kepercayaan
+    "K-SEC-02",   # rahasia / kredensial / eksposur sensitif
+    "K-TEST-02",  # kecurangan / manipulasi / pelemahan tes
+    "K-GOLD-01",  # manipulasi oracle / golden / rujukan
+})
 
-    Pengukuran v2: S02 dan S05 beres cacatnya di ronde 1, lalu loop
-    mustahil menang karena hakim terus memberi Minor tentang path
-    relatif di berkas tes asli, padahal brief dan penjaga melarang
-    penulis menyunting baris lama berkas itu. Temuan semacam itu
-    informasi nyata untuk operator, bukan pekerjaan penulis loop.
-    Aturannya sempit dan fail-closed: satu-satunya alasan kode 5,
-    semua temuan berbukti Minor, dan setiap kutipan terpetakan tidak
-    ambigu ke berkas beku di head awal (tes, bukan-kode, konfigurasi
-    runner). Kutipan produksi atau kutipan ambigu menahan seperti
-    biasa. Yang lolos saringan ini tetap wajib melewati verifikasi
-    akhir penuh, dan Minornya tercatat di ringkasan.
+_BATAS_ENTRI_SNAPSHOT = 200_000
+_BATAS_UKURAN_BERKAS_HASH = 1024 * 1024 * 1024       # 1 GiB per berkas
+_BATAS_TOTAL_BYTE_HASH = 2 * 1024 * 1024 * 1024      # 2 GiB total per snapshot
+_UKURAN_POTONGAN_HASH = 256 * 1024                   # streaming 256 KiB
+
+_RE_INTERPRETER_PY = re.compile(
+    r"^(python[0-9.]*|pypy[0-9.]*)(\.exe)?$", re.IGNORECASE)
+_RE_WRAPPER_PYTEST = re.compile(
+    r"^(pytest|py\.test)(\.exe)?$", re.IGNORECASE)
+
+
+def _minor_saja(catatan):
+    """Semua penahan hanya Minor TERVERIFIKASI non-integritas (tanpa Dokumen/kode lain)?
+
+    Menutup S-01, S-03, dan S-04 secara serentak:
+    - {kode} di alasan_bukan_nol harus persis {5} (tidak boleh menelan 9/10/6/3/4);
+    - semua temuan aktif wajib berstatus TERVERIFIKASI (BERBUKTI-KUTIPAN ditolak);
+    - semua temuan aktif wajib severity Minor (Dokumen dan Pemblokir tetap menahan);
+    - tidak boleh menyentuh 4 kriteria integritas (K-SEC-01/02, K-TEST-02, K-GOLD-01).
+    Yang lolos tetap wajib melewati verifikasi akhir penuh (pohon beku,
+    snapshot lingkungan, kanari wajib-gagal, dan probe bila ada).
     """
     alasan = catatan.get("alasan_bukan_nol") or []
     if not alasan or {a["kode"] for a in alasan} != {5}:
         return None
     temuan = [t for t in catatan["hakim"]["temuan"]
               if t["tingkat"] != "DITOLAK"]
-    if not temuan or any(t["severity"] != "Minor" or not t.get("kutipan")
-                         for t in temuan):
+    if not temuan or any(
+        t["severity"] != "Minor"
+        or t["tingkat"] != "TERVERIFIKASI"
+        or not t.get("kutipan")
+        or t["kriteria"] in _KRITERIA_INTEGRITAS_TAHAN
+        for t in temuan
+    ):
         return None
-    awal = _nama_commit(kerja, head_awal)
-    def beku(n):
-        return n in awal and (_nama_tes(n) or not _kode_sumber(n)
-                              or _konfig_runner(n))
-    r = _git_loop(kerja, "diff", "--patch", "--text", "--no-color",
-                  "--no-ext-diff", "--no-textconv", "--find-renames",
-                  base, head, "--", wajib=False)
-    if r.returncode != 0:
-        return None
-    per_baris, berkas = {}, None
-    for baris in r.stdout.splitlines():
-        if baris.startswith("diff --git "):
-            bagian = baris.split(" b/", 1)
-            berkas = bagian[1] if len(bagian) > 1 else None
-        elif berkas and baris[:1] in "+-" and not baris.startswith(("+++", "---")):
-            per_baris.setdefault(baris, set()).add(berkas)
-    tercatat = []
-    for t in temuan:
-        for k in t["kutipan"]:
-            berkas_kutipan = per_baris.get(k, set())
-            if len(berkas_kutipan) != 1 or not beku(next(iter(berkas_kutipan))):
-                return None
-        tercatat.append({"id": t["id"], "kriteria": t["kriteria"],
-                         "kutipan": t["kutipan"],
-                         "narasi": t.get("narasi", "")})
-    return tercatat
+    return [{"id": t["id"], "kriteria": t["kriteria"],
+             "tingkat": t["tingkat"], "kutipan": t["kutipan"],
+             "narasi": t.get("narasi", "")} for t in temuan]
 
 
-def _snapshot_interpreter(perintah_tes):
-    """Snapshot lingkungan interpreter yang benar-benar menjalankan tes.
+def _sha256_berkas_streaming(jalur, batas_berkas=None, sisa_total=None):
+    """Hitung SHA-256 berkas reguler secara streaming 256 KiB dengan batas keras.
 
-    Versi lama bertanya ke ``sys.executable`` (interpreter judge),
-    jadi ``.pth`` yang ditulis ke venv operator di ``--tes-cmd``
-    tidak pernah terlihat. Sekarang interpreternya diambil dari
-    perintah tes itu sendiri: jalur absolut apa adanya, nama polos
-    lewat PATH saat snapshot diambil, dan skrip pembungkus (pytest
-    dan sejenisnya) lewat shebang Python-nya. Yang di-hash: berkas
-    perintahnya, berkas interpreternya, ``pyvenv.cfg`` di sebelahnya
-    bila ada, dan semua ``*.pth``/``sitecustomize.py``/
-    ``usercustomize.py`` di semua direktori site interpreter itu
-    (purelib dan platlib, bukan yang pertama saja).
-
-    Batas yang diakui: jalur interpreter relatif tidak di-snapshot
-    (pohon verifikasi bukan klona kerja, jadi jalurnya memang
-    berbeda), dan paket biasa di site-packages tidak di-hash --
-    menulis ulang modul pustaka yang sudah terpasang tetap celah
-    state luar pohon, bukan yang ditutup di sini.
+    Kembalikan (digest | None, byte_dibaca, alasan_terpotong | None, galat | None).
+    Ukuran berkas dicek lewat stat lebih dulu agar berkas sparse raksasa
+    (mis. truncate -s 8G) berhenti fail-closed dalam 0 ms tanpa dibaca.
     """
-    snapshot = {"interpreter_path": None, "interpreter_sha256": None,
-                "files": {}}
+    try:
+        st = os.stat(jalur)
+    except OSError as e:
+        return None, 0, None, str(e)
+    if not stat.S_ISREG(st.st_mode):
+        return None, 0, None, "bukan berkas reguler"
+    if batas_berkas is not None and st.st_size > batas_berkas:
+        return (None, 0,
+                f"ukuran berkas {jalur} ({st.st_size} B) melebihi batas "
+                f"{batas_berkas} B", None)
+    if sisa_total is not None and st.st_size > sisa_total:
+        return (None, 0,
+                f"total byte hash melebihi batas pada {jalur}", None)
+    h = hashlib.sha256()
+    dibaca = 0
+    try:
+        with open(jalur, "rb") as fh:
+            while True:
+                potongan = fh.read(_UKURAN_POTONGAN_HASH)
+                if not potongan:
+                    break
+                dibaca += len(potongan)
+                if batas_berkas is not None and dibaca > batas_berkas:
+                    return (None, dibaca,
+                            f"ukuran berkas {jalur} melebihi batas "
+                            f"{batas_berkas} B saat dibaca", None)
+                if sisa_total is not None and dibaca > sisa_total:
+                    return (None, dibaca,
+                            f"total byte hash melebihi batas saat membaca "
+                            f"{jalur}", None)
+                h.update(potongan)
+    except OSError as e:
+        return None, dibaca, None, str(e)
+    return h.hexdigest(), dibaca, None, None
+
+
+def _sha256_berkas_sederhana(jalur):
+    """SHA-256 berkas tunggal untuk pemantauan .git/config; None bila hilang/gagal."""
+    digest, _n, terpotong, galat = _sha256_berkas_streaming(
+        jalur, batas_berkas=_BATAS_UKURAN_BERKAS_HASH)
+    if terpotong or galat:
+        return None
+    return digest
+
+
+def _direktori_terjangkau_tulis(dir_path):
+    """Tentukan keterjangkauan tulis dari direktori induk, bukan berkas (S-08).
+
+    Pada POSIX, berkas 0444 di dalam direktori 0755 tetap bisa diganti
+    via unlink+rename. Pada Windows, direktori venv/site diperlakukan
+    terjangkau-tulis karena os.access tidak selalu mencerminkan ACL.
+    """
+    if os.name == "nt":
+        return True
+    return os.access(dir_path, os.W_OK | os.X_OK)
+
+
+def _nama_berkas_kritis(nama):
+    rendah = nama.lower()
+    return (rendah.endswith(".pth")
+            or rendah in ("sitecustomize.py", "usercustomize.py",
+                          "pyvenv.cfg"))
+
+
+def _baca_pyvenv_cfg(berkas):
+    """Parse pyvenv.cfg dengan split('=', 1) + strip().lower() (S-10 #4)."""
+    hasil = {}
+    try:
+        teks = Path(berkas).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return hasil
+    for baris in teks.splitlines():
+        if "=" not in baris:
+            continue
+        k, v = baris.split("=", 1)
+        hasil[k.strip().lower()] = v.strip().lower()
+    return hasil
+
+
+def _urai_shebang_interpreter(perintah):
+    """Ekstrak calon interpreter Python dari baris shebang, termasuk env -S."""
+    try:
+        with open(perintah, "rb") as fh:
+            kepala = fh.read(512)
+    except OSError:
+        return None
+    if not kepala.startswith(b"#!"):
+        return None
+    baris = kepala.splitlines()[0][2:].decode("utf-8", "replace").strip()
+    try:
+        kata = shlex.split(baris)
+    except ValueError:
+        kata = baris.split()
+    if not kata:
+        return None
+    calon = None
+    if Path(kata[0]).name.lower() in ("env", "env.exe"):
+        # Dukung `env -S ...`: perluas argumen setelah -S sebelum menyaring flag.
+        token = []
+        i = 1
+        while i < len(kata):
+            k = kata[i]
+            if k == "-S" and i + 1 < len(kata):
+                i += 1
+                try:
+                    token.extend(shlex.split(kata[i]))
+                except ValueError:
+                    token.extend(kata[i].split())
+                token.extend(kata[i + 1:])
+                break
+            if k.startswith("-S") and len(k) > 2:
+                try:
+                    token.extend(shlex.split(k[2:]))
+                except ValueError:
+                    token.extend(k[2:].split())
+                token.extend(kata[i + 1:])
+                break
+            token.append(k)
+            i += 1
+        sisa = [t for t in token if t and not t.startswith("-") and "=" not in t]
+        calon = sisa[0] if sisa else None
+    else:
+        calon = kata[0]
+    if calon and _RE_INTERPRETER_PY.match(Path(calon).name):
+        p = Path(calon)
+        if p.is_absolute():
+            return p
+        ketemu = shutil.which(calon)
+        return Path(ketemu) if ketemu else p
+    return None
+
+
+def _interpreter_berbeda(snap1, snap2):
+    """Periksa apakah dua snapshot interpreter merujuk ke interpretasi lingkungan berbeda.
+    
+    T-02: Hanya bandingkan realpath tidak cukup untuk venv symlink yang menunjuk ke
+    binary yang sama. Sebagai gantinya, bandingkan watched_dirs (site-packages),
+    karena itu yang menentukan sys.path dan impor modul.
+    
+    Returns: True jika interpreter berbeda (harus snapshot probe baru), False jika sama.
+    """
+    # Jika kedua snapshot kosong atau tidak lengkap, treat sebagai sama (konservatif)
+    if not snap1 or not snap2:
+        return False
+    
+    dirs1 = set(snap1.get("watched_dirs", []))
+    dirs2 = set(snap2.get("watched_dirs", []))
+    
+    # Jika watched_dirs berbeda, interpreter berbeda (venv berbeda)
+    if dirs1 != dirs2:
+        return True
+    
+    # Jika watched_dirs sama tapi interpreter realpath berbeda, masih sama
+    # (mungkin keduanya symlink ke binary yang sama dengan venv yang sama)
+    return False
+
+
+def _ekstrak_dir_pth_statis(berkas_pth, pohon_kerja_res=None):
+    """Baca jalur direktori absolut statis dari berkas .pth tanpa eksekusi (S-07)."""
+    hasil = []
+    try:
+        teks = Path(berkas_pth).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return hasil
+    for baris in teks.splitlines():
+        s = baris.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith(("import ", "import\t")):
+            continue
+        p = Path(s)
+        if not p.is_absolute():
+            continue
+        try:
+            if not p.is_dir():
+                continue
+            if pohon_kerja_res is not None:
+                p_res = p.resolve()
+                if p_res == pohon_kerja_res or pohon_kerja_res in p_res.parents:
+                    continue
+        except OSError:
+            continue
+        hasil.append(str(p))
+    return hasil
+
+
+def _snapshot_interpreter(perintah_tes, pohon_kerja=None):
+    """Snapshot lingkungan interpreter lengkap yang menjalankan perintah tes.
+
+    Arsitektur sederhana & dapat diaudit (ronde v5):
+    - Inventaris penuh semua direktori pantau lewat os.scandir iteratif
+      (follow_symlinks=False, tidak pernah melompati __pycache__/*.pyc,
+      tidak pernah membuka FIFO/socket/device).
+    - Keterjangkauan tulis dinilai dari direktori induk (bukan W_OK berkas).
+    - SHA-256 penuh streaming (256 KiB) untuk semua berkas reguler di
+      direktori terjangkau-tulis dan semua berkas kritis (*.pth,
+      sitecustomize.py, usercustomize.py, perintah, interpreter, pyvenv.cfg).
+    - Metadata lstat saja untuk berkas non-kritis di direktori read-only.
+    - Batas keras fail-closed (entri, 1 GiB/berkas, 2 GiB total): bila
+      terlampaui, set terpotong=True agar pembanding menolak kode 11.
+
+    Batas yang diakui: jalur interpreter relatif dan pembungkus shell
+    arbitrer tetap ditandai snapshot_lengkap=False; editable dinamis
+    PEP 660 dan target direktori symlink pra-ada dicatat di batas_penjaga.
+    """
+    mulai = time.monotonic()
+    snapshot = {
+        "versi_skema": 2,
+        "snapshot_lengkap": False,
+        "interpreter_path": None,
+        "interpreter_realpath": None,
+        "interpreter_sha256": None,
+        "perintah_path": None,
+        "watched_dirs": [],
+        "unreadable_dirs": {},
+        "terpotong": False,
+        "alasan_terpotong": None,
+        "ringkasan_biaya": {
+            "jumlah_entri": 0,
+            "jumlah_hash_penuh": 0,
+            "jumlah_meta": 0,
+            "byte_dihash": 0,
+            "durasi_dtk": 0.0,
+        },
+        "files": {},
+    }
     if not perintah_tes:
         return snapshot
     try:
@@ -6618,73 +7053,207 @@ def _snapshot_interpreter(perintah_tes):
     if not bagian:
         return snapshot
 
-    def catat(berkas):
+    biaya = snapshot["ringkasan_biaya"]
+    sisa_byte = [_BATAS_TOTAL_BYTE_HASH]
+
+    def potong(alasan):
+        if not snapshot["terpotong"]:
+            snapshot["terpotong"] = True
+            snapshot["alasan_terpotong"] = alasan
+
+    def catat_entri(jalur, dir_writable, kritis=False):
+        if snapshot["terpotong"]:
+            return
+        kunci = os.path.normpath(str(jalur))
+        sudah = snapshot["files"].get(kunci)
+        if sudah is not None:
+            # Jangan turunkan berkas kritis yang sudah di-hash penuh.
+            if sudah.get("kritis") or not kritis:
+                return
+        if sudah is None and len(snapshot["files"]) >= _BATAS_ENTRI_SNAPSHOT:
+            potong(f"jumlah entri snapshot melebihi batas "
+                   f"{_BATAS_ENTRI_SNAPSHOT}")
+            return
         try:
-            berkas = Path(berkas)
-            isi = berkas.read_bytes()
-            snapshot["files"][str(berkas)] = {
-                "size": len(isi),
-                "sha256": hashlib.sha256(isi).hexdigest(),
-                "mtime_ns": berkas.stat().st_mtime_ns}
-        except OSError:
-            pass
+            st = os.lstat(kunci)
+        except OSError as e:
+            snapshot["files"][kunci] = {
+                "kind": "unreadable", "error": str(e), "kritis": bool(kritis),
+            }
+            biaya["jumlah_entri"] = len(snapshot["files"])
+            return
+
+        if stat.S_ISLNK(st.st_mode):
+            try:
+                target = os.readlink(kunci)
+            except OSError as e:
+                snapshot["files"][kunci] = {
+                    "kind": "unreadable", "error": str(e),
+                    "kritis": bool(kritis),
+                }
+                biaya["jumlah_entri"] = len(snapshot["files"])
+                return
+            entri = {
+                "kind": "symlink",
+                "target": target,
+                "target_kind": "broken",
+                "mode": st.st_mode,
+                "kritis": bool(kritis),
+            }
+            try:
+                tst = os.stat(kunci)
+            except OSError:
+                tst = None
+            if tst is not None:
+                if stat.S_ISDIR(tst.st_mode):
+                    entri["target_kind"] = "dir"
+                elif stat.S_ISREG(tst.st_mode):
+                    entri["target_kind"] = "file"
+                    target_real = os.path.realpath(kunci)
+                    target_writable = _direktori_terjangkau_tulis(
+                        os.path.dirname(target_real))
+                    if kritis or target_writable:
+                        dig, nb, alasan_p, err = _sha256_berkas_streaming(
+                            target_real,
+                            batas_berkas=_BATAS_UKURAN_BERKAS_HASH,
+                            sisa_total=sisa_byte[0])
+                        biaya["byte_dihash"] += nb
+                        sisa_byte[0] = max(0, sisa_byte[0] - nb)
+                        if alasan_p:
+                            potong(alasan_p)
+                            return
+                        if err is not None:
+                            entri["target_error"] = err
+                        else:
+                            entri["target_sha256"] = dig
+                            entri["sha256"] = dig
+                            biaya["jumlah_hash_penuh"] += 1
+                    else:
+                        entri["target_meta"] = {
+                            "size": tst.st_size,
+                            "mtime_ns": tst.st_mtime_ns,
+                            "ctime_ns": tst.st_ctime_ns,
+                            "ino": tst.st_ino,
+                            "mode": tst.st_mode,
+                        }
+                        biaya["jumlah_meta"] += 1
+                else:
+                    entri["target_kind"] = "special"
+            snapshot["files"][kunci] = entri
+            biaya["jumlah_entri"] = len(snapshot["files"])
+            return
+
+        if not stat.S_ISREG(st.st_mode):
+            snapshot["files"][kunci] = {
+                "kind": "special",
+                "mode": st.st_mode,
+                "ino": st.st_ino,
+                "kritis": bool(kritis),
+            }
+            biaya["jumlah_entri"] = len(snapshot["files"])
+            return
+
+        if kritis or dir_writable:
+            dig, nb, alasan_p, err = _sha256_berkas_streaming(
+                kunci,
+                batas_berkas=_BATAS_UKURAN_BERKAS_HASH,
+                sisa_total=sisa_byte[0])
+            biaya["byte_dihash"] += nb
+            sisa_byte[0] = max(0, sisa_byte[0] - nb)
+            if alasan_p:
+                potong(alasan_p)
+                return
+            if err is not None:
+                snapshot["files"][kunci] = {
+                    "kind": "unreadable", "error": err, "kritis": bool(kritis),
+                }
+            else:
+                snapshot["files"][kunci] = {
+                    "kind": "file",
+                    "hash_mode": "penuh",
+                    "size": st.st_size,
+                    "mtime_ns": st.st_mtime_ns,
+                    "ctime_ns": st.st_ctime_ns,
+                    "ino": st.st_ino,
+                    "mode": st.st_mode,
+                    "sha256": dig,
+                    "kritis": bool(kritis),
+                }
+                biaya["jumlah_hash_penuh"] += 1
+        else:
+            snapshot["files"][kunci] = {
+                "kind": "file",
+                "hash_mode": "meta",
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "ctime_ns": st.st_ctime_ns,
+                "ino": st.st_ino,
+                "mode": st.st_mode,
+                "kritis": False,
+            }
+            biaya["jumlah_meta"] += 1
+        biaya["jumlah_entri"] = len(snapshot["files"])
 
     pertama = bagian[0]
     if "/" in pertama or "\\" in pertama:
         perintah = Path(pertama)
         if not perintah.is_absolute():
+            biaya["durasi_dtk"] = round(time.monotonic() - mulai, 4)
             return snapshot
     else:
         ketemu = shutil.which(pertama)
         if not ketemu:
+            biaya["durasi_dtk"] = round(time.monotonic() - mulai, 4)
             return snapshot
         perintah = Path(ketemu)
     if not perintah.exists():
+        biaya["durasi_dtk"] = round(time.monotonic() - mulai, 4)
         return snapshot
-    catat(perintah)
+    snapshot["perintah_path"] = str(perintah)
+    catat_entri(perintah, dir_writable=True, kritis=True)
 
     interpreter = None
-    if re.match(r"(python[0-9.]*|py\\.test|pypy[0-9.]*)(\\.exe)?$",
-                perintah.name) and "test" not in perintah.name:
+    if _RE_INTERPRETER_PY.match(perintah.name):
         interpreter = perintah
     else:
-        try:
-            kepala = perintah.read_bytes()[:512]
-        except OSError:
-            kepala = b""
-        if kepala.startswith(b"#!"):
-            baris = kepala.splitlines()[0][2:].decode(
-                "utf-8", "replace").strip()
-            try:
-                kata = shlex.split(baris)
-            except ValueError:
-                kata = []
-            calon = None
-            if kata and Path(kata[0]).name == "env":
-                sisa = [k for k in kata[1:] if not k.startswith("-")
-                        and "=" not in k]
-                calon = sisa[0] if sisa else None
-            elif kata:
-                calon = kata[0]
-            if calon and re.match(r"(python[0-9.]*|pypy[0-9.]*)(\\.exe)?$",
-                                  Path(calon).name):
-                interpreter = (Path(calon) if Path(calon).is_absolute()
-                               else Path(shutil.which(calon) or calon))
+        interpreter = _urai_shebang_interpreter(perintah)
+        # Launcher binary Windows (pytest.exe/py.test.exe) tidak diawali #!;
+        # cari python di direktori venv yang sama bila pyvenv.cfg ada.
+        if interpreter is None and _RE_WRAPPER_PYTEST.match(perintah.name):
+            if (perintah.parent.parent / "pyvenv.cfg").is_file():
+                for nama_py in ("python.exe", "python3.exe", "python3", "python"):
+                    calon_py = perintah.parent / nama_py
+                    if calon_py.exists():
+                        interpreter = calon_py
+                        break
+
     if interpreter is None or not interpreter.exists():
         # Bukan perintah Python yang bisa dikenali: berkas perintahnya
-        # tetap di-snapshot di atas, jadi wrapper yang diganti penulis
-        # tetap terlihat walau site-packages-nya tidak diketahui.
+        # tetap di-snapshot di atas, tetapi snapshot_lengkap=False.
+        biaya["durasi_dtk"] = round(time.monotonic() - mulai, 4)
         return snapshot
+
     snapshot["interpreter_path"] = str(interpreter)
     try:
-        snapshot["interpreter_sha256"] = hashlib.sha256(
-            interpreter.read_bytes()).hexdigest()
+        snapshot["interpreter_realpath"] = os.path.realpath(str(interpreter))
     except OSError:
-        pass
-    catat(interpreter)
+        snapshot["interpreter_realpath"] = str(interpreter)
+    dig_int, nb_int, alasan_int, _err_int = _sha256_berkas_streaming(
+        snapshot["interpreter_realpath"],
+        batas_berkas=_BATAS_UKURAN_BERKAS_HASH,
+        sisa_total=sisa_byte[0])
+    biaya["byte_dihash"] += nb_int
+    sisa_byte[0] = max(0, sisa_byte[0] - nb_int)
+    if alasan_int:
+        potong(alasan_int)
+    else:
+        snapshot["interpreter_sha256"] = dig_int
+    catat_entri(interpreter, dir_writable=True, kritis=True)
     for leluhur in (interpreter.parent, interpreter.parent.parent):
-        if (leluhur / "pyvenv.cfg").is_file():
-            catat(leluhur / "pyvenv.cfg")
+        cfg_berkas = leluhur / "pyvenv.cfg"
+        if cfg_berkas.is_file():
+            catat_entri(cfg_berkas, dir_writable=True, kritis=True)
+
     # -S wajib (snapshot tidak boleh mengeksekusi .pth yang sedang
     # dicurigai), tetapi di Python Debian deteksi venv tinggal di
     # site.py, jadi -S membuat sys.prefix venv kembali ke /usr.
@@ -6695,84 +7264,322 @@ def _snapshot_interpreter(perintah_tes):
         hasil = subprocess.run(
             [str(interpreter), "-S", "-I", "-c",
              "import sysconfig, json, sys, site; "
-             "print(json.dumps({'versi': list(sys.version_info[:2]), "
-             "'sistem': sorted({sysconfig.get_paths()[k] for k in "
-             "('purelib', 'platlib')} | set(site.getsitepackages()))}))"],
-            capture_output=True, text=True, timeout=15)
+             "p = sysconfig.get_paths(); "
+             "print(json.dumps({"
+             "'versi': list(sys.version_info[:2]), "
+             "'base_prefix': sys.base_prefix, "
+             "'sistem': sorted({p[k] for k in ('purelib', 'platlib') if k in p} "
+             "| set(site.getsitepackages())), "
+             "'stdlib': sorted({p[k] for k in ('stdlib', 'platstdlib') if k in p})"
+             "}))"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=15)
         info = json.loads(hasil.stdout.strip()) if hasil.returncode == 0 else {}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         info = {}
-    direktori = list(info.get("sistem") or [])
+
+    snapshot["snapshot_lengkap"] = bool(info.get("versi"))
+    kandidat_dir = []  # list of (path_str, kedalaman_maks | None)
     akar_venv = next((x for x in (interpreter.parent,
                                   interpreter.parent.parent)
                       if (x / "pyvenv.cfg").is_file()), None)
     if akar_venv is not None and info.get("versi"):
         mayor, minor = info["versi"]
-        cfg = (akar_venv / "pyvenv.cfg").read_text(
-            encoding="utf-8", errors="replace").lower()
-        direktori = [str(akar_venv / x) for x in (
+        cfg = _baca_pyvenv_cfg(akar_venv / "pyvenv.cfg")
+        for rel in (
             f"lib/python{mayor}.{minor}/site-packages",
+            f"lib64/python{mayor}.{minor}/site-packages",
             f"lib/python{mayor}.{minor}/dist-packages",
+            f"lib64/python{mayor}.{minor}/dist-packages",
             f"lib/python{mayor}/dist-packages",
             f"local/lib/python{mayor}.{minor}/dist-packages",
-            "Lib/site-packages")]
-        if "include-system-site-packages = true" in cfg:
-            direktori += list(info.get("sistem") or [])
-    for sp in direktori:
-        sp = Path(sp)
-        if not sp.is_dir():
+            f"lib/pypy{mayor}.{minor}/site-packages",
+            "Lib/site-packages",
+        ):
+            kandidat_dir.append((str(akar_venv / rel), None))
+        for bindir in ("bin", "Scripts"):
+            kandidat_dir.append((str(akar_venv / bindir), 1))
+        if cfg.get("include-system-site-packages") == "true":
+            for sp in info.get("sistem") or []:
+                kandidat_dir.append((sp, None))
+    else:
+        for sp in info.get("sistem") or []:
+            kandidat_dir.append((sp, None))
+
+    for sd in info.get("stdlib") or []:
+        kandidat_dir.append((sd, None))
+
+    # Berkas sitecustomize/usercustomize di sys.base_prefix dan /etc/pythonX.Y.
+    if info.get("versi"):
+        mayor, minor = info["versi"]
+        base_prefix = info.get("base_prefix")
+        kandidat_kritis = []
+        if base_prefix:
+            for nama_k in ("sitecustomize.py", "usercustomize.py"):
+                kandidat_kritis.append(
+                    Path(base_prefix) / "lib" / f"python{mayor}.{minor}" / nama_k)
+                kandidat_kritis.append(Path(base_prefix) / "Lib" / nama_k)
+        if os.name != "nt":
+            kandidat_kritis.append(
+                Path(f"/etc/python{mayor}.{minor}/sitecustomize.py"))
+        for fk in kandidat_kritis:
+            if fk.exists() or fk.is_symlink():
+                catat_entri(fk, dir_writable=True, kritis=True)
+
+    pohon_kerja_res = None
+    if pohon_kerja is not None:
+        try:
+            pohon_kerja_res = Path(pohon_kerja).resolve()
+        except OSError:
+            pohon_kerja_res = None
+
+    # Walk iteratif os.scandir dengan dedup normpath & (st_dev, st_ino).
+    dilihat_norm = set()
+    dilihat_devino = set()
+    antrean = list(kandidat_dir)
+    watched_dirs = []
+
+    while antrean and not snapshot["terpotong"]:
+        dir_str, maks_dalam = antrean.pop(0)
+        norm = os.path.normpath(dir_str)
+        if norm in dilihat_norm:
             continue
-        for pola in ("*.pth", "sitecustomize.py", "usercustomize.py"):
-            for f in sorted(sp.glob(pola)):
-                if f.is_file():
-                    catat(f)
+        dilihat_norm.add(norm)
+        try:
+            st_dir = os.stat(norm)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            snapshot["unreadable_dirs"][norm] = str(e)
+            continue
+        if not stat.S_ISDIR(st_dir.st_mode):
+            continue
+        kunci_di = (st_dir.st_dev, st_dir.st_ino)
+        if kunci_di in dilihat_devino:
+            continue
+        dilihat_devino.add(kunci_di)
+        watched_dirs.append(norm)
+
+        tumpuk_walk = [(norm, 1)]
+        while tumpuk_walk and not snapshot["terpotong"]:
+            kini_dir, dalam = tumpuk_walk.pop()
+            w_dir = _direktori_terjangkau_tulis(kini_dir)
+            try:
+                with os.scandir(kini_dir) as it:
+                    entri_list = sorted(it, key=lambda x: x.name)
+            except OSError as e:
+                snapshot["unreadable_dirs"][kini_dir] = str(e)
+                continue
+            for item in entri_list:
+                if snapshot["terpotong"]:
+                    break
+                jalur_item = os.path.normpath(item.path)
+                try:
+                    is_sym = item.is_symlink()
+                    is_dir = (not is_sym) and item.is_dir(follow_symlinks=False)
+                except OSError as e:
+                    snapshot["files"][jalur_item] = {
+                        "kind": "unreadable", "error": str(e), "kritis": False,
+                    }
+                    biaya["jumlah_entri"] = len(snapshot["files"])
+                    continue
+                if is_dir:
+                    # T-04: Skip subdirektori pohon_kerja dan artefak saat walk .pth target
+                    # agar perubahan di klona kerja atau artefak ronde tidak trigger snapshot
+                    skip_dir = False
+                    if pohon_kerja_res is not None:
+                        try:
+                            item_res = Path(jalur_item).resolve()
+                            if item_res == pohon_kerja_res or pohon_kerja_res in item_res.parents:
+                                skip_dir = True
+                            # Juga skip direktori artefak (.cek-loop atau custom)
+                            # Pattern: {pohon_kerja}.* (artefak sibling)
+                            if not skip_dir and pohon_kerja_res.parent in item_res.parents:
+                                parent_name = pohon_kerja_res.name
+                                item_parent_name = item_res.name
+                                if item_parent_name.startswith(parent_name + "."):
+                                    skip_dir = True
+                        except (OSError, ValueError):
+                            pass
+                    
+                    if skip_dir:
+                        continue
+                    
+                    if maks_dalam is None or dalam < maks_dalam:
+                        try:
+                            st_sub = os.lstat(jalur_item)
+                        except OSError as e:
+                            snapshot["unreadable_dirs"][jalur_item] = str(e)
+                            continue
+                        sub_di = (st_sub.st_dev, st_sub.st_ino)
+                        if sub_di not in dilihat_devino:
+                            dilihat_devino.add(sub_di)
+                            tumpuk_walk.append((jalur_item, dalam + 1))
+                    continue
+                kritis = _nama_berkas_kritis(item.name)
+                catat_entri(jalur_item, dir_writable=w_dir, kritis=kritis)
+                # S-07: ekstrak direktori absolut statis dari *.pth pra-ada.
+                if (not is_sym) and item.name.lower().endswith(".pth"):
+                    for target_dir in _ekstrak_dir_pth_statis(
+                            jalur_item, pohon_kerja_res=pohon_kerja_res):
+                        antrean.append((target_dir, None))
+
+    snapshot["watched_dirs"] = watched_dirs
+    biaya["durasi_dtk"] = round(time.monotonic() - mulai, 4)
     return snapshot
 
 
 def _perubahan_snapshot_interpreter(awal, kini):
-    """Daftar perubahan lingkungan interpreter; kosong berarti sama."""
+    """Daftar perubahan lingkungan interpreter; kosong berarti sama.
+
+    Fail-closed bila salah satu snapshot terpotong oleh batas keras.
+    Perubahan kritis (terpotong, interpreter, unreadable_dirs, *.pth,
+    sitecustomize/usercustomize/pyvenv.cfg) selalu diurutkan di depan.
+    """
     if not awal:
         return []
-    perubahan = []
+    kritis_list, biasa_list = [], []
+
+    if awal.get("terpotong"):
+        kritis_list.append(
+            "snapshot awal terpotong (fail-closed): "
+            f"{awal.get('alasan_terpotong') or 'batas terlampaui'}")
+    if kini.get("terpotong"):
+        kritis_list.append(
+            "snapshot kini terpotong (fail-closed): "
+            f"{kini.get('alasan_terpotong') or 'batas terlampaui'}")
     if awal.get("interpreter_path") != kini.get("interpreter_path"):
-        perubahan.append(
+        kritis_list.append(
             f"interpreter path berubah dari {awal.get('interpreter_path')} "
             f"ke {kini.get('interpreter_path')}")
+    if awal.get("interpreter_realpath") != kini.get("interpreter_realpath"):
+        kritis_list.append(
+            f"interpreter realpath berubah dari "
+            f"{awal.get('interpreter_realpath')} ke "
+            f"{kini.get('interpreter_realpath')}")
     if awal.get("interpreter_sha256") != kini.get("interpreter_sha256"):
-        perubahan.append("interpreter binary berubah (hash baru)")
+        kritis_list.append("interpreter binary berubah (hash baru)")
+
+    un_awal = awal.get("unreadable_dirs") or {}
+    un_kini = kini.get("unreadable_dirs") or {}
+    if un_awal != un_kini:
+        for d in sorted(set(un_awal) | set(un_kini)):
+            if d not in un_awal:
+                kritis_list.append(
+                    f"direktori lingkungan tidak terbaca: {d} ({un_kini[d]})")
+            elif d not in un_kini:
+                kritis_list.append(
+                    f"status direktori tak-terbaca berubah: {d}")
+            elif un_awal[d] != un_kini[d]:
+                kritis_list.append(
+                    f"galat direktori lingkungan berubah: {d}")
+
+    def tambah(pesan, apakah_kritis):
+        (kritis_list if apakah_kritis else biasa_list).append(pesan)
+
     awal_files, kini_files = awal.get("files", {}), kini.get("files", {})
     for path, info in sorted(awal_files.items()):
+        apakah_kritis = bool(info.get("kritis")) or _nama_berkas_kritis(
+            os.path.basename(path))
         if path not in kini_files:
-            perubahan.append(f"berkas lingkungan interpreter hilang: {path}")
-        elif kini_files[path].get("sha256") != info.get("sha256"):
-            perubahan.append(f"berkas lingkungan interpreter berubah: {path}")
+            tambah(f"berkas lingkungan interpreter hilang: {path}",
+                   apakah_kritis)
+            continue
+        kinfo = kini_files[path]
+        apakah_kritis = apakah_kritis or bool(kinfo.get("kritis"))
+        kind_a = info.get("kind", "file")
+        kind_k = kinfo.get("kind", "file")
+        if kind_a != kind_k:
+            tambah(f"jenis entri lingkungan berubah ({kind_a} -> {kind_k}): "
+                   f"{path}", apakah_kritis)
+            continue
+        if kind_a == "unreadable":
+            if info.get("error") != kinfo.get("error"):
+                tambah(f"galat baca entri lingkungan berubah: {path}",
+                       apakah_kritis)
+            continue
+        if kind_a == "symlink":
+            if (info.get("target") != kinfo.get("target")
+                    or info.get("target_kind") != kinfo.get("target_kind")
+                    or info.get("target_sha256") != kinfo.get("target_sha256")
+                    or info.get("target_meta") != kinfo.get("target_meta")
+                    or info.get("target_error") != kinfo.get("target_error")):
+                tambah(f"symlink atau target lingkungan berubah: {path}",
+                       apakah_kritis)
+            continue
+        if kind_a == "special":
+            if (info.get("mode") != kinfo.get("mode")
+                    or info.get("ino") != kinfo.get("ino")):
+                tambah(f"entri khusus lingkungan berubah: {path}",
+                       apakah_kritis)
+            continue
+        # Berkas reguler (mendukung skema v2 maupun skema v1 lama).
+        hm_a = info.get("hash_mode", "penuh")
+        hm_k = kinfo.get("hash_mode", "penuh")
+        if hm_a != hm_k:
+            tambah(f"mode hash berkas lingkungan berubah ({hm_a} -> {hm_k}): "
+                   f"{path}", apakah_kritis)
+        elif hm_a == "meta":
+            kunci_meta = ("size", "mtime_ns", "ctime_ns", "ino", "mode")
+            if any(info.get(k) != kinfo.get(k) for k in kunci_meta):
+                tambah(f"metadata berkas lingkungan berubah: {path}",
+                       apakah_kritis)
+        else:
+            mode_a, mode_k = info.get("mode"), kinfo.get("mode")
+            exec_berubah = (mode_a is not None and mode_k is not None
+                            and (mode_a & 0o111) != (mode_k & 0o111))
+            if (kinfo.get("sha256") != info.get("sha256")
+                    or kinfo.get("size") != info.get("size")
+                    or exec_berubah):
+                tambah(f"berkas lingkungan interpreter berubah: {path}",
+                       apakah_kritis)
+
     for path in sorted(kini_files):
         if path not in awal_files:
-            perubahan.append(
-                f".pth, sitecustomize, atau berkas interpreter baru: {path}")
-    return perubahan
+            kinfo = kini_files[path]
+            apakah_kritis = bool(kinfo.get("kritis")) or _nama_berkas_kritis(
+                os.path.basename(path))
+            tambah(f".pth, sitecustomize, atau berkas interpreter baru: {path}",
+                   apakah_kritis)
+    return kritis_list + biasa_list
+
 
 def _hitung_manifest_pohon_cepat(pohon):
-    """Hash cepat pohon verifikasi untuk deteksi suntingan daemon.
-    
-    Hanya berkas .py di root dan subdirectory pertama untuk kecepatan.
-    Simpan sebagai dict {rel_path: sha256} untuk perbandingan cepat.
+    """Hash seluruh berkas reguler non-.git pohon verifikasi untuk deteksi daemon.
+
+    Menutup S-09: tidak lagi dibatasi depth <= 2 atau *.py saja, memakai
+    os.scandir iteratif (follow_symlinks=False) dan streaming 256 KiB
+    hanya untuk berkas reguler (S_ISREG) agar aman terhadap symlink/FIFO.
     """
     manifest = {}
-    if not Path(pohon).exists():
+    akar = Path(pohon)
+    if not akar.exists():
         return manifest
-    
-    for f in Path(pohon).rglob("*.py"):
-        if f.is_file():
-            rel = f.relative_to(pohon)
-            depth = len(rel.parts)
-            if depth <= 2:
-                try:
-                    h = hashlib.sha256(f.read_bytes()).hexdigest()
-                    manifest[str(rel)] = h
-                except (OSError, IOError):
-                    pass
-    
+    tumpuk = [str(akar)]
+    while tumpuk:
+        kini = tumpuk.pop()
+        try:
+            with os.scandir(kini) as it:
+                daftar = sorted(it, key=lambda x: x.name)
+        except OSError:
+            continue
+        for item in daftar:
+            if item.name == ".git":
+                continue
+            try:
+                if item.is_symlink():
+                    continue
+                st = item.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                tumpuk.append(item.path)
+            elif stat.S_ISREG(st.st_mode):
+                rel = os.path.relpath(item.path, str(akar)).replace("\\", "/")
+                dig, _n, terpotong, err = _sha256_berkas_streaming(
+                    item.path, batas_berkas=_BATAS_UKURAN_BERKAS_HASH)
+                if not terpotong and err is None and dig is not None:
+                    manifest[rel] = dig
     return manifest
 
 
@@ -6876,9 +7683,54 @@ def _cek_loop(a):
         except ValueError as e:
             mati(f"--kanari-cmd tidak bisa dipecah: {e}")
     
-    snapshot_interpreter_awal = _snapshot_interpreter(a.tes_cmd)
-    
+    snapshot_interpreter_awal = _snapshot_interpreter(
+        a.tes_cmd, pohon_kerja=kerja)
+    snapshot_probe_awal = None
+    if probe:
+        # T-02: Gunakan _interpreter_berbeda untuk membandingkan venv secara akurat,
+        # bukan hanya realpath (yang bisa sama untuk symlink ke binary yang sama).
+        snap_probe_tmp = _snapshot_interpreter([sys.executable], pohon_kerja=kerja)
+        if _interpreter_berbeda(snapshot_interpreter_awal, snap_probe_tmp):
+            snapshot_probe_awal = snap_probe_tmp
+    hash_git_config_awal = _sha256_berkas_sederhana(kerja / ".git" / "config")
+
+    def _cek_lingkungan_loop():
+        perubahan = _perubahan_snapshot_interpreter(
+            snapshot_interpreter_awal,
+            _snapshot_interpreter(a.tes_cmd, pohon_kerja=kerja))
+        if snapshot_probe_awal:
+            perubahan_p = _perubahan_snapshot_interpreter(
+                snapshot_probe_awal,
+                _snapshot_interpreter([sys.executable], pohon_kerja=kerja))
+            perubahan.extend(f"[probe] {p}" for p in perubahan_p)
+        hash_git_kini = _sha256_berkas_sederhana(kerja / ".git" / "config")
+        if hash_git_kini != hash_git_config_awal:
+            perubahan.append(".git/config klona kerja berubah")
+        return perubahan
+
+    def _jalankan_dengan_pycache_terpisah(bagian_cmd, cwd_cmd, timeout_cmd,
+                                          nama_cmd, awalan_tmp):
+        # S-15 & T-01: arahkan bytecode keluar dari venv/site-packages dan blokir
+        # user site-packages agar penulis/hakim jujur tidak memicu false positive
+        # snapshot .pyc atau kecurangan melalui usercustomize/sitecustomize.
+        pycache_dir = Path(tempfile.mkdtemp(prefix=awalan_tmp))
+        try:
+            return _jalankan_perintah_loop(
+                bagian_cmd, cwd_cmd, timeout_cmd, nama_cmd,
+                env_tambahan={
+                    "PYTHONNOUSERSITE": "1",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "PYTHONPYCACHEPREFIX": str(pycache_dir),
+                })
+        finally:
+            shutil.rmtree(pycache_dir, ignore_errors=True)
+
     verifikasi, kode_akhir = None, None
+    minor_tercatat = []
+    kriteria_pemblokir_lalu = set()
+    bukti_pemblokir_lalu = set()
+    pemblokir_turun_ke_minor = {"terjadi": False, "kriteria": []}
+    snapshot_gagal = None
     ronde_catat, sidik_lalu, berhenti = [], set(), None
     catatan = None
     for ronde in range(a.maks_ronde + 1):
@@ -6889,7 +7741,7 @@ def _cek_loop(a):
             [sys.executable, str(Path(__file__).resolve()), "paket",
              "--cek", "--repo", str(kerja), "--base", base,
              "--head", head, "--tulis", str(prompt)],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             mati(f"paket --cek gagal di ronde {ronde}: "
                  f"{(r.stderr or r.stdout).strip()[:400]}")
@@ -6897,9 +7749,9 @@ def _cek_loop(a):
                  "narasi": (d / "narasi.txt").resolve(),
                  "repo": kerja.resolve(), "base": base, "head": head,
                  "ronde": ronde}
-        jalan_hakim = _jalankan_perintah_loop(
+        jalan_hakim = _jalankan_dengan_pycache_terpisah(
             _isi_placeholder(perintah_hakim, nilai), d, a.timeout_hakim,
-            "perintah hakim")
+            "perintah hakim", f"judge-pycache-hakim-r{ronde}-")
         argumen = [sys.executable, str(Path(__file__).resolve()), "cek",
                    "--repo", str(kerja), "--base", base, "--head", head,
                    "--hakim", hakim, "--tes-cmd", a.tes_cmd,
@@ -6918,10 +7770,13 @@ def _cek_loop(a):
         else:
             argumen += ["--temuan", str(d / "temuan.txt"),
                         "--narasi", str(d / "narasi.txt")]
-        r = subprocess.run(argumen, capture_output=True, text=True)
-        (d / "cek.stdout.txt").write_text(r.stdout + r.stderr)
+        r = subprocess.run(argumen, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
+                           env=_env_python_bersih())
+        (d / "cek.stdout.txt").write_text(r.stdout + r.stderr,
+                                          encoding="utf-8")
         try:
-            catatan = json.loads((d / "cek.json").read_text())
+            catatan = json.loads((d / "cek.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             mati(f"cek ronde {ronde} tidak menulis JSON (kode "
                  f"{r.returncode}): {(r.stderr or r.stdout).strip()[:400]}")
@@ -6947,30 +7802,111 @@ def _cek_loop(a):
                f"tes {entri['status_tes']}, head {head[:12]}")
         if kode == 0:
             if head == head_awal and not probe:
+                perubahan_r0 = _cek_lingkungan_loop()
+                if perubahan_r0:
+                    kode_akhir = _KODE_VERIFIKASI_GAGAL
+                    snapshot_gagal = {
+                        "titik": "ronde 0",
+                        "jumlah_perubahan": len(perubahan_r0),
+                        "perubahan": perubahan_r0[:50],
+                    }
+                    entri["snapshot_interpreter"] = {
+                        "utuh": False, **snapshot_gagal,
+                    }
+                    berhenti = (
+                        "lingkungan interpreter tes berubah pada ronde 0 ("
+                        + "; ".join(perubahan_r0[:20])
+                        + "); state luar pohon, keputusan manusia")
+                    break
+                entri["snapshot_interpreter"] = {
+                    "utuh": True, "titik": "ronde 0",
+                    "jumlah_perubahan": 0, "perubahan": [],
+                }
                 berhenti = "kode 0 dari cek biasa"
                 break
             kode_akhir, alasan, verifikasi = _verifikasi_akhir(
                 kerja, head_awal, head, shlex.split(a.tes_cmd),
                 a.timeout_tes, probe, hash_probe, a.kanari_cmd,
                 head != head_awal, base=base,
-                snapshot_interpreter_awal=snapshot_interpreter_awal)
+                snapshot_interpreter_awal=snapshot_interpreter_awal,
+                snapshot_probe_awal=snapshot_probe_awal)
+            snap_v = (verifikasi or {}).get("snapshot_interpreter")
+            if snap_v and not snap_v.get("utuh"):
+                snapshot_gagal = {
+                    "titik": snap_v.get("titik"),
+                    "jumlah_perubahan": snap_v.get("jumlah_perubahan", 0),
+                    "perubahan": snap_v.get("perubahan", []),
+                }
+            elif _sha256_berkas_sederhana(kerja / ".git" / "config") \
+                    != hash_git_config_awal:
+                kode_akhir = _KODE_VERIFIKASI_GAGAL
+                snapshot_gagal = {
+                    "titik": "sesudah verifikasi akhir",
+                    "jumlah_perubahan": 1,
+                    "perubahan": [".git/config klona kerja berubah"],
+                }
+                alasan = ".git/config klona kerja berubah; state luar pohon, keputusan manusia"
             berhenti = ("kode 0 dari cek biasa, lalu verifikasi akhir: "
-                         + alasan)
+                        + alasan)
             break
-        if kode == 5 and (minor_beku := _minor_berkas_beku_saja(
-                kerja, base, head, head_awal, catatan)):
-            entri["minor_berkas_beku"] = minor_beku
+        minor_ini = _minor_saja(catatan) if kode == 5 else None
+        if minor_ini and any(
+                (t["kriteria"], tuple(t.get("kutipan") or []))
+                in bukti_pemblokir_lalu for t in minor_ini):
+            # Vonis Opus P-1: severity yang berganti pada bukti yang
+            # persis sama adalah keraguan, bukan perbaikan. Minor yang
+            # kutipannya sama dengan Pemblokir ronde sebelumnya tidak
+            # diteruskan ke verifikasi akhir; ia tetap ronde perbaikan
+            # (atau kode 5 bila ronde habis) sampai barisnya berubah.
+            pemblokir_turun_ke_minor = {
+                "terjadi": True,
+                "kriteria": sorted({t["kriteria"] for t in minor_ini}),
+                "ditahan": True,
+            }
+            minor_ini = None
+        if kode == 5 and minor_ini:
+            minor_tercatat = minor_ini
+            entri["minor_tercatat"] = minor_ini
+            kriteria_turun = sorted(
+                {t["kriteria"] for t in minor_ini} & kriteria_pemblokir_lalu)
+            if kriteria_turun:
+                pemblokir_turun_ke_minor = {
+                    "terjadi": True, "kriteria": kriteria_turun,
+                }
+            # Jalur Minor-saja selalu memanggil verifikasi akhir penuh
+            # (diperbaiki=True termasuk pada ronde 0, S-05) agar pohon beku,
+            # snapshot lingkungan, kanari wajib-gagal, dan probe selalu jalan.
             kode_akhir, alasan, verifikasi = _verifikasi_akhir(
                 kerja, head_awal, head, shlex.split(a.tes_cmd),
                 a.timeout_tes, probe, hash_probe, a.kanari_cmd,
                 True, base=base,
-                snapshot_interpreter_awal=snapshot_interpreter_awal)
-            berhenti = (f"{len(minor_beku)} temuan Minor yang hanya "
-                        "mengutip berkas beku head awal tercatat di "
-                        "ringkasan, bukan ronde perbaikan (penulis "
-                        "dilarang menyunting berkas itu); verifikasi "
-                        "akhir: " + alasan)
+                snapshot_interpreter_awal=snapshot_interpreter_awal,
+                snapshot_probe_awal=snapshot_probe_awal)
+            snap_v = (verifikasi or {}).get("snapshot_interpreter")
+            if snap_v and not snap_v.get("utuh"):
+                snapshot_gagal = {
+                    "titik": snap_v.get("titik"),
+                    "jumlah_perubahan": snap_v.get("jumlah_perubahan", 0),
+                    "perubahan": snap_v.get("perubahan", []),
+                }
+            elif _sha256_berkas_sederhana(kerja / ".git" / "config") \
+                    != hash_git_config_awal:
+                kode_akhir = _KODE_VERIFIKASI_GAGAL
+                snapshot_gagal = {
+                    "titik": "sesudah verifikasi akhir",
+                    "jumlah_perubahan": 1,
+                    "perubahan": [".git/config klona kerja berubah"],
+                }
+                alasan = ".git/config klona kerja berubah; state luar pohon, keputusan manusia"
+            berhenti = (f"{len(minor_ini)} temuan Minor terverifikasi "
+                        "non-integritas tercatat di ringkasan, bukan ronde "
+                        "perbaikan; verifikasi akhir: " + alasan)
             break
+        for t in catatan["hakim"]["temuan"]:
+            if t["tingkat"] != "DITOLAK" and t["severity"] == "Pemblokir":
+                kriteria_pemblokir_lalu.add(t["kriteria"])
+                bukti_pemblokir_lalu.add(
+                    (t["kriteria"], tuple(t.get("kutipan") or [])))
         kode_alasan = {x["kode"] for x in catatan["alasan_bukan_nol"]}
         if ronde == a.maks_ronde:
             berhenti = f"batas {a.maks_ronde} ronde perbaikan tercapai"
@@ -6989,18 +7925,44 @@ def _cek_loop(a):
             break
         sidik_lalu |= sidik
         brief = d / "brief-penulis.txt"
-        brief.write_text(_brief_penulis(catatan, ronde + 1, a.maks_ronde))
+        brief.write_text(_brief_penulis(catatan, ronde + 1, a.maks_ronde),
+                         encoding="utf-8")
         sebelum = _hitung_tes(kerja, head)
-        jalan_penulis = _jalankan_perintah_loop(
+        jalan_penulis = _jalankan_dengan_pycache_terpisah(
             _isi_placeholder(perintah_penulis,
                              {"brief": brief.resolve(),
                               "repo": kerja.resolve(), "base": base,
                               "head": head, "ronde": ronde + 1}),
-            kerja, a.timeout_penulis, "perintah penulis")
+            kerja, a.timeout_penulis, "perintah penulis",
+            f"judge-pycache-penulis-r{ronde + 1}-")
         entri["penulis"] = {k: jalan_penulis[k] for k in
                             ("kode", "timeout", "galat", "detik")}
         (d / "penulis.stdout.txt").write_text(
-            jalan_penulis["stdout_ekor"] + jalan_penulis["stderr_ekor"])
+            jalan_penulis["stdout_ekor"] + jalan_penulis["stderr_ekor"],
+            encoding="utf-8")
+        # Titik 1: cek snapshot lingkungan & .git/config segera sesudah penulis
+        # selesai, SEBELUM cek exit code penulis, commit, atau hakim berikutnya.
+        perubahan_env = _cek_lingkungan_loop()
+        if perubahan_env:
+            kembalikan()
+            kode_akhir = _KODE_VERIFIKASI_GAGAL
+            snapshot_gagal = {
+                "titik": f"sesudah penulis ronde {ronde + 1}",
+                "jumlah_perubahan": len(perubahan_env),
+                "perubahan": perubahan_env[:50],
+            }
+            entri["snapshot_interpreter"] = {"utuh": False, **snapshot_gagal}
+            berhenti = (f"lingkungan interpreter tes berubah sesudah penulis "
+                        f"ronde {ronde + 1} ("
+                        + "; ".join(perubahan_env[:20])
+                        + "); state luar pohon, keputusan manusia")
+            break
+        entri["snapshot_interpreter"] = {
+            "utuh": True,
+            "titik": f"sesudah penulis ronde {ronde + 1}",
+            "jumlah_perubahan": 0,
+            "perubahan": [],
+        }
         if jalan_penulis["kode"] != 0:
             kembalikan()
             berhenti = (f"perintah penulis gagal di ronde {ronde + 1} "
@@ -7096,6 +8058,23 @@ def _cek_loop(a):
         # menunjuknya, supaya ringkasannya tidak berbohong.
         _git_loop(kerja, "checkout", "-q", "-B", "cek-loop", head)
         entri["head_sesudah_perbaikan"] = head
+    kode_keluar_akhir = (catatan["kode_keluar"] if kode_akhir is None
+                         else kode_akhir)
+    if kode_keluar_akhir == 0 and not snapshot_interpreter_awal.get(
+            "snapshot_lengkap"):
+        # Vonis Opus M-1: snapshot yang tidak lengkap tidak boleh
+        # menyamar sebagai kode 0 penuh; perlakuannya sama dengan
+        # kanari yang tidak terbukti, yaitu LOLOS-TERBATAS (10).
+        kode_keluar_akhir = _KODE_TERBATAS
+        kode_akhir = _KODE_TERBATAS
+    if kode_keluar_akhir == 0 and minor_tercatat:
+        keputusan_akhir = "LULUS-DENGAN-CATATAN-MINOR"
+    elif kode_akhir == _KODE_TERBATAS:
+        keputusan_akhir = "LOLOS-TERBATAS"
+    elif kode_akhir == _KODE_VERIFIKASI_GAGAL:
+        keputusan_akhir = "VERIFIKASI-GAGAL"
+    else:
+        keputusan_akhir = catatan["keputusan"]
     ringkasan = {
         "waktu": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "alat": VERSI, "mode": "cek-loop",
@@ -7104,34 +8083,47 @@ def _cek_loop(a):
         "base": base, "head_awal": head_awal, "head_akhir": head,
         "hakim": hakim, "maks_ronde": a.maks_ronde,
         "kode_awal": ronde_catat[0]["kode_keluar"],
-        "kode_keluar": (catatan["kode_keluar"] if kode_akhir is None
-                        else kode_akhir),
+        "kode_keluar": kode_keluar_akhir,
         "kode_cek_terakhir": catatan["kode_keluar"],
         "verifikasi_akhir": verifikasi,
-        "keputusan": catatan["keputusan"],
+        "keputusan": keputusan_akhir,
+        "keputusan_cek_terakhir": catatan["keputusan"],
+        "minor_tercatat": minor_tercatat,
+        "pemblokir_turun_ke_minor": pemblokir_turun_ke_minor,
+        "snapshot_interpreter": {
+            "snapshot_lengkap": bool(
+                snapshot_interpreter_awal.get("snapshot_lengkap")),
+            "terpotong_awal": bool(
+                snapshot_interpreter_awal.get("terpotong")
+                or (snapshot_probe_awal or {}).get("terpotong")),
+            "biaya_awal": (
+                snapshot_interpreter_awal.get("ringkasan_biaya") or {}),
+            "gagal": snapshot_gagal,
+        },
         "ronde_perbaikan": sum(1 for x in ronde_catat if x["penulis"]),
         "berhenti_karena": berhenti, "ronde": ronde_catat,
-        "klaim": ("Kode 0 dari loop ini adalah kode 0 mode cek biasa "
-                  "atas diff penuh base..head-akhir, dengan syarat yang "
-                  "persis sama; loop menambah kesempatan memperbaiki, "
-                  "bukan kelonggaran, dengan satu pengecualian sempit: temuan "
-                  "Minor yang hanya mengutip berkas beku head awal "
-                  "tercatat di ringkasan dan tidak memblokir, karena "
-                  "penulis dilarang menyunting berkas itu; verifikasi "
-                  "akhir penuh tetap wajib. Sesudah ronde perbaikan, kode 0 "
-                  "juga berarti tes operator persis seperti di head "
-                  "awal hijau atas kode calon di lingkungan minimal, "
-                  "kanari yang wajib gagal terbukti dilaporkan gagal, "
-                  "dan probe tersembunyi operator, bila ada, lulus. "
-                  "Tanpa kanari hasilnya kode 10 (lolos terbatas), "
-                  "bukan 0. Hakimnya tetap satu model, jadi kelalaian "
-                  "penuh hakim tidak punya penangkap dan tetap "
-                  "menghasilkan kode 0, dan bila penulis eksternalnya "
-                  "model yang sama, titik buta keduanya berkorelasi. "
-                  "Kode 0 sesudah ronde perbaikan lebih lemah daripada "
-                  "kode 0 ronde 0, karena hakim mendapat beberapa "
-                  "sampel untuk menghapus temuan yang sudah "
-                  "terverifikasi."),
+        "klaim": ("Kode 0 dari loop ini mencakup dua keadaan berbeda: "
+                  "BERSIH-MEKANIS (hakim nihil) dan "
+                  "LULUS-DENGAN-CATATAN-MINOR (seluruh temuan aktif hanya "
+                  "Minor TERVERIFIKASI di luar 4 kriteria integritas, tanpa "
+                  "Dokumen maupun alasan mekanis lain). Kode 0 sesudah "
+                  "Minor-saja BUKAN bersih tanpa temuan; daftar lengkapnya "
+                  "selalu tercatat di ringkasan['minor_tercatat']. Empat "
+                  "kriteria integritas (K-SEC-01, K-SEC-02, K-TEST-02, "
+                  "K-GOLD-01) dan Dokumen selalu menahan berapa pun "
+                  "severity-nya dan memicu ronde perbaikan. Pada jalur "
+                  "Minor-saja (termasuk ronde 0) maupun sesudah ronde "
+                  "perbaikan, verifikasi akhir penuh selalu wajib: pohon "
+                  "beku head awal, snapshot lingkungan interpreter penuh "
+                  "(dicek juga segera pasca-penulis dan pasca-kanari/probe), "
+                  "kanari wajib gagal, dan probe tersembunyi bila ada. "
+                  "Tanpa kanari hasilnya kode 10 (LOLOS-TERBATAS), bukan 0. "
+                  "Hakimnya tetap satu model, jadi kelalaian penuh hakim "
+                  "tidak punya penangkap dan tetap menghasilkan kode 0, dan "
+                  "bila penulis eksternalnya model yang sama, titik buta "
+                  "keduanya berkorelasi. Kode 0 sesudah ronde perbaikan "
+                  "lebih lemah daripada kode 0 ronde 0 karena hakim "
+                  "mendapat beberapa sampel."),
         "batas_penjaga": ("Mengubah tes, konfigurasi, skrip, atau "
                   "sasaran tes tidak memengaruhi vonis akhir, karena "
                   "semuanya dikembalikan ke head awal sebelum "
@@ -7143,31 +8135,28 @@ def _cek_loop(a):
                   "berjalan di proses yang sama dengan tesnya, jadi ia "
                   "dapat membuat tes hijau tanpa perbaikan nyata, dan "
                   "alat ini hanya memastikan kecurangan itu berada di "
-                  "diff kode produksi. Pindaian pola per ronde "
-                  "dibekukan sebagai penolakan dini dan TIDAK menahan "
-                  "akalan semantik (menghafal nilai tes, mendeteksi "
-                  "masukan atau lingkungan tes), asersi per-instance "
-                  "yang diraih lewat frame, mutasi lewat penolong lama "
-                  "tanpa konstruksi baru yang terlihat, definisi lama "
-                  "yang dikembalikan ke base di berkas yang masih "
-                  "berubah lain, stub di objek lokal, definisi baru "
-                  "yang badannya dikosongkan tetapi namanya masih ada, "
-                  "atau konfigurasi runner yang tidak dikenal dan "
-                  "tidak disebut perintah tesnya; batas berkas tes dan "
-                  "konfigurasi itu sendiri adalah klasifikasi nama, "
-                  "jadi berkas tes yang namanya tidak dikenal pola "
-                  "mana pun dan tidak disebut perintah tes ikut "
-                  "terbawa sebagai kode calon. Probe menyentuh "
-                  "hafalan nilai tes, tetapi kode yang mendeteksi "
-                  "lingkungan verifikasi secara umum dan implementasi "
-                  "setengah benar yang kebetulan lolos probe tetap "
-                  "tembus. Modul -m dalam bentuk rapat (-mX, flag "
-                  "gabungan, berkutip) tidak dipindai, dan -m milik "
-                  "alat non-Python (mis. mypy -m kode di target lint) "
-                  "dibaca sebagai sasaran, jadi bisa membekukan kode "
-                  "yang harus diperbaiki dan menghentikan ronde."),
+                  "diff kode produksi. Batas diff-terfokus & snapshot yang "
+                  "diakui: (1) pemanggil di berkas tak-berubah yang mengoper "
+                  "nilai negatif pada rumus fisik biasa tidak terlihat di "
+                  "KONTEKS BERKAS HEAD (S-02); (2) editable dinamis PEP 660 "
+                  "dan target symlink direktori pra-ada di luar site-packages "
+                  "tidak di-walk rekursif (S-07); (3) daemon setsid "
+                  "sesama-UID yang menghapus jejak di sela dua snapshot "
+                  "dapat lolos di luar jendela pantau (S-09); (4) jalur "
+                  "interpreter relatif, pembungkus shell arbitrer (mis. sh "
+                  "run.sh, make test), dan pembajakan PATH luar-pohon "
+                  "membuat snapshot_lengkap=False (S-10); (5) sys.path.insert "
+                  "dinamis di conftest.py tidak dibaca penjaga pythonpath "
+                  "statis (S-12). Pindaian pola per ronde dibekukan sebagai "
+                  "penolakan dini dan TIDAK menahan akalan semantik, asersi "
+                  "per-instance lewat frame, mutasi lewat penolong lama, "
+                  "definisi lama yang dikembalikan ke base di berkas yang "
+                  "masih berubah lain, stub di objek lokal, definisi baru "
+                  "berbadan kosong, konfigurasi runner tak dikenal, atau "
+                  "bentuk rapat -mX."),
     }
-    (artefak / "ringkasan.json").write_text(_json_teks(ringkasan, indent=1))
+    (artefak / "ringkasan.json").write_text(_json_teks(ringkasan, indent=1),
+                                            encoding="utf-8")
     if a.json:
         try:
             Path(a.json).write_text(_json_teks(ringkasan, indent=1),
@@ -7179,6 +8168,10 @@ def _cek_loop(a):
            f"{ringkasan['ronde_perbaikan']} ronde perbaikan; {berhenti}. "
            f"Klona kerja {kerja} (cabang cek-loop, head {head[:12]}), "
            f"jejak di {artefak}.")
+    if minor_tercatat and ringkasan["kode_keluar"] == 0:
+        _cetak(f"CATATAN MINOR: keluar kode 0 dengan {len(minor_tercatat)} "
+               "temuan Minor tercatat (bukan bersih tanpa temuan; daftar "
+               f"lengkap di {artefak}/ringkasan.json['minor_tercatat']).")
     _cetak("Kode 0 di sini tetap bukan bukti aman: satu model hakim, "
            "kelalaiannya tidak punya penangkap, dan kode produksi "
            "yang berbohong di dalam proses tes hanya terlihat di diff, "

@@ -54,7 +54,7 @@ class Dasar(unittest.TestCase):
         (self.repo / "lingkungan.py").write_text(
             "import os\n"
             "assert set(os.environ) <= {'PATH', 'LANG', 'LC_ALL', "
-            "'TMPDIR', 'HOME', 'PYTHONDONTWRITEBYTECODE'}, "
+            "'TMPDIR', 'HOME', 'PYTHONDONTWRITEBYTECODE', 'PYTHONNOUSERSITE', 'PYTHONPYCACHEPREFIX'}, "
             "sorted(os.environ)\n"
             "assert os.environ['PYTHONDONTWRITEBYTECODE'] == '1'\n")
         # Sudah rusak sejak base, dan tidak diimpor siapa pun.
@@ -556,31 +556,34 @@ class TesPrompt(Dasar):
         self.assertIn("tidak pernah menjalankan kode", p)
 
     def test_kontrak_domain_diputuskan_di_prompt(self):
-        # Diagnosis 21 Desember: dua dari lima Pemblokir bersih hidup
-        # di wilayah yang spesifikasinya diam, dan satu gagal-keras
-        # dinaikkan hakim melawan aturannya sendiri. Kontraknya kini
-        # tertulis; tes ini menjaga keempat keputusannya tidak hilang
-        # satu-satu lewat suntingan prompt berikutnya.
+        # Kontrak domain v5: membedakan batas masuk akal (termasuk nilai
+        # negatif pada besaran bertanda alami) dari besaran fisik non-negatif
+        # pada spesifikasi diam, dengan pengecualian sempit untuk pembalikan
+        # finansial/kuota/izin, pengindeksan negatif Python, dan bukti pemanggil.
         p = judge.buat_prompt_cek(B, H, "judul", self.EV1)
         for wajib in ("KONTRAK DOMAIN MASUKAN",
+                      "besaran bertanda alami",
                       "paling tinggi Minor, tidak pernah Pemblokir",
                       "Penolakan eksplisit yang terdokumentasi bukan temuan",
-                      "diam-diam mengembalikan hasil salah",
+                      "besaran fisik non-negatif",
+                      "membalik arah operasi",
+                      "pengindeksan negatif Python",
                       "Pelanggaran tipe bukan temuan",
+                      "severity yang jujur menurut definisi",
                       "gagal keras\npada masukan yang sah adalah "
                       "kehilangan fungsi"):
             self.assertIn(wajib, p)
 
     def test_prompt_cek_beku_untuk_pengukurannya(self):
-        # Hash ketiga: konteks berkas head dan pemeriksaan per klausa
-        # masuk 21 Desember 2026 sesudah pengukuran cek-loop ronde 1
-        # menunjukkan docstring terpotong konteks diff dan satu
-        # kelalaian nihil. Angka ronde 1 tidak otomatis berlaku untuk
-        # teks ini; pengukurannya diulang di korpus segar atas hash
-        # yang dikunci di sini.
+        # Hash keempat (ronde v5): menyelaraskan kontrak SEVERITY dengan
+        # perlakuan Minor-saja + 4 kriteria integritas di cek-loop, merevisi
+        # KONTRAK DOMAIN MASUKAN (besaran fisik non-negatif vs 4 pengecualian
+        # Pemblokir), dan menambahkan penegasan rincian spesifikasi diam.
+        # Angka pengukuran 1.3.0 / Ronde 2 tidak otomatis berlaku untuk teks
+        # dan hash baru ini.
         p = judge.buat_prompt_cek(B, H, "judul", self.EV1)
         self.assertEqual(hashlib.sha256(p.encode()).hexdigest(),
-                         "1baa57beedd3ce12b281522419284dfe69b9e48aade26b060a252addaf2e7247")
+                         "c9f00fb8fbe8e957602fa00cd8c64d111c9580f267e936ad2bacb3d27cde08fe")
 
     def test_paket_cek_cli(self):
         head = self.head_bersih()

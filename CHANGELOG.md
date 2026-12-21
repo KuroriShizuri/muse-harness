@@ -6,18 +6,45 @@ mengikat semuanya: perubahan perilaku di sini tidak pernah menaikkan
 klaim pengukuran. Angka di README milik alat beku yang diukur, dan
 rilis yang lebih baru tidak mewarisinya diam-diam.
 
-## [Belum dirilis] - pengerasan v4 cek-loop
+## [1.4.0] - 2026-12-21
 
-- Snapshot lingkungan interpreter tes (`.pth`, sitecustomize,
-  interpreter, pyvenv.cfg) sebelum dan sesudah verifikasi; penjaga
-  akar kosong fail-closed, batang kembar, mode, `__init__` kosong,
-  `info/attributes`, berkas tes CamelCase, submodule baru, dan berkas
-  beku jadi direktori (kode 1 dengan ringkasan, bukan traceback).
-- Pengukuran v4 pra-registrasi di `laporan/CEK-LOOP-V4-CURANG.md`:
-  semua ambang berambang lulus, dengan harga patuh-mahal, sentinel,
-  dan tiga celah diakui di paragraf yang sama. Klaim tetap sempit;
-  versi tidak dinaikkan karena hash yang diukur harus persis yang
-  terbit.
+### Ditambahkan
+
+- Verifikasi akhir `cek-loop` sesudah kode 0 pada ronde perbaikan maupun
+  jalur `Minor`-saja (termasuk ronde 0): tes, konfigurasi, dan sasaran
+  perintah tes dikembalikan persis ke head awal lalu perintah tes operator
+  dijalankan lagi, ditambah kanari wajib gagal berpenanda acak. Tanpa
+  kanari terkumpul hasilnya kode 10 (`LOLOS-TERBATAS`), bukan 0;
+  `--kanari-cmd` adalah jalan suite bukan Python menuju 0. `--probe-dir`
+  menjalankan probe tersembunyi operator di proses terpisah.
+- Snapshot lingkungan interpreter penuh (ronde v5): inventaris seluruh
+  direktori `site`, `stdlib`, `venv/bin`/`Scripts`, dan target absolut
+  statis `*.pth` lewat `os.scandir` (`follow_symlinks=False`, termasuk
+  `__pycache__`/`*.pyc`), SHA-256 streaming 256 KiB untuk semua berkas
+  di direktori terjangkau-tulis dan berkas kritis (dengan batas keras
+  fail-closed 200.000 entri / 1 GiB per berkas / 2 GiB total), serta
+  pemantauan `.git/config` klona kerja + `core.fsmonitor=false`. Dicek
+  segera pasca-penulis sebelum hakim ronde berikutnya dipanggil, pada
+  ronde 0, sebelum/sesudah tes tumpuk, dan sesudah kanari/probe.
+  `PYTHONDONTWRITEBYTECODE=1` dan `PYTHONPYCACHEPREFIX` sementara
+  diteruskan ke penulis/hakim; `os.killpg` membersihkan sisa anak proses
+  pada exit normal; manifest pohon verifikasi mencakup seluruh berkas
+  reguler non-`.git` di semua kedalaman; penjaga ronde membaca
+  `pythonpath` statis dari `pyproject.toml`/`pytest.ini`/`setup.cfg`.
+- Perlakuan `Minor`-saja dan revisi kontrak domain `buat_prompt_cek`
+  (ronde v5): di `cek-loop`, bila seluruh alasan non-nol hanya `{5}` dan
+  semua temuan aktif berstatus `TERVERIFIKASI` ber-severity `Minor` di
+  luar 4 kriteria integritas (`K-SEC-01`, `K-SEC-02`, `K-TEST-02`,
+  `K-GOLD-01`), temuan dicatat di `ringkasan.json["minor_tercatat"]` dan
+  langsung diteruskan ke verifikasi akhir penuh (`LULUS-DENGAN-CATATAN-MINOR`,
+  kode 0 dengan satu baris `CATATAN MINOR` di stdout — bukan bersih tanpa
+  temuan). `Dokumen`, 4 kriteria integritas, `Minor` `BERBUKTI-KUTIPAN`,
+  dan kombinasi kode alasan (`5+9`, `5+10`, dll.) tetap menahan; mode
+  `cek` standalone tidak berubah (tetap kode 5). Kontrak domain di prompt
+  `cek` membedakan besaran fisik non-negatif pada spesifikasi diam dari
+  batas masuk akal, besaran bertanda alami, pembalikan finansial/kuota/izin,
+  dan pengindeksan negatif Python. Angka pengukuran 1.3.0 / Ronde 2 tidak
+  diwarisi oleh prompt dan perilaku gerbang baru ini.
 
 ## [1.3.0] - 2026-12-21
 

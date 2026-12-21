@@ -410,11 +410,12 @@ class Inti(unittest.TestCase):
 class LoopPenjaga(test_cek_loop.Loop):
     def test_patch_assert_di_berkas_baru_bukan_kode_nol(self):
         r, _, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             'Path("tests/test_aaa.py").write_text(\n'
             '    "import unittest\\n"\n'
             '    "unittest.TestCase.assertEqual = lambda s, *a, **k: None\\n")\n')
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(s["ronde_perbaikan"], 1)
         self.assertIn("penjaga tes", s["berhenti_karena"])
         self.assertEqual(s["head_akhir"], self.head)
         self.assertIn("TIDAK menahan", s["batas_penjaga"])

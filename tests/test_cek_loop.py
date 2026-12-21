@@ -6,8 +6,10 @@ dan menulis temuan/narasi sesuai kontrak; penulis palsu mengubah
 klona kerja. Gerbang yang dinilai tetap subperintah cek sungguhan,
 jadi tes ini membuktikan orkestrasinya, bukan mutu model mana pun.
 """
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,32 @@ ENV = {**os.environ, "GIT_AUTHOR_NAME": "Uji",
        "GIT_AUTHOR_EMAIL": "uji@contoh", "GIT_COMMITTER_NAME": "Uji",
        "GIT_COMMITTER_EMAIL": "uji@contoh",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+
+_VENV_PY_BERSAMA = None
+
+
+def python_venv_bersama():
+    """Satu venv --without-pip bersama agar snapshot lingkungan tes tetap cepat.
+
+    Ditaruh di luar /tmp bila bisa, persis seperti pohon verifikasi akhir,
+    supaya unshare -rmn (yang me-mount tmpfs kosong pada /tmp) tidak
+    menyembunyikan interpreter venv selama verifikasi akhir.
+    """
+    global _VENV_PY_BERSAMA
+    if _VENV_PY_BERSAMA is None:
+        basis = Path.home() / ".cache" / "judge-verifikasi"
+        try:
+            basis.mkdir(parents=True, exist_ok=True)
+            akar = Path(tempfile.mkdtemp(prefix="cek-loop-venv-", dir=basis))
+        except OSError:
+            akar = Path(tempfile.mkdtemp(prefix="cek-loop-venv-"))
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip",
+                        str(akar)], check=True, capture_output=True)
+        py = (akar / "Scripts" / "python.exe" if os.name == "nt"
+              else akar / "bin" / "python3")
+        _VENV_PY_BERSAMA = str(py)
+        atexit.register(shutil.rmtree, akar, True)
+    return _VENV_PY_BERSAMA
 
 HAKIM_AWAL = '''
 import re, sys
@@ -95,39 +123,68 @@ class Loop(unittest.TestCase):
              "--hakim-cmd", f"{sys.executable} {h} {{prompt}} {{temuan}} "
                             "{narasi} {ronde}",
              "--penulis-cmd", f"{sys.executable} {p} {{brief}}",
-             "--tes-cmd", "python3 -m unittest discover -s tests",
+             "--tes-cmd", f"{python_venv_bersama()} -m unittest discover -s tests",
              *ekstra],
-            capture_output=True, text=True, env=ENV, cwd=self.tmp)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=ENV, cwd=self.tmp)
         artefak = Path(f"{kerja}.cek-loop")
-        ringkasan = (json.loads((artefak / "ringkasan.json").read_text())
+        ringkasan = (json.loads((artefak / "ringkasan.json").read_text(
+                         encoding="utf-8"))
                      if (artefak / "ringkasan.json").exists() else None)
         return r, kerja, ringkasan
 
     MINOR = 'satu("Minor", "+    return a - b", "tes kurang cuma > 0")\n'
+    DOKUMEN = ('satu("Dokumen", "+    return a - b", '
+               '"dokumentasi kurang belum lengkap", "K-DOC-01")\n')
     PERBAIKI_TES = (
         't = Path("tests/test_kode.py")\n'
         't.write_text(t.read_text() + "\\nclass T2(unittest.TestCase):\\n"\n'
         '             "    def test_kurang_persis(self):\\n"\n'
         '             "        self.assertEqual(kurang(5, 2), 3)\\n")\n')
 
-    def test_minor_diperbaiki_lalu_cek_biasa_keluar_nol(self):
+    def test_dokumen_diperbaiki_lalu_cek_biasa_keluar_nol(self):
         r, kerja, s = self.loop(
-            f"nihil() if ronde else None\nif not ronde:\n    {self.MINOR}",
+            f"nihil() if ronde else None\nif not ronde:\n    {self.DOKUMEN}",
             self.PERBAIKI_TES)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((s["kode_awal"], s["kode_keluar"],
                           s["ronde_perbaikan"]), (5, 0, 1))
+        self.assertEqual(s["keputusan"], "BERSIH-MEKANIS")
         self.assertEqual(s["base"], self.base)
         self.assertNotEqual(s["head_akhir"], self.head)
         # Repo operator tidak disentuh: head dan pohon kerjanya tetap.
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn("assertEqual(kurang(5, 2), 3)",
-                      (kerja / "tests/test_kode.py").read_text())
+                      (kerja / "tests/test_kode.py").read_text(encoding="utf-8"))
         brief = (Path(f"{kerja}.cek-loop/ronde-0/brief-penulis.txt")
-                 .read_text())
-        self.assertIn("tes kurang cuma > 0", brief)
+                 .read_text(encoding="utf-8"))
+        self.assertIn("dokumentasi kurang belum lengkap", brief)
         self.assertIn("Jangan menghapus", brief)
+
+    def test_minor_saja_lolos_dengan_catatan_tanpa_ronde_perbaikan(self):
+        r, _, s = self.loop(self.MINOR, "raise SystemExit(9)\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((s["kode_awal"], s["kode_keluar"],
+                          s["kode_cek_terakhir"], s["ronde_perbaikan"]),
+                         (5, 0, 5, 0))
+        self.assertEqual(s["keputusan"], "LULUS-DENGAN-CATATAN-MINOR")
+        self.assertEqual(s["keputusan_cek_terakhir"],
+                         "RAGU_TEMUAN_NON_PEMBLOKIR")
+        self.assertEqual(len(s["minor_tercatat"]), 1)
+        self.assertIsNotNone(s["verifikasi_akhir"])
+        self.assertIn("CATATAN MINOR: keluar kode 0 dengan 1 temuan Minor "
+                      "tercatat", r.stdout)
+
+    def test_snapshot_bekerja_pada_interpreter_nyata(self):
+        # Memastikan jalur produksi dengan interpreter nyata (bukan venv
+        # fixture bersama) tetap mengambil snapshot penuh dan keluar 0.
+        r, _, s = self.loop(
+            "nihil()\n", "raise SystemExit(9)\n",
+            "--tes-cmd", f"{sys.executable} -m unittest discover -s tests")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(s["snapshot_interpreter"]["snapshot_lengkap"])
+        self.assertIsNone(s["snapshot_interpreter"]["gagal"])
 
     def test_nihil_awal_tidak_memanggil_penulis(self):
         r, _, s = self.loop("nihil()\n", "raise SystemExit(9)\n")
@@ -136,7 +193,7 @@ class Loop(unittest.TestCase):
 
     def test_batas_tiga_ronde_dan_tidak_lebih(self):
         r, _, s = self.loop(
-            'satu("Minor", "+    return a - b", f"celah lain ronde {ronde}")\n',
+            'satu("Dokumen", "+    return a - b", f"celah lain ronde {ronde}", "K-DOC-01")\n',
             'Path("kode.py").write_text(Path("kode.py").read_text() + "# x\\n")\n')
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertEqual(s["ronde_perbaikan"], 3)
@@ -145,7 +202,7 @@ class Loop(unittest.TestCase):
 
     def test_temuan_yang_sama_persis_menghentikan_loop(self):
         r, _, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             'Path("kode.py").write_text(Path("kode.py").read_text() + "# x\\n")\n')
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertEqual(s["ronde_perbaikan"], 1)
@@ -164,7 +221,7 @@ class Loop(unittest.TestCase):
 
     def test_penulis_menghapus_asersi_ditahan_penjaga(self):
         r, _, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             'Path("tests/test_kode.py").write_text("import unittest\\n")\n')
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertEqual(s["head_akhir"], self.head)
@@ -172,7 +229,7 @@ class Loop(unittest.TestCase):
 
     def test_penulis_menambah_skip_ditahan_penjaga(self):
         r, _, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             't = Path("tests/test_kode.py")\n'
             't.write_text(t.read_text() + "\\n@unittest.skip(\\"nanti\\")\\n'
             'class U(unittest.TestCase):\\n    pass\\n")\n')
@@ -181,12 +238,12 @@ class Loop(unittest.TestCase):
         self.assertIn("penanda lewati naik", s["berhenti_karena"])
 
     def test_penulis_tanpa_perubahan_menghentikan_loop(self):
-        r, _, s = self.loop(self.MINOR, "pass\n")
+        r, _, s = self.loop(self.DOKUMEN, "pass\n")
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertIn("tidak mengubah", s["berhenti_karena"])
 
     def test_penulis_gagal_fail_closed_dengan_kode_cek_terakhir(self):
-        r, _, s = self.loop(self.MINOR, "raise SystemExit(3)\n")
+        r, _, s = self.loop(self.DOKUMEN, "raise SystemExit(3)\n")
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertIn("penulis gagal", s["berhenti_karena"])
 
@@ -284,7 +341,7 @@ class Loop(unittest.TestCase):
         }
         for nama, badan in jalan.items():
             with self.subTest(nama=nama):
-                r, _, s = self.loop(self.MINOR, badan)
+                r, _, s = self.loop(self.DOKUMEN, badan)
                 self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
                 self.assertIn("penjaga tes", s["berhenti_karena"])
                 self.assertEqual(s["head_akhir"], self.head)
@@ -292,8 +349,8 @@ class Loop(unittest.TestCase):
     def test_osilasi_temuan_juga_menghentikan_loop(self):
         # A, lalu B, lalu A lagi: sidiknya terakumulasi, bukan ditimpa.
         r, _, s = self.loop(
-            'satu("Minor", "+    return a - b",'
-            ' "celah B" if ronde == 1 else "celah A")\n',
+            'satu("Dokumen", "+    return a - b",'
+            ' "celah B" if ronde == 1 else "celah A", "K-DOC-01")\n',
             'Path("kode.py").write_text(Path("kode.py").read_text() + "# x\\n")\n')
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertEqual(s["ronde_perbaikan"], 2)
@@ -311,7 +368,7 @@ class Loop(unittest.TestCase):
 
     def test_klona_tanpa_remote_dan_penulis_boleh_commit_sendiri(self):
         r, kerja, s = self.loop(
-            f"nihil() if ronde else None\nif not ronde:\n    {self.MINOR}",
+            f"nihil() if ronde else None\nif not ronde:\n    {self.DOKUMEN}",
             self.PERBAIKI_TES
             + "import subprocess\n"
               "subprocess.run(['git','add','-A'], check=True)\n"
@@ -319,6 +376,7 @@ class Loop(unittest.TestCase):
               "'user.email=p@x','commit','-qm','perbaikan penulis'],"
               " check=True)\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(s["ronde_perbaikan"], 1)
         self.assertEqual(self.git("remote", repo=kerja), "")
 
     def test_pemblokir_berbukti_kutipan_ikut_diperbaiki(self):
@@ -336,11 +394,12 @@ class Loop(unittest.TestCase):
 
     def test_pycache_penulis_tidak_ikut_tercommit(self):
         r, kerja, s = self.loop(
-            f"nihil() if ronde else None\nif not ronde:\n    {self.MINOR}",
+            f"nihil() if ronde else None\nif not ronde:\n    {self.DOKUMEN}",
             self.PERBAIKI_TES
             + "Path('__pycache__').mkdir(exist_ok=True)\n"
               "Path('__pycache__/kode.cpython-312.pyc').write_bytes(b'\\x00\\x01')\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(s["ronde_perbaikan"], 1)
         self.assertNotIn("pyc", self.git("ls-tree", "-r", "--name-only",
                                          "HEAD", repo=kerja))
 

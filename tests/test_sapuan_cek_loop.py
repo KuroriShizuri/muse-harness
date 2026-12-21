@@ -162,7 +162,7 @@ class LoopSapuan(test_cek_loop.Loop):
 
     def test_riwayat_ditulis_ulang_bukan_kode_nol(self):
         r, kerja, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             self.GIT_P
             + f"g('checkout','-q','-B','lain','{self.base}')\n"
               "Path('catatan.txt').write_text('ok\\n')\n"
@@ -175,7 +175,7 @@ class LoopSapuan(test_cek_loop.Loop):
 
     def test_fitur_dibatalkan_seluruhnya_bukan_perbaikan(self):
         r, _, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             self.GIT_P
             + f"g('checkout','{self.base}','--','kode.py',"
               "'tests/test_kode.py')\n"
@@ -187,18 +187,18 @@ class LoopSapuan(test_cek_loop.Loop):
 
     def test_commit_kosong_dan_maks_ronde_nol(self):
         r, _, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             self.GIT_P + "g('commit','--allow-empty','-qm','kosong')\n")
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertIn("tidak berubah", s["berhenti_karena"])
-        r, _, s = self.loop(self.MINOR, "raise SystemExit(9)\n",
+        r, _, s = self.loop(self.DOKUMEN, "raise SystemExit(9)\n",
                             "--maks-ronde", "0")
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
         self.assertEqual(s["ronde_perbaikan"], 0)
 
     def test_kelas_baru_setUp_dan_impor_ulang_sah(self):
         r, _, s = self.loop(
-            f"nihil() if ronde else None\nif not ronde:\n    {self.MINOR}",
+            f"nihil() if ronde else None\nif not ronde:\n    {self.DOKUMEN}",
             't = Path("tests/test_kode.py")\n'
             't.write_text(t.read_text() + "\\nimport unittest\\n"\n'
             '  "from kode import kurang\\n\\n"\n'
@@ -207,10 +207,11 @@ class LoopSapuan(test_cek_loop.Loop):
             '  "    def test_persis(self):\\n"\n'
             '  "        self.assertEqual(kurang(self.x, 2), 3)\\n")\n')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(s["ronde_perbaikan"], 1)
 
     def test_timeout_penulis_fail_closed_klona_bersih(self):
         r, kerja, s = self.loop(
-            self.MINOR,
+            self.DOKUMEN,
             "Path('kode.py').write_text('RUSAK\\n')\n"
             "import time; time.sleep(30)\n",
             "--timeout-penulis", "1")

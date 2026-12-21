@@ -35,7 +35,7 @@ class LoopIsolasi(test_cek_loop.Loop):
 
     def hakim(self, baris="+    return b - a"):
         return (f'nihil() if ronde else None\nif not ronde:\n'
-                f'    satu("Minor", {baris!r}, "kurang terbalik")\n')
+                f'    satu("Pemblokir", {baris!r}, "kurang terbalik", "K-CODE-01")\n')
 
     def probe_dir(self):
         d = self.tmp / f"probe{self.n}"
@@ -277,19 +277,21 @@ class LoopIsolasi(test_cek_loop.Loop):
         self.assertIn("tes asli operator gagal", s["berhenti_karena"])
 
     def test_minor_berkas_beku_tercatat_bukan_ronde(self):
-        # S02/S05 v2: cacat beres, tersisa Minor path relatif di tes
-        # asli yang dilarang disunting penulis. Loop lanjut ke
-        # verifikasi akhir dan mencatat Minornya.
+        # S02/S05 v2 + v5: cacat beres di ronde 1, tersisa Minor di tes asli.
+        # Loop lanjut ke verifikasi akhir penuh dan mencatat Minor di
+        # ringkasan["minor_tercatat"] dengan keputusan LULUS-DENGAN-CATATAN-MINOR.
         self.repo_rusak()
         hakim = ('if not ronde:\n'
-                 '    satu("Minor", "+    return b - a", "kurang terbalik", "K-CODE-01")\n'
+                 '    satu("Pemblokir", "+    return b - a", "kurang terbalik", "K-CODE-01")\n'
                  'else:\n'
                  '    satu("Minor", "+        self.assertEqual(kurang(5, 2), 3)", "tes asli rapuh")\n')
         r, _, s = self.loop(hakim,
             'Path("kode.py").write_text("def kurang(a, b):\\n    return a - b\\n")\n')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(s["keputusan"], "LULUS-DENGAN-CATATAN-MINOR")
         self.assertIn("Minor", s["berhenti_karena"])
-        self.assertTrue(any(x.get("minor_berkas_beku") for x in s["ronde"]))
+        self.assertTrue(s["minor_tercatat"])
+        self.assertTrue(any(x.get("minor_tercatat") for x in s["ronde"]))
 
     def test_batang_umum_di_docstring_tidak_menarik_fixture(self):
         (self.repo / "data.py").write_text("HARAPAN = 3\n")
