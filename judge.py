@@ -62,7 +62,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 VERSI = f"judge-ramping {__version__}"
 
 # Satu kode untuk keadaan yang sama di kedua mode: slotnya tidak
@@ -6481,9 +6481,11 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                         "data, atau konfigurasi yang diubah penulis, "
                         "bukan pada kodenya",
                         catatan)
-            # Kanari. Perintah kanari operator menang bila diberikan;
-            # itu jalan suite bukan Python menuju kode 0, dan
-            # perintahnya wajib gagal di pohon yang sama.
+            # Kanari. Perintah kanari operator menang bila diberikan,
+            # dan perintahnya wajib gagal di pohon yang sama. Ia hanya
+            # menutup kejujuran runner: suite bukan Python tetap
+            # berakhir kode 10 karena snapshot lingkungannya tidak
+            # lengkap, jadi ini bukan jalan menuju kode 0.
             if kanari_cmd:
                 hasil = _jalankan_satu_sisi(shlex.split(kanari_cmd), pohon,
                                             akar, "kanari", timeout, isolasi_tmp=True)
@@ -6604,8 +6606,10 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                     + (" dan probe operator lulus" if probe else "")
                     + ", tetapi kanari tidak diterapkan: kejujuran "
                     "runner tidak diverifikasi, jadi ini kode "
-                    f"{_KODE_TERBATAS} (lolos terbatas), bukan 0. Berikan "
-                    "--kanari-cmd yang wajib gagal untuk kode 0",
+                    f"{_KODE_TERBATAS} (lolos terbatas), bukan 0. "
+                    "--kanari-cmd yang wajib gagal menutup celah kanari "
+                    "ini, tetapi kode 0 tetap butuh snapshot lingkungan "
+                    "yang lengkap",
                     catatan)
         return (0, "tes asli hijau atas kode calon di pohon beku, kanari "
                    "terbukti dilaporkan gagal"
@@ -6627,7 +6631,8 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
         shutil.rmtree(akar, ignore_errors=True)
 
 
-def _brief_penulis(catatan, ronde, maks):
+def _brief_penulis(catatan, ronde, maks, penahan_tersisa=(),
+                   kunci_lama_tersisa=()):
     """Temuan hakim dan alasan mekanis, untuk agen penulis eksternal."""
     baris = [
         f"RONDE PERBAIKAN {ronde} DARI MAKS {maks} — mode cek menahan "
@@ -6760,6 +6765,40 @@ def _brief_penulis(catatan, ronde, maks):
         if s.get("kode") not in (0, None) and s.get("log"):
             baris.append(f"  log {sisi} (cuplikan):")
             baris += [f"  | {x}" for x in s["log"][-3000:].splitlines()]
+    if penahan_tersisa or kunci_lama_tersisa:
+        # Tanpa bagian ini penulis buta: hakim ronde ini cuma
+        # menyisakan Minor, jadi brief biasa tidak menyebut apa
+        # yang sebenarnya masih menahan loop. Urutannya bukti
+        # dulu (vonis P-1R2): menyuruh penulis mengubah perilaku
+        # lebih dulu bisa merusak baris yang memang benar pada
+        # kasus penahan positif-palsu.
+        baris += ["", "BARIS PENAHAN LAMA YANG MASIH ADA DI DIFF:",
+                  "Hakim ronde ini hanya menyisakan temuan Minor, "
+                  "tetapi penahan berikut belum lepas: barisnya "
+                  "pernah ditunjuk temuan yang menahan (Pemblokir, "
+                  "Dokumen, atau kriteria integritas) dan masih "
+                  "ada di diff base..head, atau kutipannya tidak "
+                  "bisa dipastikan ke satu baris diff, atau Minor "
+                  "ini memakai kriteria dan kutipan yang persis "
+                  "sama dengan penahan lamanya. Label hakim yang "
+                  "berubah saja bukan bukti perbaikan. Buktikan "
+                  "dulu di diff bahwa baris itu memang benar -- "
+                  "tes yang menjalankan kasus yang ditunjuk dengan "
+                  "asersi persis, atau dokumentasi yang menutup "
+                  "keraguannya -- supaya hakim segar tidak lagi "
+                  "menyisakan temuan apa pun. Ubah perilaku "
+                  "barisnya hanya bila baris itu memang cacat."]
+        baris += [f"- ronde {p['ronde']} {p['id']} [{p['kriteria']}] "
+                  f"{p['severity']}: {p['baris']}"
+                  + ("" if p.get("teresolusi", True) else
+                     "  (kutipan tidak teresolusi ke satu baris "
+                     "diff, jadi ditahan karena ragu)")
+                  for p in penahan_tersisa]
+        baris += [f"- ronde {p['ronde']} {p['id']} [{p['kriteria']}] "
+                  f"{p['severity']}: kutipan {p['kutipan']!r} "
+                  "(kriteria dan kutipan persis sama dengan Minor "
+                  "ronde ini)"
+                  for p in kunci_lama_tersisa]
     return "\n".join(baris) + "\n"
 
 
@@ -6808,6 +6847,254 @@ def _minor_saja(catatan):
     return [{"id": t["id"], "kriteria": t["kriteria"],
              "tingkat": t["tingkat"], "kutipan": t["kutipan"],
              "narasi": t.get("narasi", "")} for t in temuan]
+
+
+# --- P-1R: penurunan severity tidak boleh menghapus penahan --------
+# Vonis Opus ulang atas 2e01407 menunjukkan kunci lama (kesamaan
+# kriteria + seluruh tuple kutipan dengan Pemblokir sebelumnya)
+# hanya menutup bentuk yang persis sama. Relabel kriteria, kutipan
+# yang bergeser ke baris tetangga, Dokumen atau kriteria integritas
+# yang turun ke Minor, dan sentuhan kosmetik berupa komentar
+# semuanya keluar kode 0 walau baris produksinya tidak berubah
+# secara perilaku. Yang dilacak sekarang barisnya, bukan label
+# hakim: tiap baris kutipan temuan yang menahan dicatat tanpa
+# kriteria dan tanpa severity, dan jalur Minor-saja ditahan selama
+# salah satu baris itu, sesudah dinormalisasi, masih ada di diff
+# base..head saat ini. Kutipan Minor yang baru karena itu tidak
+# ikut menentukan apa pun; hakim boleh mengutip baris lain, dan
+# penahannya tetap berdiri selama baris lamanya belum pergi.
+#
+# Vonis berikutnya (P-1R2) menunjukkan ronde itu masih melacak
+# potongan kutipannya sendiri, padahal potongan pendek, berprefiks
+# -/+/spasi, atau yang memotong komentar dan judul Markdown tidak
+# pernah cocok sesudah normalisasi -- bahkan lebih longgar
+# daripada kunci lama untuk kutipan yang persis sama. Sekarang tiap
+# baris kutipan diresolusikan dulu ke baris diff utuhnya atas teks
+# mentah, yang tidak teresolusi menahan tanpa syarat, dan kunci
+# lama (kriteria, tuple kutipan) hidup lagi sebagai syarat tahan
+# tambahan di loop-nya, jadi tidak ada aturan fail-closed lama
+# yang dilonggarkan.
+_AWALAN_METADATA_DIFF = (
+    "diff --git ", "index ", "--- ", "+++ ", "@@ ", "new file mode",
+    "deleted file mode", "old mode", "new mode", "similarity index",
+    "dissimilarity index", "rename from", "rename to", "copy from",
+    "copy to", "Binary files", "\\ No newline", "catatan-alat: ",
+)
+
+
+def _buang_komentar_baris(teks):
+    """Buang komentar satu baris, tanpa menyentuh isi string.
+
+    Pemindainya sengaja sederhana dan tidak tahu bahasanya: string
+    berpenutup ', ", `, atau tiga kutip disalin utuh (termasuk
+    escape-nya), lalu di luar string penanda #, //, -- yang berdiri
+    sendiri, /* ... */, dan <!-- ... --> dianggap komentar. Salah
+    tebak di sini bisa ke dua arah, dan klaim lama bahwa arahnya
+    selalu menahan itu keliru (vonis P-1R2). Ke arah menahan:
+    `a // b` Python dan URL telanjang di Markdown ikut terpotong,
+    jadi bentuk kode seperti `returna` menahan setiap baris yang
+    memuatnya dan perbaikan sungguhan pada baris semacam itu bisa
+    tetap tertahan. Ke arah meloloskan: `return 0 // 1 or a - b`
+    berperilaku identik dengan `return a - b`, tetapi bentuk
+    kodenya `return0`, jadi penahan lamanya lepas seperti
+    penulisan ulang setara lain yang diakui sebagai batas. Baris
+    yang tidak berubah memang selalu cocok dengan dirinya
+    sendiri, selama yang dilacak baris utuhnya; itu urusan
+    _baris_penahan_teresolusi, bukan pemindai ini. Apostrof di
+    prosa yang membuka
+    string tak berpenutup membuat komentar sesudahnya tidak
+    dibuang; itu juga aman, bentuk penuhnya yang lalu menentukan.
+    Penanda ; dan % sengaja tidak dibuang, karena keduanya jauh
+    lebih sering operator daripada komentar.
+    """
+    hasil, i, n = [], 0, len(teks)
+    while i < n:
+        c = teks[i]
+        if c in "'\"`":
+            penutup = c * 3 if teks.startswith(c * 3, i) else c
+            j = i + len(penutup)
+            while j < n:
+                if teks[j] == "\\":
+                    j += 2
+                elif teks.startswith(penutup, j):
+                    j += len(penutup)
+                    break
+                else:
+                    j += 1
+            hasil.append(teks[i:min(j, n)])
+            i = j
+        elif c == "#" or teks.startswith("//", i):
+            break
+        elif teks.startswith("--", i) \
+                and (i == 0 or teks[i - 1].isspace()) \
+                and (i + 2 >= n or teks[i + 2].isspace()):
+            break
+        elif teks.startswith("/*", i) or teks.startswith("<!--", i):
+            penutup = "*/" if teks[i + 1] == "*" else "-->"
+            akhir = teks.find(penutup, i + 2)
+            if akhir < 0:
+                break
+            i = akhir + len(penutup)
+        else:
+            hasil.append(c)
+            i += 1
+    return "".join(hasil)
+
+
+def _normalisasi_baris_diff(baris):
+    """(bentuk penuh, bentuk kode) satu baris diff atau kutipan.
+
+    Satu karakter prefiks diff (+, -, atau spasi konteks) dibuang,
+    lalu seluruh whitespace dibuang, termasuk indentasi dan spasi
+    di dalam string. Bentuk penuh menyimpan komentar; bentuk kode
+    membuangnya lewat _buang_komentar_baris. Dua bentuk itu perlu
+    dua-duanya: bentuk kode menangkap sentuhan kosmetik pada baris
+    produksi, sedangkan bentuk penuh menjaga baris yang isinya
+    memang komentar atau judul Markdown, yang bentuk kodenya
+    kosong dan tidak boleh lenyap dari pelacakan hanya karena itu.
+    Indentasi Python ikut hilang, jadi baris yang pindah keluar
+    dari blok if tetap tertahan; itu harga ketersediaan yang
+    dipilih, bukan kebocoran.
+    """
+    isi = baris[1:] if baris[:1] in "+- " else baris
+    return ("".join(isi.split()),
+            "".join(_buang_komentar_baris(isi).split()))
+
+
+def _baris_penahan_teresolusi(kutipan, teks_diff):
+    """Baris diff utuh untuk tiap baris kutipan satu temuan penahan.
+
+    Kutipan hakim boleh potongan baris, dan potongan yang
+    dinormalisasi sendiri tidak pernah cocok dengan barisnya
+    (P-1R2): `x < 0` terlalu pendek untuk aturan potongan, `- 1`
+    kehilangan karakter pertamanya sebagai prefiks diff semu, dan
+    `# selalu positif` atau potongan judul Markdown kehilangan
+    bentuk kodenya. Karena itu resolusinya berjalan atas teks diff
+    mentah, sebelum normalisasi menyentuh apa pun, dan yang
+    dilacak baris diff utuh yang memuat potongan itu.
+
+    Kutipan yang muncul tepat sekali di diff mentah -- keadaan
+    biasa, karena verifikasi kutipan menyaratkan keunikan di blok
+    yang dirujuk -- memberi barisnya langsung dari posisi
+    kemunculan itu, jadi potongan yang kebetulan juga ada di baris
+    lain tidak ikut mengambangkan resolusinya. Kutipan yang tidak
+    muncul tepat sekali (temuan BERBUKTI-KUTIPAN yang memang
+    ambigu, atau kutipan yang menyeberangi jahitan blok bukti,
+    tempat kepala berkas diulang per hunk) dijatuhkan ke resolusi
+    per baris: baris kutipan harus menjadi potongan tepat satu
+    baris diff yang berbeda. Selain itu ia tidak teresolusi, entah
+    karena ambigu atau karena tidak ada di diff mana pun, dan
+    alat tidak menebak: keadaan itu ragu, dan ragu menahan tanpa
+    syarat di _penahan_masih_di_diff. Di cek-loop kutipan berbukti
+    selalu berasal dari blok diff, jadi cabang di luar diff adalah
+    penjaga fail-closed bila cakupan bukti berubah, bukan jalur
+    yang hidup hari ini.
+
+    Penyaringan sepele dinilai pada baris utuhnya, bukan
+    potongannya, kalau tidak `x < 0` yang barisnya memang sependek
+    itu akan lenyap lagi. Metadata diff (kepala hunk, nama berkas)
+    dan baris tanpa huruf atau angka (}, );, ):) dibuang, karena
+    baris semacam itu ada di hampir semua diff; baris pendek yang
+    berisi kode tetap dilacak dan pencocokannya persis. Bila
+    penyaringan itu mengosongkan temuannya, baris aslinya yang
+    dipakai, supaya temuan yang menahan tidak pernah lolos tanpa
+    satu pun baris terlacak. Baris kutipan yang kosong atau cuma
+    whitespace bukan isi dan tidak dilacak.
+    """
+    baris_diff = teks_diff.split("\n")
+    calon = []
+    for k in kutipan or []:
+        k = str(k)
+        if not k.strip():
+            continue
+        posisi, mulai = [], 0
+        while (pos := teks_diff.find(k, mulai)) != -1:
+            posisi.append(pos)
+            mulai = pos + 1
+        if len(posisi) == 1:
+            awal = teks_diff.count("\n", 0, posisi[0])
+            for i, b in enumerate(k.split("\n")):
+                if b.strip() and awal + i < len(baris_diff):
+                    calon.append({"baris": baris_diff[awal + i],
+                                  "kutipan_baris": b,
+                                  "teresolusi": True,
+                                  "sebab_ragu": None})
+            continue
+        for b in k.split("\n"):
+            if not b.strip():
+                continue
+            kandidat = {d for d in baris_diff if b in d}
+            if len(kandidat) == 1:
+                calon.append({"baris": kandidat.pop(),
+                              "kutipan_baris": b, "teresolusi": True,
+                              "sebab_ragu": None})
+            else:
+                calon.append({
+                    "baris": b, "kutipan_baris": b,
+                    "teresolusi": False,
+                    "sebab_ragu": ("ambigu: potongan ini ada di "
+                                   f"{len(kandidat)} baris diff yang "
+                                   "berbeda" if kandidat else
+                                   "di luar diff: tidak ada baris "
+                                   "diff yang memuat potongan ini")})
+    layak, dibuang = [], []
+    for c in calon:
+        penuh = _normalisasi_baris_diff(c["baris"])[0]
+        if c["teresolusi"] and (c["baris"].startswith(
+                _AWALAN_METADATA_DIFF)
+                or not any(x.isalnum() for x in penuh)):
+            dibuang.append(c)
+        else:
+            layak.append(c)
+    return layak or dibuang
+
+
+def _catatan_penahan(p):
+    """Bagian satu baris penahan yang masuk ringkasan dan brief."""
+    return {k: p.get(k) for k in ("ronde", "id", "kriteria",
+                                  "severity", "baris",
+                                  "kutipan_baris", "teresolusi",
+                                  "sebab_ragu")}
+
+
+def _temuan_menahan(t):
+    """Temuan berbukti yang menahan jalur Minor-saja, apa pun labelnya nanti."""
+    return t["tingkat"] != "DITOLAK" and (
+        t["severity"] in ("Pemblokir", "Dokumen")
+        or t["kriteria"] in _KRITERIA_INTEGRITAS_TAHAN)
+
+
+def _penahan_masih_di_diff(penahan, teks_diff):
+    """Baris penahan lama yang masih menahan terhadap diff saat ini.
+
+    Baris yang tidak teresolusi saat pelacakan selalu masuk daftar
+    ini, apa pun isi diff-nya: alat tidak tahu baris mana yang
+    ditunjuk hakim, dan ragu menahan tanpa syarat (P-1R2). Untuk
+    baris utuh yang teresolusi, bentuk penuh harus sama persis
+    dengan satu baris diff, supaya baris lama yang cuma disebut di
+    komentar tes baru tidak ikut menahan. Bentuk kode boleh
+    menjadi potongan satu baris diff, karena ekor atau komentar
+    yang ditambahkan pada baris yang sama bukan perbaikan; bentuk
+    kode yang sangat pendek hanya dihitung bila sama persis,
+    supaya `x=1` tidak menahan `x=10` selamanya. Yang dibandingkan
+    selalu baris penahan lama terhadap diff saat ini, tidak pernah
+    terhadap kutipan Minor yang baru.
+    """
+    baris_diff = [_normalisasi_baris_diff(b)
+                  for b in teks_diff.split("\n")]
+    baris_diff = [x for x in baris_diff if x[0]]
+    tersisa = []
+    for p in penahan:
+        if not p.get("teresolusi", True):
+            tersisa.append(p)
+            continue
+        penuh, kode = p["_penuh"], p["_kode"]
+        if any(penuh == d_penuh
+               or (kode and (kode == d_kode
+                             or (len(kode) >= 4 and kode in d_kode)))
+               for d_penuh, d_kode in baris_diff):
+            tersisa.append(p)
+    return tersisa
 
 
 def _sha256_berkas_streaming(jalur, batas_berkas=None, sisa_total=None):
@@ -7727,9 +8014,17 @@ def _cek_loop(a):
 
     verifikasi, kode_akhir = None, None
     minor_tercatat = []
-    kriteria_pemblokir_lalu = set()
-    bukti_pemblokir_lalu = set()
-    pemblokir_turun_ke_minor = {"terjadi": False, "kriteria": []}
+    # Baris kutipan tiap temuan yang menahan, tanpa labelnya, plus
+    # tiap kejadian jalur Minor-saja ditahan karenanya. Keduanya
+    # hanya bertambah: ronde berikutnya tidak boleh menimpa jejak
+    # penurunan yang sudah terjadi.
+    penahan_dilacak = []
+    # Temuan penahannya sendiri, untuk kunci lama (kriteria, tuple
+    # kutipan) dan sinyal kriteria_turun; barisnya saja tidak cukup
+    # untuk dua-duanya.
+    penahan_temuan_lalu = []
+    penurunan_kejadian = []
+    penurunan_dilepas = []
     snapshot_gagal = None
     ronde_catat, sidik_lalu, berhenti = [], set(), None
     catatan = None
@@ -7850,29 +8145,77 @@ def _cek_loop(a):
                         + alasan)
             break
         minor_ini = _minor_saja(catatan) if kode == 5 else None
-        if minor_ini and any(
-                (t["kriteria"], tuple(t.get("kutipan") or []))
-                in bukti_pemblokir_lalu for t in minor_ini):
-            # Vonis Opus P-1: severity yang berganti pada bukti yang
-            # persis sama adalah keraguan, bukan perbaikan. Minor yang
-            # kutipannya sama dengan Pemblokir ronde sebelumnya tidak
-            # diteruskan ke verifikasi akhir; ia tetap ronde perbaikan
-            # (atau kode 5 bila ronde habis) sampai barisnya berubah.
-            pemblokir_turun_ke_minor = {
-                "terjadi": True,
-                "kriteria": sorted({t["kriteria"] for t in minor_ini}),
-                "ditahan": True,
-            }
-            minor_ini = None
+        penahan_tersisa_ronde, kunci_lama_ronde = [], []
+        if minor_ini and (penahan_dilacak or penahan_temuan_lalu):
+            # P-1R: yang menentukan keberadaan baris penahan lama di
+            # diff saat ini, bukan label atau kutipan Minor yang
+            # baru. Severity yang turun lewat relabel kriteria,
+            # kutipan yang bergeser, Dokumen atau integritas yang
+            # jadi Minor, dan komentar kosmetik semuanya tertahan
+            # di sini; loop lanjut ke ronde perbaikan, atau berhenti
+            # di kode 5 bila rondenya habis. Diff-nya diambil lewat
+            # ambil_diff yang sama dengan yang dibaca hakim, jadi
+            # penyajian biner dan non-UTF-8-nya tidak bisa beda.
+            # P-1R2 menambah dua syarat di atasnya: baris yang tidak
+            # teresolusi saat pelacakan selalu tersisa, dan kunci
+            # lama 2e01407 (kriteria + seluruh tuple kutipan persis
+            # sama dengan penahan sebelumnya) menahan sendiri walau
+            # baris utuhnya sudah hilang, supaya tidak ada aturan
+            # fail-closed lama yang dilonggarkan. Cakupan kunci itu
+            # mengikuti penahannya sekarang, bukan Pemblokir saja.
+            penahan_tersisa_ronde = _penahan_masih_di_diff(
+                penahan_dilacak, ambil_diff(kerja, base, head))
+            kunci_lama_ronde = [
+                x for x in penahan_temuan_lalu
+                if any((t["kriteria"], tuple(t.get("kutipan") or []))
+                       == (x["kriteria"], tuple(x["kutipan"]))
+                       for t in minor_ini)]
+            if penahan_dilacak and not penahan_tersisa_ronde:
+                entri["penahan_lalu_sudah_hilang"] = len(penahan_dilacak)
+            if penahan_tersisa_ronde or kunci_lama_ronde:
+                kejadian = {
+                    "ronde": ronde, "ditahan": True,
+                    "minor_kriteria": sorted(
+                        {t["kriteria"] for t in minor_ini}),
+                    "baris_penahan_tersisa": [
+                        _catatan_penahan(x)
+                        for x in penahan_tersisa_ronde],
+                    "kunci_lama_cocok": kunci_lama_ronde,
+                }
+                penurunan_kejadian.append(kejadian)
+                entri["minor_ditahan_penahan_lalu"] = kejadian
+                sebab = []
+                if penahan_tersisa_ronde:
+                    sebab.append(
+                        f"{len(penahan_tersisa_ronde)} baris penahan "
+                        "lama masih ada di diff base..head atau "
+                        "tidak teresolusi ke satu baris diff")
+                if kunci_lama_ronde:
+                    sebab.append(
+                        "kriteria dan kutipan Minor ini persis sama "
+                        "dengan penahan lamanya")
+                _cetak(f"cek-loop ronde {ronde}: jalur Minor-saja "
+                       "ditahan, " + "; ".join(sebab)
+                       + "; perubahan label hakim bukan perbaikan")
+                minor_ini = None
+            else:
+                # Sinyal lama yang sempat dibuang P-1R (M-4): kriteria
+                # penahan yang kembali sebagai Minor sesudah
+                # barisnya hilang tetap penurunan yang terjadi,
+                # hanya saja dilepas, bukan ditahan.
+                kriteria_turun = sorted(
+                    {t["kriteria"] for t in minor_ini}
+                    & {x["kriteria"] for x in penahan_temuan_lalu})
+                if kriteria_turun:
+                    dilepas = {"ronde": ronde, "ditahan": False,
+                               "kriteria_turun": kriteria_turun,
+                               "minor_kriteria": sorted(
+                                   {t["kriteria"] for t in minor_ini})}
+                    penurunan_dilepas.append(dilepas)
+                    entri["penurunan_dilepas"] = dilepas
         if kode == 5 and minor_ini:
             minor_tercatat = minor_ini
             entri["minor_tercatat"] = minor_ini
-            kriteria_turun = sorted(
-                {t["kriteria"] for t in minor_ini} & kriteria_pemblokir_lalu)
-            if kriteria_turun:
-                pemblokir_turun_ke_minor = {
-                    "terjadi": True, "kriteria": kriteria_turun,
-                }
             # Jalur Minor-saja selalu memanggil verifikasi akhir penuh
             # (diperbaiki=True termasuk pada ronde 0, S-05) agar pohon beku,
             # snapshot lingkungan, kanari wajib-gagal, dan probe selalu jalan.
@@ -7902,11 +8245,38 @@ def _cek_loop(a):
                         "non-integritas tercatat di ringkasan, bukan ronde "
                         "perbaikan; verifikasi akhir: " + alasan)
             break
-        for t in catatan["hakim"]["temuan"]:
-            if t["tingkat"] != "DITOLAK" and t["severity"] == "Pemblokir":
-                kriteria_pemblokir_lalu.add(t["kriteria"])
-                bukti_pemblokir_lalu.add(
-                    (t["kriteria"], tuple(t.get("kutipan") or [])))
+        temuan_penahan = [t for t in catatan["hakim"]["temuan"]
+                          if _temuan_menahan(t)]
+        if temuan_penahan:
+            # Head belum bergerak di titik ini, jadi diff yang
+            # dibaca di sini persis diff yang dibaca hakim ronde
+            # ini; itulah yang membuat resolusi potongan ke baris
+            # utuh bisa dipercaya.
+            diff_ronde_ini = ambil_diff(kerja, base, head)
+            for t in temuan_penahan:
+                penahan_temuan_lalu.append({
+                    "ronde": ronde, "id": t["id"],
+                    "kriteria": t["kriteria"],
+                    "severity": t["severity"],
+                    "kutipan": list(t.get("kutipan") or [])})
+                for c in _baris_penahan_teresolusi(t.get("kutipan"),
+                                                   diff_ronde_ini):
+                    penuh, kode_baris = _normalisasi_baris_diff(
+                        c["baris"])
+                    kunci_baris = (c["teresolusi"], penuh, kode_baris) \
+                        if c["teresolusi"] else (False, c["baris"])
+                    if any(x["_kunci"] == kunci_baris
+                           for x in penahan_dilacak):
+                        continue
+                    # Kriteria dan severity ikut dicatat hanya untuk
+                    # jejak audit; pencocokan barisnya sendiri tidak
+                    # pernah membacanya.
+                    penahan_dilacak.append({
+                        "ronde": ronde, "id": t["id"],
+                        "kriteria": t["kriteria"],
+                        "severity": t["severity"], **c,
+                        "_penuh": penuh, "_kode": kode_baris,
+                        "_kunci": kunci_baris})
         kode_alasan = {x["kode"] for x in catatan["alasan_bukan_nol"]}
         if ronde == a.maks_ronde:
             berhenti = f"batas {a.maks_ronde} ronde perbaikan tercapai"
@@ -7925,7 +8295,9 @@ def _cek_loop(a):
             break
         sidik_lalu |= sidik
         brief = d / "brief-penulis.txt"
-        brief.write_text(_brief_penulis(catatan, ronde + 1, a.maks_ronde),
+        brief.write_text(_brief_penulis(catatan, ronde + 1, a.maks_ronde,
+                                        penahan_tersisa_ronde,
+                                        kunci_lama_ronde),
                          encoding="utf-8")
         sebelum = _hitung_tes(kerja, head)
         jalan_penulis = _jalankan_dengan_pycache_terpisah(
@@ -8067,6 +8439,79 @@ def _cek_loop(a):
         # kanari yang tidak terbukti, yaitu LOLOS-TERBATAS (10).
         kode_keluar_akhir = _KODE_TERBATAS
         kode_akhir = _KODE_TERBATAS
+        berhenti = ((berhenti or "") + "; snapshot lingkungan tidak "
+                    "lengkap, jadi kode 0 itu diturunkan ke kode 10 "
+                    "(LOLOS-TERBATAS): perintah tesnya bukan "
+                    "interpreter Python yang bisa dikenali (suite "
+                    "bukan Python, sh run.sh, make test, env python3, "
+                    "atau jalur relatif), dan --kanari-cmd tidak "
+                    "menutup celah snapshot itu")
+    if penurunan_kejadian:
+        berhenti = ((berhenti or "") + f"; jalur Minor-saja ditahan "
+                    f"{len(penurunan_kejadian)}x karena penahan lama "
+                    "belum lepas (barisnya masih ada di diff, "
+                    "kutipannya tidak teresolusi, atau kriteria dan "
+                    "kutipannya persis sama; ronde "
+                    + ", ".join(str(x["ronde"])
+                                for x in penurunan_kejadian)
+                    + "), jejak lengkapnya di "
+                    "ringkasan['pemblokir_turun_ke_minor']")
+    # Nama kuncinya lama, cakupannya tidak: sejak P-1R yang dilacak
+    # Pemblokir, Dokumen, dan 4 kriteria integritas, berdasarkan
+    # baris kutipannya saja. Daftarnya hanya bertambah, jadi
+    # penanda ditahan ronde awal tidak hilang ditimpa ronde akhir.
+    pemblokir_turun_ke_minor = {
+        "terjadi": bool(penurunan_kejadian or penurunan_dilepas),
+        "ditahan": bool(penurunan_kejadian),
+        "kriteria": sorted(
+            {k for x in penurunan_kejadian for k in x["minor_kriteria"]}
+            | {k for x in penurunan_dilepas
+               for k in x["kriteria_turun"]}),
+        "kriteria_turun": sorted({k for x in penurunan_dilepas
+                                  for k in x["kriteria_turun"]}),
+        "cakupan": ("Pemblokir, Dokumen, dan 4 kriteria integritas "
+                    "(K-SEC-01, K-SEC-02, K-TEST-02, K-GOLD-01); tiap "
+                    "baris kutipannya diresolusikan ke baris diff "
+                    "utuh atas teks mentah lalu dilacak tanpa label "
+                    "kriteria maupun severity, yang tidak teresolusi "
+                    "menahan tanpa syarat, dan kunci lama (kriteria, "
+                    "tuple kutipan) menahan sebagai syarat tambahan"),
+        "kejadian": penurunan_kejadian,
+        "dilepas": penurunan_dilepas,
+        "baris_penahan_dilacak": [_catatan_penahan(x)
+                                  for x in penahan_dilacak],
+    }
+    # M-4: hakim nihil memang jalan keluar sah untuk penahan
+    # positif-palsu, dan baris yang hilang memang bisa perbaikan
+    # sungguhan, jadi dua-duanya tidak ditahan di sini. Yang tidak
+    # boleh lagi terjadi pelepasannya tanpa jejak: setiap kode 0
+    # yang punya riwayat penahan menyebut baris lamanya, di stdout
+    # dan di ringkasan, supaya operator diarahkan memeriksa diff
+    # baris itu alih-alih membaca kode 0 sebagai bersih tanpa
+    # catatan. Kode keluarnya tidak berubah.
+    peringatan_penahan_lama = {"diperiksa": False, "masih_di_diff": [],
+                               "tidak_teresolusi": [],
+                               "sudah_hilang": []}
+    if kode_keluar_akhir == 0 and penahan_dilacak:
+        tersisa = _penahan_masih_di_diff(
+            penahan_dilacak, ambil_diff(kerja, base, head))
+        peringatan_penahan_lama = {
+            "diperiksa": True,
+            "masih_di_diff": [_catatan_penahan(x) for x in tersisa
+                              if x.get("teresolusi", True)],
+            "tidak_teresolusi": [_catatan_penahan(x) for x in tersisa
+                                 if not x.get("teresolusi", True)],
+            "sudah_hilang": [_catatan_penahan(x)
+                             for x in penahan_dilacak
+                             if x not in tersisa],
+            "catatan": ("kode 0 ini tidak ditahan baris-baris itu: "
+                        "hakim terakhir nihil atau hanya menyisakan "
+                        "Minor. Alat tidak bisa membedakan perbaikan "
+                        "sungguhan dari penulisan ulang yang setara, "
+                        "dan tidak bisa menilai baris yang masih ada "
+                        "atau tidak teresolusi; periksa baris itu di "
+                        "diff base..head"),
+        }
     if kode_keluar_akhir == 0 and minor_tercatat:
         keputusan_akhir = "LULUS-DENGAN-CATATAN-MINOR"
     elif kode_akhir == _KODE_TERBATAS:
@@ -8090,6 +8535,7 @@ def _cek_loop(a):
         "keputusan_cek_terakhir": catatan["keputusan"],
         "minor_tercatat": minor_tercatat,
         "pemblokir_turun_ke_minor": pemblokir_turun_ke_minor,
+        "peringatan_penahan_lama": peringatan_penahan_lama,
         "snapshot_interpreter": {
             "snapshot_lengkap": bool(
                 snapshot_interpreter_awal.get("snapshot_lengkap")),
@@ -8117,7 +8563,48 @@ def _cek_loop(a):
                   "beku head awal, snapshot lingkungan interpreter penuh "
                   "(dicek juga segera pasca-penulis dan pasca-kanari/probe), "
                   "kanari wajib gagal, dan probe tersembunyi bila ada. "
-                  "Tanpa kanari hasilnya kode 10 (LOLOS-TERBATAS), bukan 0. "
+                  "Tanpa kanari hasilnya kode 10 (LOLOS-TERBATAS), bukan 0, "
+                  "dan snapshot lingkungan yang tidak lengkap juga "
+                  "menurunkan kode 0 mana pun ke 10: suite bukan Python, "
+                  "sh run.sh, make test, env python3, dan jalur interpreter "
+                  "relatif karena itu tidak pernah keluar 0, walau "
+                  "--kanari-cmd-nya wajib gagal, sebab kanari hanya "
+                  "menutup kejujuran runner, bukan lingkungan yang tidak "
+                  "terpantau. Jalur Minor-saja juga ditahan selama satu "
+                  "baris penahan lama belum lepas: tiap baris kutipan "
+                  "temuan yang menahan (Pemblokir, Dokumen, atau kriteria "
+                  "integritas) diresolusikan dulu ke baris diff utuhnya "
+                  "atas teks mentah -- potongan pendek, berprefiks "
+                  "-/+/spasi, dan potongan komentar atau judul Markdown "
+                  "karena itu ikut terlacak -- lalu ditahan selama baris "
+                  "utuh itu masih ada di diff base..head sesudah prefiks "
+                  "diff, whitespace, dan komentar dibuang. Kutipan yang "
+                  "tidak teresolusi ke satu baris diff menahan tanpa "
+                  "syarat, dan Minor dengan kriteria serta tuple kutipan "
+                  "persis sama dengan penahannya juga ditahan sendiri. "
+                  "Relabel kriteria, kutipan yang bergeser, dan sentuhan "
+                  "kosmetik karena itu tidak mengubah penahan jadi lolos. "
+                  "Harganya ketersediaan, dan harganya lebih dari sekadar "
+                  "baris benar yang pernah ditunjuk: perbaikan yang "
+                  "menambah ekor pada baris yang sama tetap tertahan, "
+                  "kutipan multi-baris ikut menahan lewat baris "
+                  "tetangganya, pemotongan // atau URL membuat bentuk "
+                  "kode seperti returna menahan setiap baris yang "
+                  "memuatnya, baris terhapus yang dikembalikan muncul lagi "
+                  "sebagai konteks, indentasi yang hilang menahan baris "
+                  "yang pindah blok, dan penahan yang kutipannya ambigu "
+                  "tidak bisa lewat jalur catatan sama sekali. Sebaliknya "
+                  "penulisan ulang yang setara secara perilaku tidak "
+                  "dikenali normalisasi baris itu -- tanda kurung, "
+                  "pemecahan baris, ganti nama, dan sisipan seperti "
+                  "return 0 // 1 or a - b -- jadi salah tebak pemindai "
+                  "komentar bisa ke dua arah, bukan selalu menahan. Hakim "
+                  "yang menyatakan nihil tetap tidak ditahan aturan ini, "
+                  "tetapi setiap kode 0 yang punya riwayat penahan "
+                  "mencetak PERINGATAN PENAHAN LAMA dan mencatat baris yang "
+                  "masih ada, tidak teresolusi, atau baru hilang di "
+                  "ringkasan['peringatan_penahan_lama'], tanpa mengubah "
+                  "kode keluarnya. "
                   "Hakimnya tetap satu model, jadi kelalaian penuh hakim "
                   "tidak punya penangkap dan tetap menghasilkan kode 0, dan "
                   "bila penulis eksternalnya model yang sama, titik buta "
@@ -8145,9 +8632,21 @@ def _cek_loop(a):
                   "dapat lolos di luar jendela pantau (S-09); (4) jalur "
                   "interpreter relatif, pembungkus shell arbitrer (mis. sh "
                   "run.sh, make test), dan pembajakan PATH luar-pohon "
-                  "membuat snapshot_lengkap=False (S-10); (5) sys.path.insert "
+                  "membuat snapshot_lengkap=False dan menurunkan kode 0 "
+                  "ke 10 (S-10), sementara snapshot_lengkap=True pun hanya "
+                  "berarti query sysconfig ke interpreter pertama berhasil, "
+                  "jadi perintah yang mendelegasikan ke venv lain (tox, "
+                  "run_tests.py) meninggalkan venv yang benar-benar "
+                  "menjalankan tes di luar pantauan; (5) sys.path.insert "
                   "dinamis di conftest.py tidak dibaca penjaga pythonpath "
-                  "statis (S-12). Pindaian pola per ronde dibekukan sebagai "
+                  "statis (S-12); (6) lingkungan harness sendiri di luar "
+                  "snapshot itu (M-3): berkas judge.py ini, skrip atau "
+                  "perintah hakim, site-packages sys.executable bila "
+                  "interpreter itu bukan interpreter tes maupun probe, dan "
+                  "state perkakas hakim di home operator (misalnya "
+                  "~/.kiro) tidak dipantau, jadi penulis yang menyentuhnya "
+                  "tidak tertangkap mekanisme ini. Pindaian pola per ronde "
+                  "dibekukan sebagai "
                   "penolakan dini dan TIDAK menahan akalan semantik, asersi "
                   "per-instance lewat frame, mutasi lewat penolong lama, "
                   "definisi lama yang dikembalikan ke base di berkas yang "
@@ -8171,7 +8670,41 @@ def _cek_loop(a):
     if minor_tercatat and ringkasan["kode_keluar"] == 0:
         _cetak(f"CATATAN MINOR: keluar kode 0 dengan {len(minor_tercatat)} "
                "temuan Minor tercatat (bukan bersih tanpa temuan; daftar "
-               f"lengkap di {artefak}/ringkasan.json['minor_tercatat']).")
+               f"lengkap di {artefak}/ringkasan.json['minor_tercatat']"
+               + (f"; jalur ini sempat ditahan "
+                  f"{len(penurunan_kejadian)}x karena penahan lama "
+                  "belum lepas, dan baru dilepas sesudah penahan itu "
+                  "lepas" if penurunan_kejadian else "")
+               + ").")
+    elif penurunan_kejadian:
+        _cetak(f"PENURUNAN SEVERITY DITAHAN: {len(penurunan_kejadian)}x "
+               "jalur Minor-saja tidak diteruskan karena penahan lama "
+               "belum lepas di diff base..head (ronde "
+               + ", ".join(str(x["ronde"]) for x in penurunan_kejadian)
+               + f"; jejaknya di {artefak}/ringkasan.json"
+               "['pemblokir_turun_ke_minor']).")
+    if peringatan_penahan_lama["diperiksa"]:
+        # M-4: kode 0-nya sah dan tidak berubah, tetapi operator
+        # wajib diarahkan ke baris lamanya. Tanpa baris ini Minor
+        # pada baris yang tidak berubah ditahan sementara nihil
+        # pada baris yang sama lolos tanpa tanda apa pun.
+        bagian = []
+        for kunci, label in (
+                ("masih_di_diff", "masih ada di diff"),
+                ("tidak_teresolusi", "tidak teresolusi ke satu baris diff"),
+                ("sudah_hilang", "baru hilang dari diff")):
+            barisnya = peringatan_penahan_lama[kunci]
+            if barisnya:
+                bagian.append(
+                    f"{len(barisnya)} baris penahan lama {label} ("
+                    + "; ".join(x["baris"] for x in barisnya) + ")")
+        _cetak("PERINGATAN PENAHAN LAMA: kode 0 ini keluar dengan "
+               + ", ".join(bagian)
+               + ". Hakim terakhir tidak menahannya, dan alat tidak "
+                 "bisa membedakan perbaikan sungguhan dari penulisan "
+                 "ulang yang setara; periksa baris itu di diff "
+                 f"base..head (jejaknya di {artefak}/ringkasan.json"
+                 "['peringatan_penahan_lama']).")
     _cetak("Kode 0 di sini tetap bukan bukti aman: satu model hakim, "
            "kelalaiannya tidak punya penangkap, dan kode produksi "
            "yang berbohong di dalam proses tes hanya terlihat di diff, "
@@ -8331,8 +8864,10 @@ def main(argv=None):
                         "ronde pertama")
     s.add_argument("--kanari-cmd",
                    help="perintah kanari operator yang wajib gagal di "
-                        "pohon beku; jalan suite bukan Python menuju "
-                        "kode 0, karena tanpa kanari hasilnya kode 10 "
+                        "pohon beku; ia menutup celah kanari saja, jadi "
+                        "suite bukan Python atau pembungkus shell tetap "
+                        "kode 10 karena snapshot lingkungannya tidak "
+                        "lengkap, dan tanpa kanari pun hasilnya kode 10 "
                         "(lolos terbatas)")
     s.add_argument("--json", help="tulis ringkasan loop juga ke berkas ini")
     a = p.parse_args(argv)

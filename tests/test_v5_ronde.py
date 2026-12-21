@@ -526,9 +526,13 @@ class TestCekLoopV5(test_cek_loop.Loop):
         # Vonis Opus P-1: kutipan yang sama persis dengan Pemblokir
         # sebelumnya adalah keraguan, bukan perbaikan; ditahan kode 5.
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
-        self.assertEqual(s["pemblokir_turun_ke_minor"],
-                         {"terjadi": True, "kriteria": ["K-CODE-01"],
-                          "ditahan": True})
+        turun = s["pemblokir_turun_ke_minor"]
+        self.assertEqual((turun["terjadi"], turun["kriteria"],
+                          turun["ditahan"]),
+                         (True, ["K-CODE-01"], True))
+        self.assertEqual([x["ronde"] for x in turun["kejadian"]], [1])
+        self.assertEqual(turun["baris_penahan_dilacak"][0]["baris"],
+                         "+    return a - b")
 
     def test_cek_standalone_minor_saja_tetap_kode_5(self):
         # Kontrak mode cek standalone tidak berubah.

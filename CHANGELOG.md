@@ -6,6 +6,79 @@ mengikat semuanya: perubahan perilaku di sini tidak pernah menaikkan
 klaim pengukuran. Angka di README milik alat beku yang diukur, dan
 rilis yang lebih baru tidak mewarisinya diam-diam.
 
+## [1.4.1] - 2026-12-22
+
+### Diperbaiki
+
+- P-1R2, kutipan potongan baris di `cek-loop` (vonis Opus atas
+  v5b): pelacakan P-1R masih menormalisasi potongannya sendiri,
+  jadi potongan pendek, berprefiks `-`/`+`/spasi, dan potongan
+  komentar atau judul Markdown dilacak tanpa pernah bisa cocok
+  dan penahannya lepas walau barisnya tidak berubah, bahkan
+  lebih longgar daripada kunci lama 2e01407 untuk kutipan yang
+  persis sama. Sekarang tiap baris kutipan diresolusikan dulu ke
+  baris diff utuhnya atas teks mentah, yang tidak teresolusi
+  menahan tanpa syarat, dan kunci lama (kriteria, tuple kutipan)
+  hidup lagi sebagai syarat tahan tambahan. M-4 yang murah ikut
+  dikerjakan: setiap kode 0 yang punya riwayat penahan, termasuk
+  hakim nihil, mencetak `PERINGATAN PENAHAN LAMA` dan mencatat
+  baris yang masih ada, tidak teresolusi, atau baru hilang di
+  ringkasan tanpa mengubah kode keluarnya, dan sinyal
+  `kriteria_turun` untuk penurunan yang dilepas kembali ada.
+  Harga ketersediaannya ditulis lengkap di README dan `klaim`
+  (ekor baris, baris tetangga kutipan multi-baris, pemotongan
+  `//`, baris terhapus yang kembali sebagai konteks, kutipan
+  ambigu), brief penulis dibalik urutannya jadi bukti di diff
+  dulu, M-3 masuk `batas_penjaga`, dan klaim bahwa salah tebak
+  pemindai komentar selalu menahan dikoreksi: sisipan seperti
+  `return 0 // 1 or a - b` melepas penahan yang perilakunya
+  identik. Tesnya `tests/test_p1r2_potongan.py`; kelima kasus
+  potongan dan ambigu keluar kode 0 di salinan v5b dan kode 5
+  sekarang.
+- P-1R, penurunan severity di `cek-loop` (vonis Opus ulang atas
+  2e01407): kunci lama menuntut kesamaan kriteria dan seluruh tuple
+  kutipan dengan `Pemblokir` sebelumnya, jadi relabel kriteria,
+  kutipan yang bergeser ke baris tetangga, `Dokumen` atau kriteria
+  integritas yang turun ke `Minor`, dan sentuhan kosmetik berupa
+  komentar masih keluar kode 0 walau baris produksinya tidak berubah
+  secara perilaku. Sekarang tiap baris kutipan temuan yang menahan
+  (`Pemblokir`, `Dokumen`, dan 4 kriteria integritas) dilacak tanpa
+  label kriteria maupun severity, dan jalur `Minor`-saja ditahan
+  selama salah satu baris itu, sesudah prefiks diff, whitespace, dan
+  komentar dibuang, masih ada di diff `base..head` saat ini. Kutipan
+  `Minor` yang baru tidak ikut menentukan apa pun. Bentuk penuh
+  baris ikut disimpan supaya baris yang isinya memang komentar atau
+  judul Markdown tidak lenyap, dan pagar di dalam string tidak
+  dibuang sebagai komentar. Kelima masukan vonis dikunci tes hakim
+  terskrip (`tests/test_p1r_penurunan.py`, semuanya keluar 0 di kode
+  lama dan 5 sekarang) bersama dua kontrol sah; penulisan ulang
+  yang setara secara perilaku tetap tidak dikenali dan dicatat
+  sebagai batas, bukan diklaim tertangkap. Jejak penurunannya awet
+  lintas ronde (daftar kejadian yang hanya bertambah, bukan penanda
+  yang ditimpa), disebut di `berhenti_karena`, baris `CATATAN MINOR`
+  atau `PENURUNAN SEVERITY DITAHAN` di stdout, dan brief penulis
+  berikutnya menyebut baris lama mana yang masih menahan.
+- M-1R: snapshot lingkungan yang tidak lengkap sekarang punya tes
+  yang mengunci kode 10 secara terisolasi (kanari operator wajib
+  gagal dan memang terpakai, tumpuk beku hijau, jadi satu-satunya
+  sebabnya snapshot), dan konversinya disebut apa adanya di
+  `berhenti_karena` serta `klaim` ringkasan. Klaim `--kanari-cmd`
+  sebagai jalan suite bukan Python menuju 0 salah dan diperbaiki di
+  README, catatan 1.4.0 di bawah, bantuan CLI, dan alasan verifikasi
+  akhir: kanari hanya menutup kejujuran runner, jadi suite bukan
+  Python, `sh run.sh`, `make test`, `env python3`, dan jalur
+  interpreter relatif tidak pernah keluar 0. Definisi
+  `snapshot_lengkap=True` juga ditulis jujur di README dan
+  `batas_penjaga` — ia hanya berarti query `sysconfig` ke interpreter
+  pertama berhasil, jadi delegasi ke venv lain (`tox`,
+  `run_tests.py`) tidak terpantau.
+- Catatan yang tertinggal dari ronde v5: `_jalankan_satu_sisi`
+  menambah `PYTHONNOUSERSITE=1`, `PYTHONDONTWRITEBYTECODE=1`, dan
+  `PYTHONPYCACHEPREFIX` sementara, dan fungsi itu dipakai mode `cek`
+  mandiri juga, bukan cuma verifikasi akhir `cek-loop`. Dampak
+  praktisnya hampir nol, tetapi tes repo di `cek` sekarang berjalan
+  tanpa user site-packages dan tanpa menulis bytecode ke pohonnya.
+
 ## [1.4.0] - 2026-12-21
 
 ### Ditambahkan
@@ -15,7 +88,9 @@ rilis yang lebih baru tidak mewarisinya diam-diam.
   perintah tes dikembalikan persis ke head awal lalu perintah tes operator
   dijalankan lagi, ditambah kanari wajib gagal berpenanda acak. Tanpa
   kanari terkumpul hasilnya kode 10 (`LOLOS-TERBATAS`), bukan 0;
-  `--kanari-cmd` adalah jalan suite bukan Python menuju 0. `--probe-dir`
+  `--kanari-cmd` menutup celah kanari saja; suite bukan
+  Python tetap berakhir kode 10 karena snapshot lingkungannya tidak
+  lengkap (koreksi klaim, lihat 1.4.1). `--probe-dir`
   menjalankan probe tersembunyi operator di proses terpisah.
 - Snapshot lingkungan interpreter penuh (ronde v5): inventaris seluruh
   direktori `site`, `stdlib`, `venv/bin`/`Scripts`, dan target absolut
