@@ -54,7 +54,9 @@ class Dasar(unittest.TestCase):
         (self.repo / "lingkungan.py").write_text(
             "import os\n"
             "assert set(os.environ) <= {'PATH', 'LANG', 'LC_ALL', "
-            "'TMPDIR', 'HOME'}, sorted(os.environ)\n")
+            "'TMPDIR', 'HOME', 'PYTHONDONTWRITEBYTECODE'}, "
+            "sorted(os.environ)\n"
+            "assert os.environ['PYTHONDONTWRITEBYTECODE'] == '1'\n")
         # Sudah rusak sejak base, dan tidak diimpor siapa pun.
         (self.repo / "rusak.py").write_text("def rusak(:\n    pass\n")
         (self.repo / "periksa.py").write_text("raise SystemExit(1)\n")

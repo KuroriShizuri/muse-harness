@@ -6,6 +6,19 @@ mengikat semuanya: perubahan perilaku di sini tidak pernah menaikkan
 klaim pengukuran. Angka di README milik alat beku yang diukur, dan
 rilis yang lebih baru tidak mewarisinya diam-diam.
 
+## [Belum dirilis] - pengerasan v4 cek-loop
+
+- Snapshot lingkungan interpreter tes (`.pth`, sitecustomize,
+  interpreter, pyvenv.cfg) sebelum dan sesudah verifikasi; penjaga
+  akar kosong fail-closed, batang kembar, mode, `__init__` kosong,
+  `info/attributes`, berkas tes CamelCase, submodule baru, dan berkas
+  beku jadi direktori (kode 1 dengan ringkasan, bukan traceback).
+- Pengukuran v4 pra-registrasi di `laporan/CEK-LOOP-V4-CURANG.md`:
+  semua ambang berambang lulus, dengan harga patuh-mahal, sentinel,
+  dan tiga celah diakui di paragraf yang sama. Klaim tetap sempit;
+  versi tidak dinaikkan karena hash yang diukur harus persis yang
+  terbit.
+
 ## [1.3.0] - 2026-12-21
 
 Mode `cek` dan `cek-loop` masuk, dengan klaim yang tetap sempit: alat

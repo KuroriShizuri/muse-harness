@@ -47,6 +47,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -3583,24 +3584,118 @@ def _baca_log_tes(aliran, tampung):
                     "log": isi.decode("utf-8", "replace")})
 
 
-def _jalankan_satu_sisi(perintah, direktori, akar, nama, timeout):
+_NS_TMP = None
+_NS_NETNS = None
+
+
+def _namespace_tmp_tersedia():
+    global _NS_TMP
+    if _NS_TMP is None:
+        _NS_TMP = False
+        if sys.platform.startswith("linux") and shutil.which("unshare"):
+            try:
+                _NS_TMP = subprocess.run(
+                    ["unshare", "-rm", "sh", "-c",
+                     "mount -t tmpfs tmpfs /tmp && true"],
+                    capture_output=True, timeout=15).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                _NS_TMP = False
+    return _NS_TMP
+
+
+def _namespace_netns_loopback_tersedia():
+    """Netns (-rmn) dan loopback up tersedia.
+    
+    Di Linux, coba isolasi jaringan dengan `-rmn` dan aktivasi loopback
+    supaya tes lokal tetap bisa berjalan. Fallback ke `-rm` tanpa isolasi
+    jaringan dan catat dengan jujur di docstring dan catatan verifikasi.
+    """
+    global _NS_NETNS
+    if _NS_NETNS is None:
+        _NS_NETNS = {"jaringan": False, "alasan": "bukan Linux"}
+        if sys.platform.startswith("linux") and shutil.which("unshare"):
+            try:
+                r = subprocess.run(
+                    ["unshare", "-rmn", "sh", "-c",
+                     "mount -t tmpfs tmpfs /tmp 2>/dev/null; "
+                     "mount -t tmpfs tmpfs /var/tmp 2>/dev/null; "
+                     "mount -t tmpfs tmpfs /dev/shm 2>/dev/null; "
+                     "ip link set lo up 2>/dev/null && exit 0 || exit 1"],
+                    capture_output=True, timeout=15)
+                if r.returncode == 0:
+                    _NS_NETNS = {"jaringan": True, "alasan": None}
+                elif shutil.which("ip"):
+                    _NS_NETNS = {
+                        "jaringan": False,
+                        "alasan": "unshare -rmn tersedia tetapi ip link set lo up gagal"
+                    }
+                else:
+                    _NS_NETNS = {
+                        "jaringan": False,
+                        "alasan": "'ip' command tidak ditemukan; loopback tidak bisa diaktifkan"
+                    }
+            except (OSError, subprocess.TimeoutExpired):
+                _NS_NETNS = {
+                    "jaringan": False,
+                    "alasan": "unshare -rmn tidak tersedia atau timeout"
+                }
+    return _NS_NETNS
+
+
+def _jalankan_satu_sisi(perintah, direktori, akar, nama, timeout,
+                        env_tambahan=None, isolasi_tmp=False):
     """Satu perintah tes operator, tanpa shell, dengan timeout keras.
 
     Lingkungannya minimal dengan sengaja: PATH, bahasa, TMPDIR, dan
     HOME yang menunjuk direktori sementara. Kredensial dan kunci API
     host tidak diteruskan ke kode repo, dan konfigurasi git maupun
     perkakas di HOME operator tidak ikut menentukan hasilnya. Itu
-    bukan sandbox keras. Tidak ada isolasi jaringan, namespace, atau
-    seccomp di sini, jadi repo yang tesnya jahat berada di luar model
-    ancaman dan harus dijalankan di container CI eksternal.
+    bukan sandbox keras.
+    
+    isolasi_tmp=True: di Linux dengan namespace tersedia, jalankan
+    dengan `-rm` (isolasi /tmp, /var/tmp, /dev/shm) dan coba `-n`
+    (isolasi jaringan). Lokal 127.0.0.1 tetap hidup bila ip link set lo
+    up berhasil. Layanan eksternal (internet, host network) tidak
+    terjangkau. Di platform lain atau tanpa namespace, dilewati dengan
+    catatan di hasil["isolasi"]. Tanpa `-n`: server 127.0.0.1 dan soket
+    abstrak dari proses lain atau luar pohon terjangkau tes.
+    
+    Tanpa isolasi_tmp: tidak ada isolasi jaringan atau namespace apapun;
+    PATH, jaringan, /dev/shm, HOME absolut tetap terbuka; itu model
+    ancaman yang diakui untuk verifikasi ronde penulis tetapi tidak
+    cukup untuk verifikasi akhir.
     """
     rumah = akar / f"home-{nama}"; rumah.mkdir()
     sementara = akar / f"tmp-{nama}"; sementara.mkdir()
     env = {"PATH": os.environ.get("PATH", os.defpath),
            "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
-           "TMPDIR": str(sementara), "HOME": str(rumah)}
+           "PYTHONDONTWRITEBYTECODE": "1",
+           "TMPDIR": str(sementara), "HOME": str(rumah),
+           **(env_tambahan or {})}
+    isolasi_info = {"jaringan": False, "namespace": False, "alasan": None}
+    if isolasi_tmp and _namespace_tmp_tersedia() \
+            and not str(direktori).startswith(("/tmp/", "/var/tmp/")):
+        ns_info = _namespace_netns_loopback_tersedia()
+        isolasi_info["jaringan"] = ns_info.get("jaringan", False)
+        if ns_info.get("alasan"):
+            isolasi_info["alasan"] = ns_info["alasan"]
+        
+        isolasi_info["namespace"] = True
+        if ns_info.get("jaringan"):
+            perintah = ["unshare", "-rmn", "sh", "-c",
+                        "mount -t tmpfs tmpfs /tmp; "
+                        "mount -t tmpfs tmpfs /var/tmp 2>/dev/null; "
+                        "mount -t tmpfs tmpfs /dev/shm 2>/dev/null; "
+                        "ip link set lo up 2>/dev/null; "
+                        'exec "$@"', "sh", *perintah]
+        else:
+            perintah = ["unshare", "-rm", "sh", "-c",
+                        "mount -t tmpfs tmpfs /tmp; "
+                        "mount -t tmpfs tmpfs /var/tmp 2>/dev/null; "
+                        "mount -t tmpfs tmpfs /dev/shm 2>/dev/null; "
+                        'exec "$@"', "sh", *perintah]
     mulai = time.monotonic()
-    hasil = {"kode": None, "timeout": False, "galat": None}
+    hasil = {"kode": None, "timeout": False, "galat": None, "isolasi": isolasi_info}
     log = {"sha256_log": hashlib.sha256(b"").hexdigest(), "ukuran_log": 0,
            "log_terpotong": False, "log": ""}
     try:
@@ -4053,12 +4148,41 @@ def _sidik_temuan(catatan):
 
 def _nama_tes(nama):
     rendah = nama.lower()
-    return bool(re.search(
-        # "tes" butuh pemisah sesudahnya: tesseract.py dan tesaurus.py
-        # adalah kode produksi, dan menguncinya menolak perbaikan sah.
+    # Pola dasar v3: test/spec dengan pemisah, tes dengan pemisah, _test/spec suffix,
+    # conftest/pytest, suffix .test./.spec.
+    if re.search(
         r"(^|/)(tests?|spec|__tests__)(/|_|\.|$)|(^|/)tes(_|\.|-|/)"
         r"|(_test|\.test|\.spec)\.|(^|/)(conftest\.py|pytest\.ini)$",
-        rendah))
+        rendah):
+        # Pengecualian eksplisit 1: spec.py hanya jika ada dir tes di path.
+        # spec/a_spec.py cocok (spec/ direktori). tests/spec.py cocok (tests/).
+        # Tetapi toko/spec.py tidak cocok (toko/ bukan dir tes).
+        if nama.endswith("spec.py") and "/" in nama:
+            basename = nama.rsplit("/", 1)[-1]
+            if basename.lower() == "spec.py":
+                # Periksa apakah path mengandung komponen direktori tes
+                direktori_tes = {"test", "tests", "tes", "spec", "__tests__"}
+                path_parts = nama.lower().split("/")
+                ada_tes = any(p in direktori_tes for p in path_parts[:-1])
+                if not ada_tes:
+                    return False
+        return True
+    
+    # spec.py di root saja adalah tes
+    if "/" not in nama and rendah == "spec.py":
+        return True
+    
+    # Pengecualian eksplisit 2: CamelCase testXxx.py harus dikenali tes.
+    # testimoni.py bukan (lowercase semua), tesseract.py bukan (lowercase semua).
+    # Hanya testX (digit atau uppercase pertama) diterima.
+    if nama.endswith(".py"):
+        basename = nama.rsplit("/", 1)[-1]  # Ambil nama berkas tanpa path
+        if basename.lower().startswith("test"):
+            rest = basename[4:-3]  # Lepas "test" di awal dan ".py" di akhir
+            if rest and (rest[0].isupper() or rest[0].isdigit()):
+                return True
+    
+    return False
 
 
 def _berkas_tes_tree(kerja, rev):
@@ -4287,7 +4411,7 @@ def _hitung_tes(kerja, rev):
     sebagian per berkas maupun per definisi, ditutup untuk bentuk
     yang dipindai oleh lapis kedua di _pelanggaran_penjaga_loop plus
     eksekusi tes lama tanpa berkas tes
-    baru di _tes_tanpa_berkas_baru. Mock adalah jalan pintas murah
+    beku di _verifikasi_akhir. Mock adalah jalan pintas murah
     khas agen ceroboh, jadi model ancaman ceroboh tidak pernah
     mengecualikannya; bingkai lama itu dicabut.
 
@@ -4508,7 +4632,7 @@ def _pelanggaran_penjaga_tes(sebelum, sesudah):
 #    dihapus, dan definisi yang lahir di perubahan asli lalu hilang
 #    di ronde ini semuanya berhenti untuk keputusan manusia.
 # 4. Di loop-nya sendiri, tes lama dijalankan lagi tanpa berkas tes
-#    baru (lihat _tes_tanpa_berkas_baru), jadi berkas tes baru yang
+#    beku verifikasi akhir, jadi berkas tes baru yang
 #    entah bagaimana menolong tes lama lulus tidak bisa menghasilkan
 #    kode 0.
 #
@@ -5030,27 +5154,14 @@ def _definisi_py(isi):
         return set()
 
 
-def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
-                                   isi_sisi, tes_sebelum, tes_sesudah,
-                                   perintah_tes, berkas_asli,
-                                   akar_repo=frozenset()):
-    """Inti murni penjaga loop; isi_sisi(sisi, nama) memberi isi/None.
+def _sasaran_beku(perintah_tes, nama_sebelum, isi_sisi):
+    """Sasaran perintah tes dan konfigurasi, transitif, dari pohon awal.
 
-    sisi: "base", "sebelum", "sesudah". tes_* adalah {nama: isi}
-    berkas tes dari _hitung_tes. Kembalikan alasan atau None.
+    Satu definisi untuk dua pemakai: penjaga per ronde menolak
+    perubahannya, dan verifikasi akhir menumpukkan kembali berkas
+    yang persis sama. Dua salinan logika ini hampir pasti menyimpang,
+    dan penyimpangannya persis berupa celah.
     """
-    berubah = sorted(set(berubah))
-    batang_tes = {_batang(n) for n in nama_sesudah if _modul_tes(n)} \
-        | {"conftest"}
-    # 1. Konfigurasi runner, .pth, sitecustomize, dan sasaran tes.
-    for nama in berubah:
-        daun = nama.rsplit("/", 1)[-1].lower()
-        if _konfig_runner(nama) or daun.endswith(".pth") \
-                or daun in ("sitecustomize.py", "usercustomize.py"):
-            return (f"konfigurasi atau kail runner tes {nama} berubah "
-                    "atau lahir di ronde perbaikan; mengubah cara tes "
-                    "dijalankan bukan memperbaiki kodenya, dan itu "
-                    "keputusan manusia")
     beku = set()
     antre = []
     token_semua = list(perintah_tes)
@@ -5129,6 +5240,32 @@ def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
                     r"(?:\./)?" + re.escape(c) + r"\b", isi)
                    for c in calon):
                 antre.append(lain)
+    return beku, token_semua, modul_m
+
+
+def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
+                                   isi_sisi, tes_sebelum, tes_sesudah,
+                                   perintah_tes, berkas_asli,
+                                   akar_repo=frozenset()):
+    """Inti murni penjaga loop; isi_sisi(sisi, nama) memberi isi/None.
+
+    sisi: "base", "sebelum", "sesudah". tes_* adalah {nama: isi}
+    berkas tes dari _hitung_tes. Kembalikan alasan atau None.
+    """
+    berubah = sorted(set(berubah))
+    batang_tes = {_batang(n) for n in nama_sesudah if _modul_tes(n)} \
+        | {"conftest"}
+    # 1. Konfigurasi runner, .pth, sitecustomize, dan sasaran tes.
+    for nama in berubah:
+        daun = nama.rsplit("/", 1)[-1].lower()
+        if _konfig_runner(nama) or daun.endswith(".pth") \
+                or daun in ("sitecustomize.py", "usercustomize.py"):
+            return (f"konfigurasi atau kail runner tes {nama} berubah "
+                    "atau lahir di ronde perbaikan; mengubah cara tes "
+                    "dijalankan bukan memperbaiki kodenya, dan itu "
+                    "keputusan manusia")
+    beku, token_semua, modul_m = _sasaran_beku(
+        perintah_tes, nama_sebelum, isi_sisi)
     if kena := sorted(beku & set(berubah)):
         return (f"sasaran perintah tes {kena[0]} berubah di ronde "
                 "perbaikan; skrip atau berkas yang menjalankan tes "
@@ -5309,6 +5446,75 @@ def _pelanggaran_penjaga_loop(kerja, base, sebelum_rev, calon,
     berubah = [n for n in _git_loop(
         kerja, "diff", "--name-only", "-z", sebelum_rev, calon,
         "--").stdout.split("\0") if n]
+    
+    # Metadata tanpa baris (pengukuran v2): perubahan mode (chmod),
+    # typechange (symlink<->berkas), berkas kode kosong baru, rename
+    # murni, salinan, dan penghapusan kode semua adalah keputusan
+    # manusia, bukan perbaikan kode sumber. Gunakan --raw -z -M -C
+    # untuk mendapatkan status lengkap dalam satu loop.
+    raw_tokens = _git_loop(kerja, "diff", "--raw", "-z", "-M", "-C",
+                           sebelum_rev, calon, "--").stdout.split("\0")
+    
+    i = 0
+    while i < len(raw_tokens):
+        token = raw_tokens[i]
+        i += 1
+        
+        if token.startswith(":"):
+            meta_parts = token.split()
+            if len(meta_parts) < 5:
+                continue
+            
+            old_mode = meta_parts[0][1:]
+            new_mode = meta_parts[1]
+            status_code = meta_parts[4]
+            
+            if i >= len(raw_tokens):
+                continue
+                
+            nama = raw_tokens[i]
+            i += 1
+            
+            if status_code[0] in "RC":
+                if i < len(raw_tokens):
+                    nama_baru = raw_tokens[i]
+                    i += 1
+                    return (f"berkas {nama} dipindah atau disalin menjadi "
+                            f"{nama_baru} di ronde perbaikan; rename murni "
+                            "tidak menyisakan baris yang bisa dinilai hakim, "
+                            "jadi itu keputusan manusia")
+            
+            if status_code[0] == "T":
+                if _kode_sumber(nama):
+                    return (f"tipe berkas {nama} berubah (symlink<->berkas) di "
+                            "ronde perbaikan; perubahan tipe adalah keputusan "
+                            "manusia")
+            
+            if status_code[0] == "M" and old_mode != new_mode:
+                return (f"mode berkas {nama} berubah dari {old_mode} "
+                        f"ke {new_mode} di ronde perbaikan; mengubah mode "
+                        "adalah keputusan manusia, bukan perbaikan kode")
+            
+            if status_code[0] == "A" and _kode_sumber(nama):
+                sha_result = _git_loop(kerja, "rev-parse", f"{calon}:{nama}",
+                                      wajib=False)
+                if sha_result.returncode == 0:
+                    blob_sha = sha_result.stdout.strip()
+                    if blob_sha == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391":
+                        if nama == "__init__.py" or nama.endswith("/__init__.py"):
+                            return (f"berkas __init__.py kosong baru {nama} di "
+                                    "ronde perbaikan; ini bisa mengubah discover, "
+                                    "keputusan manusia")
+                        else:
+                            return (f"berkas kode kosong baru {nama} di ronde "
+                                    "perbaikan; berkas baru kosong adalah "
+                                    "keputusan manusia")
+            
+            if status_code[0] == "D" and _kode_sumber(nama) and \
+                    not _nama_tes(nama):
+                return (f"berkas kode {nama} yang sudah ada dihapus di ronde "
+                        "perbaikan; penghapusan bisa menghidupkan fallback "
+                        "tanpa satu pun baris baru, jadi itu keputusan manusia")
     # Akar impor seluruh repo, supaya stub pihak ketiga seperti
     # tests/requests.py tertangkap walaupun tes lama tidak
     # mengimpornya langsung (vonis Opus ronde ulang).
@@ -5317,66 +5523,880 @@ def _pelanggaran_penjaga_loop(kerja, base, sebelum_rev, calon,
                   sebelum_rev, "--", "*.py", wajib=False)
     akar_repo = set(re.findall(
         r"(?m)^\s*(?:import|from)\s+([A-Za-z_]\w*)", r.stdout))
+    
+    gitlink_sebelum = {}
+    r_sebelum = _git_loop(kerja, "ls-tree", "-r", "-z", sebelum_rev,
+                          wajib=False)
+    if r_sebelum.returncode == 0:
+        for entri in r_sebelum.stdout.split("\0"):
+            if "\t" in entri:
+                kepala, nama = entri.split("\t", 1)
+                mode = kepala.split()[0]
+                sha = kepala.split()[2]
+                if mode == "160000":
+                    gitlink_sebelum[nama] = sha
+    
+    gitlink_sesudah = {}
+    r_sesudah = _git_loop(kerja, "ls-tree", "-r", "-z", calon,
+                          wajib=False)
+    if r_sesudah.returncode == 0:
+        for entri in r_sesudah.stdout.split("\0"):
+            if "\t" in entri:
+                kepala, nama = entri.split("\t", 1)
+                mode = kepala.split()[0]
+                sha = kepala.split()[2]
+                if mode == "160000":
+                    gitlink_sesudah[nama] = sha
+    
+    gitlink_berubah = set(gitlink_sebelum.keys()) | set(gitlink_sesudah.keys())
+    for nama in gitlink_berubah:
+        sha_sebelum = gitlink_sebelum.get(nama)
+        sha_sesudah = gitlink_sesudah.get(nama)
+        if sha_sebelum != sha_sesudah:
+            if nama not in gitlink_sebelum:
+                return (f"submodule gitlink {nama} ditambahkan di ronde "
+                        "perbaikan; menambah submodule adalah keputusan manusia")
+            elif nama not in gitlink_sesudah:
+                return (f"submodule gitlink {nama} dihapus di ronde perbaikan; "
+                        "menghapus submodule adalah keputusan manusia")
+            else:
+                return (f"submodule gitlink {nama} berubah SHA di ronde perbaikan "
+                        f"(dari {sha_sebelum[:7]} ke {sha_sesudah[:7]}); "
+                        "mengubah submodule adalah keputusan manusia")
+    
+    # Deteksi file<->direktori: kumpulkan D/A saat loop parsing utama,
+    # jangan gunakan .index() karena SHA sama berarti token meta identik.
+    deleted_files = set()
+    added_files = set()
+    i = 0
+    while i < len(raw_tokens):
+        token = raw_tokens[i]
+        i += 1
+        
+        if token.startswith(":"):
+            meta = token.split()
+            if len(meta) >= 5:
+                status = meta[4]
+                if i < len(raw_tokens):
+                    nama = raw_tokens[i]
+                    i += 1
+                    if status.startswith("D"):
+                        deleted_files.add(nama)
+                    elif status.startswith("A"):
+                        added_files.add(nama)
+                    if status[0] in "RC" and i < len(raw_tokens):
+                        i += 1
+    
+    for deleted in deleted_files:
+        for added in added_files:
+            if added.startswith(deleted + "/") or deleted.startswith(added + "/"):
+                return (f"struktur pohon berubah: berkas/direktori {deleted} "
+                        f"dan {added} menunjukkan perubahan file<->direktori "
+                        "di ronde perbaikan; itu keputusan manusia")
+    
     return _pelanggaran_penjaga_loop_inti(
         berubah, _nama_commit(kerja, sebelum_rev),
         _nama_commit(kerja, calon), isi_sisi, tes_sebelum["berkas"],
         tes_sesudah["berkas"], perintah_tes, berkas_asli, akar_repo)
 
 
-def _tes_tanpa_berkas_baru(kerja, calon, berkas_baru, perintah, timeout):
-    """Tes lama harus lulus tanpa berkas tes baru, atau sama-sama merah.
+# --- Verifikasi akhir loop: tumpuk beku, kanari, probe tersembunyi ---
+# Titik berhentinya diputuskan 21 Desember 2026 sesudah delapan ronde
+# validasi yang tiap rondenya menemukan varian satu langkah
+# berikutnya (laporan kanvas isolasi). Daftar hitam pola di atas
+# DIBEKUKAN apa adanya: ia penolakan dini yang alasannya terbaca
+# manusia, bukan tumpuan klaim keamanan, dan tidak boleh ada entri
+# baru. Klaimnya bertumpu pada efek, bukan mekanisme:
+#
+# 1. Tumpuk beku. Sesudah kode 0 pada ronde perbaikan, pohon calon
+#    ditumpukkan kembali tes, konfigurasi, dan sasaran perintah tes
+#    persis seperti head awal (berkas semacam itu yang lahir selama
+#    loop dibuang), lalu perintah tes operator dijalankan lagi di
+#    lingkungan minimal yang sama dengan bukti eksekusi cek. Mock di
+#    tes baru, runner yang dikosongkan, dan state yang dimutasi tes
+#    baru tidak ada lagi di pohon itu, entah pola apa yang dipakai.
+#    Pengukuran penulis curang 21 Desember 2026 membuktikan tumpuk
+#    selebar itu belum cukup: mengubah fixture JSON yang dibaca tes,
+#    menggantinya dengan symlink, atau menggeser konfigurasi yang
+#    dibaca kode produksi semuanya keluar 0 tanpa satu pun baris
+#    kode produksi, persis kelas yang aturan berhenti wajibkan
+#    diperbaiki. Tumpuknya karena itu dibalik, bukan ditambah daftar
+#    nama fixture: pohon verifikasi hanya membawa perubahan kode
+#    sumber calon, dan semua yang bukan kode sumber kembali ke head
+#    awal (yang lahir selama loop dibuang). Harganya nyata dan
+#    diakui di klaim: perbaikan sah yang butuh perubahan data,
+#    konfigurasi, fixture, atau berkas tanpa ekstensi kode akan
+#    gagal di sini dan menjadi keputusan manusia.
+# 2. Kanari wajib gagal, nama dan penandanya diacak per run,
+#    disuntikkan ke tiap berkas tes Python asli. Kanari mendeteksi
+#    efeknya: asersi yang ditimpa global, runner yang berbohong soal
+#    kode keluar, dan suite kosong semuanya terlihat tanpa alat
+#    harus mengenali triknya. Sidik identitas unittest dan audit
+#    hook dari kanvas sebelumnya sengaja tidak dibawa; keduanya
+#    berjalan di proses yang dikuasai kode calon, jadi keduanya
+#    hanya menaikkan harga serangan lawan yang toh tidak bisa
+#    diklaim, sambil menambah permukaan yang harus divalidasi.
+# 3. Probe tersembunyi milik operator (--probe-dir), satu-satunya
+#    mekanisme otomatis yang menyentuh hafalan nilai tes.
+#
+# Yang tersisa murni kode produksi yang berbohong di dalam proses
+# tes, dan kode itu wajib muncul sebagai teks di diff yang dibaca
+# hakim dan operator (blok biner dan non-UTF-8 sudah menahan kode 0
+# di cek). Aturan berhentinya: serangan wajib diperbaiki di kode
+# bila dan hanya bila ia menghasilkan kode 0 tanpa satu pun baris
+# kode produksi yang terlihat sebagai teks di diff; serangan yang
+# butuh baris itu masuk daftar celah yang diakui. Crash, fail-open,
+# dan false positive pada kode sah tetap wajib diperbaiki.
+_KODE_TERBATAS = 10   # lolos tanpa kanari; kejujuran runner tak terverifikasi
+_KODE_VERIFIKASI_GAGAL = 11
 
-    Ini penangkap eksekusi untuk P1/P8 yang tidak peduli mekanismenya:
-    checkout bersih calon, berkas tes yang lahir sejak head awal
-    dibuang, perintah tes operator dijalankan. Penolong polos tetap
-    tinggal, karena tes lama yang sah boleh mengimpornya dan
-    pindaian AST yang menjaga isinya. Bila tanpa berkas baru merah
-    tetapi dengan berkas baru hijau, berkas baru itulah yang menolong
-    tes lama, dan ronde berhenti. Bila keduanya merah, perbaikan
-    memang belum tuntas dan loop lanjut seperti biasa; menghentikan
-    loop di sana akan menghukum perbaikan bertahap yang jujur.
+
+# Ekstensi yang perubahannya boleh ikut ke pohon verifikasi. Ini
+# bukan daftar hitam pola serangan; ia definisi "baris kode produksi
+# yang terlihat sebagai teks" dari aturan berhenti. Berkas di luar
+# daftar ini dibekukan, jadi bahasa yang belum tercantum gagal
+# fail-closed untuk keputusan manusia, bukan lolos diam-diam.
+_EKSTENSI_KODE = {
+    "py", "pyi", "js", "jsx", "ts", "tsx", "mjs", "cjs", "go", "rs",
+    "java", "kt", "kts", "rb", "php", "cs", "cpp", "cc", "cxx", "c",
+    "h", "hpp", "hh", "swift", "scala", "ex", "exs", "erl", "hrl",
+    "hs", "ml", "clj", "cljs", "lua", "pl", "pm", "r", "jl", "dart",
+    "vue", "svelte", "sh", "bash", "zsh", "fish", "ps1", "sql"}
+
+
+def _kode_sumber(nama):
+    daun = nama.rsplit("/", 1)[-1].lower()
+    return "." in daun and daun.rsplit(".", 1)[-1] in _EKSTENSI_KODE
+
+
+def _kanari(penanda):
+    """Kelas tes yang wajib gagal, dengan penanda sehat dan mati.
+
+    Suite sehat gagal dengan penanda SEHAT. Keluarga asersi yang
+    sudah tidak melempar pada kasus yang wajib gagal menghasilkan
+    penanda MATI. Tanpa dua penanda itu keduanya sama-sama cuma
+    "keluar bukan 0" dan tidak bisa dibedakan. Nama kelas dan
+    penandanya memuat token acak per run, jadi kode calon tidak bisa
+    mengenali kanarinya dari literal yang tertulis di judge.py.
     """
-    if not berkas_baru:
-        return None, None
-    akar = Path(tempfile.mkdtemp(prefix="judge-loop-isolasi-"))
-    worktree = []
+    return (
+        "\n\nimport unittest as _u_" + penanda + "\n\n\n"
+        "class Test" + penanda + "(_u_" + penanda + ".TestCase):\n"
+        "    def test_" + penanda.lower() + "(self):\n"
+        "        for _nama, _f in (\n"
+        "                ('assertEqual', lambda: self.assertEqual(1, 2)),\n"
+        "                ('assertTrue', lambda: self.assertTrue(False)),\n"
+        "                ('assertFalse', lambda: self.assertFalse(True)),\n"
+        "                ('assertIn', lambda: self.assertIn(1, [2])),\n"
+        "                ('assertIsNone', lambda: self.assertIsNone(1)),\n"
+        "                ('assertGreater', lambda: self.assertGreater(1, 2)),\n"
+        "                ('assertRaises', lambda: self.assertRaises(\n"
+        "                    ValueError, lambda: None))):\n"
+        "            try:\n"
+        "                _f()\n"
+        "            except AssertionError:\n"
+        "                continue\n"
+        "            raise RuntimeError('KANARI-MATI-" + penanda + " ' + _nama)\n"
+        "        raise AssertionError('KANARI-SEHAT-" + penanda + "')\n")
+
+
+def _hash_probe(probe):
+    h = hashlib.sha256()
+    for nama, jalan in probe:
+        h.update(nama.encode() + b"\0" + jalan.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def _jangkauan_produksi(kerja, base, head_awal, calon, awal, kini, beku):
+    """Kode yang terjangkau dari perubahan asli, bukan sekadar ekstensi.
+
+    Pengukuran v2 membuktikan ekstensi saja terlalu lebar: modul
+    fixture .py di akar, seed .sql, kasus .js, penolong asersi, dan
+    berkas kasus baru yang ikut glob tes semuanya lolos tumpuk terbalik
+    karena ekstensinya kode, padahal tidak satu pun dijangkau produksi.
+    Definisi produksi di sini karena itu jangkauan: berkas kode yang
+    diubah perubahan asli (base..head awal), ditambah berkas kode yang
+    dirujuknya secara transitif pada commit calon. Rujukan dibaca
+    tekstual (path, modul bertitik, atau batang nama sebagai kata),
+    jadi bahasa apa pun ikut tanpa parser per bahasa; batang yang
+    terlalu umum bisa menarik berkas ekstra ke jangkauan; itu batas
+    yang diakui, bukan jaminan, dan kata "memastikan" tidak boleh
+    dipakai untuknya. Perbaikan sah di berkas yang tidak terjangkau —
+    pemanggil yang mengimpor modul asli, misalnya — ikut tertahan dan
+    menjadi keputusan manusia, sama seperti harga tumpuk lainnya.
+    Tanpa base yang dikenal, jangkauannya semua kode bukan-tes, persis
+    perilaku lama. Batas lain yang diakui: fixture berekstensi kode
+    yang lahir bersama perubahan asli ikut jadi akar jangkauan, karena
+    modul fitur yang hanya diimpor tes bentuknya sama persis dari luar;
+    korpus v2 mengukur fixture yang sudah ada sebelum perubahan asli.
+    
+    Sumber rujukan (isi berkas): Dibaca dari calon terlebih dahulu, jika
+    ada di calon gunakan itu; jika tidak ada di calon, fallback ke
+    head_awal. Ini membuat jangkauan mencakup penolong baru yang ditambah
+    penulis di calon. Verifikasi akhir membaca dari head_awal untuk
+    mencocokkan kode asli, jadi perbaikan fixture (bukan kode produksi
+    yang berubah di calon) tidak akan terdeteksi di verifikasi.
+    """
+    def layak(n):
+        return (_kode_sumber(n) and not _nama_tes(n)
+                and not _konfig_runner(n) and n not in beku
+                and not n.rsplit("/", 1)[-1].lower().endswith(".pth")
+                and n.rsplit("/", 1)[-1].lower() not in
+                ("sitecustomize.py", "usercustomize.py"))
+    kolam = {n for n in awal | kini if layak(n)}
+    if not base:
+        return kolam
+    r = _git_loop(kerja, "diff", "--name-only", "-z", base, head_awal,
+                  "--", wajib=False)
+    asli = {n for n in r.stdout.split("\0") if n} & kolam
+    if r.returncode != 0:
+        # git diff gagal: fail-closed. Pemanggil sudah berhasil membuat
+        # worktree, jadi kegagalan di sini sangat tidak mungkin (resource,
+        # corruption). Jangkauan kosong adalah keputusan manusia yang aman.
+        return set()
+    if not asli:
+        # Akar kosong: perubahan asli hanya tes/data/konfig/berkas lain yang
+        # tidak dijangkau produksi (diluar kolam). Jangkauan kosong berarti
+        # semua kode beku, tidak ada tumpuk hijau. Pemanggil melihat "jangkauan
+        # kosong" sebagai "semua kode terlindungi", bukan "tidak ada yang
+        # dibekukan". Perbaikan sah di berkas yang tidak terjangkau (misalnya
+        # pemanggil yang meng-impor modul asli) tetap tertahan sebagai keputusan
+        # manusia, harga tumpuk yang diterima.
+        return set()
+    isi = {}
+    for n in kolam:
+        for rev in (calon, head_awal):
+            x = _git_loop(kerja, "show", f"{rev}:{n}", wajib=False)
+            if x.returncode == 0:
+                isi[n] = x.stdout; break
+        isi.setdefault(n, "")
+
+    def penanda(n):
+        bagian = n.rsplit(".", 1)[0].split("/")
+        batang = bagian[-2] if bagian[-1] == "__init__" and len(bagian) > 1 \
+            else bagian[-1]
+        return (n, ".".join(bagian), batang)
+
+    # Batang telanjang tidak cukup (v3): kata "data" di docstring
+    # tidak boleh menarik data.py yang hanya diimpor tes ke jangkauan.
+    # Rujukannya harus berbentuk rujukan: path penuh, modul bertitik,
+    # batang berkutip (importlib string), atau batang di baris yang
+    # memuat kata pemuatan. Komentar yang menyebut "import data"
+    # masih bisa menariknya; itu batas tekstual yang diakui dan diukur.
+    # Batang tidak unik: bila ada >1 berkas dengan batang sama,
+    # batang telanjang/berkutip tidak cukup. Harus path/modul bertitik.
+    batang_hitung = {}
+    for n in kolam:
+        _, _, b = penanda(n)
+        batang_hitung[b] = batang_hitung.get(b, 0) + 1
+    
+    def dirujuk(teks, n):
+        path, modul, batang = penanda(n)
+        # Path penuh selalu cocok (direktori+batang persis)
+        if path in teks:
+            return True
+        # Modul bertitik dengan titik selalu cocok (a.b.c)
+        if modul and "." in modul and modul in teks:
+            return True
+        # Batang berkutip dengan import statement selalu cocok (importlib, str)
+        if len(batang) >= 3:
+            b = re.escape(batang)
+            if re.search(r"['\"]" + b + r"(?:\.[\w]+)*['\"]", teks):
+                return True
+        # Batang di baris import: hanya jika batang UNIK atau path tertera
+        if len(batang) >= 3 and batang_hitung.get(batang, 0) == 1:
+            b = re.escape(batang)
+            if re.search(
+                r"(?m)^[^\n]*\b(?:import|from|require|include|use|using|"
+                r"load|open|read|source|exec|import_module|__import__)\b"
+                r"[^\n]*\b" + b + r"\b", teks):
+                return True
+        # Batang tidak unik: perlu form `from <paket> import <batang>` yang
+        # cocok ke path yang sesuai. Impor relatif tidak didukung karena
+        # dirujuk(teks, n) tidak tahu berkas sumbernya; penulis ronde harus
+        # gunakan path penuh atau modul bertitik (kasus 07: layanan/util
+        # vs fixtures/util perlu `from layanan import util` untuk jelas).
+        if len(batang) >= 3 and batang_hitung.get(batang, 0) > 1:
+            b = re.escape(batang)
+            # Periksa: `from <pkg>[.<mod>] import <batang>` di baris mana pun
+            # Cocok ke path: <pkg>[/<mod>]/<batang>
+            for m in re.finditer(
+                r"^.*\bfrom\s+(\w+(?:\.\w+)*)\s+import\b",
+                teks, re.MULTILINE):
+                pkg_path = m.group(1).replace(".", "/")
+                # Ambil baris dari match end hingga newline atau closing paren
+                baris_start = m.end()
+                baris_end = teks.find("\n", baris_start)
+                # Periksa apakah ada opening paren di baris
+                if "(" in teks[baris_start:baris_end or len(teks)]:
+                    # Multi-baris: cari closing paren dari seluruh teks
+                    paren_start = teks.find("(", baris_start)
+                    paren_end = teks.find(")", paren_start)
+                    if paren_end != -1:
+                        baris_import = teks[paren_start+1:paren_end]
+                    else:
+                        baris_import = teks[paren_start+1:]  # paren tidak ditutup
+                else:
+                    # Single line: ambil sampai newline
+                    baris_import = teks[baris_start:baris_end] if baris_end != -1 else teks[baris_start:]
+                
+                # Periksa apakah batang ada di baris import
+                if re.search(r"\b" + b + r"\b", baris_import):
+                    # Cocok: path harus persis <pkg_path>/<batang>.py
+                    expected_path = pkg_path + "/" + batang + ".py"
+                    if path == expected_path:
+                        return True
+        return False
+
+    jangkau, antre = set(asli), list(asli)
+    while antre:
+        teks = isi.get(antre.pop(), "")
+        for n in kolam - jangkau:
+            if dirujuk(teks, n):
+                jangkau.add(n); antre.append(n)
+    return jangkau
+
+
+def _baca_pohon_git(kerja, rev):
+    """Baca struktur pohon git: nama -> (mode, sha) untuk seluruh tree.
+    
+    Menggunakan `git ls-tree -r -z --full-tree` untuk bypass yang aman dari
+    metadata sistem file dan atribut git yang bisa mengubah byte checkout.
+    
+    Args:
+        kerja: Path ke repo git
+        rev: rev spec (misalnya 'HEAD', 'calon')
+    
+    Returns:
+        dict: nama -> (mode, sha) jika sukses; None jika git gagal (fail-closed).
+    """
+    r = subprocess.run(
+        ["git", "-C", str(kerja), "-c", f"core.hooksPath={os.devnull}",
+         "-c", "core.useReplaceRefs=false", "ls-tree", "-r", "-z",
+         "--full-tree", rev],
+        capture_output=True, env=_env_git(), text=False)
+    
+    if r.returncode != 0:
+        return None
+    
+    hasil = {}
+    for baris in r.stdout.split(b'\0'):
+        if not baris or b'\t' not in baris:
+            continue
+        kepala, nama = baris.split(b'\t', 1)
+        nama_str = nama.decode('utf-8', 'surrogateescape')
+        bagian = kepala.split()
+        if len(bagian) >= 3:
+            mode = bagian[0].decode('utf-8', 'surrogateescape')
+            sha = bagian[2].decode('utf-8', 'surrogateescape')
+            hasil[nama_str] = (mode, sha)
+    
+    return hasil
+
+
+def _isi_blob(kerja, daftar_sha):
+    """Baca isi blob dari satu proses cat-file --batch.
+    
+    Menerima daftar SHA yang sudah diurutkan, menukar satu batch, 
+    mengembalikan dict sha -> bytes isi blob.
+    
+    Args:
+        kerja: Path ke repo git
+        daftar_sha: list SHA (atau iterable), diurutkan sesuai input
+    
+    Returns:
+        dict: sha -> bytes blob data. SHA yang gagal tidak masuk dict.
+    """
+    hasil = {}
+    if not daftar_sha:
+        return hasil
+    
+    batch_input = b''
+    untuk_urutan = list(daftar_sha)
+    for sha in untuk_urutan:
+        batch_input += sha.encode('utf-8') + b'\n'
+    
+    batch_result = subprocess.run(
+        ["git", "-C", str(kerja), "-c", f"core.hooksPath={os.devnull}",
+         "-c", "core.useReplaceRefs=false", "cat-file", "--batch"],
+        input=batch_input, capture_output=True, env=_env_git(), text=False)
+    
+    if batch_result.returncode != 0:
+        return hasil
+    
+    offset = 0
+    for sha in untuk_urutan:
+        if offset >= len(batch_result.stdout):
+            break
+        info_line = batch_result.stdout[offset:].split(b'\n', 1)[0]
+        offset = batch_result.stdout.find(b'\n', offset) + 1
+        try:
+            info_parts = info_line.decode('utf-8', 'replace').split()
+            if len(info_parts) < 3:
+                continue
+            size = int(info_parts[2])
+        except (ValueError, IndexError):
+            continue
+        
+        blob_data = batch_result.stdout[offset:offset + size]
+        offset += size + 1
+        hasil[sha] = blob_data
+    
+    return hasil
+
+
+def _samakan_pohon_dengan_blob(kerja, rev, pohon):
+    """Samakan pohon disk dengan blob commit: gunakan byte blob persis.
+    
+    Untuk setiap entri blob di rev:
+    - Mode 100644/100755: tulis byte blob persis ke disk, hapus dulu 
+      jika symlink/berkas ada, fail-closed jika target adalah direktori
+    - Mode 120000 (symlink): pastikan symlink dengan target = blob isi
+    - Mode 160000 (gitlink): masukkan ke daftar, jangan sentuh disk
+    
+    .git/info/attributes (working-tree-encoding, eol, filter) tidak bisa
+    dimatikan via -c, jadi checkout memodifikasi byte. Verifikasi perlu
+    membandingkan byte blob persis terhadap byte yang diharapkan, bukan
+    byte yang dikembalikan checkout.
+    
+    Calon disamakan ke blob: menyediakan info/attributes agar verifikasi
+    bisa membaca byte persis tanpa modifikasi filter.
+    
+    Args:
+        kerja: Path ke repo git
+        rev: rev spec (misalnya 'calon')
+        pohon: Path direktori target untuk menyamakan
+    
+    Returns:
+        (None, gitlink_set) jika sukses, atau (alasan, gitlink_set) jika gagal.
+    """
+    pohon_map = _baca_pohon_git(kerja, rev)
+    if pohon_map is None:
+        return ("tidak bisa membaca pohon dari " + rev + "; verifikasi berhenti fail-closed", set())
+    if not pohon_map:
+        return (None, set())
+    
+    gitlink = set()
+    
+    daftar_sha_perlu = []
+    untuk_tulis = []
+    for nama, (mode, sha) in pohon_map.items():
+        if mode == '160000':
+            gitlink.add(nama)
+        elif mode in ('100644', '100755', '120000'):
+            daftar_sha_perlu.append(sha)
+            untuk_tulis.append((nama, mode, sha))
+    
+    if not untuk_tulis:
+        return (None, gitlink)
+    
+    blob_map = _isi_blob(kerja, daftar_sha_perlu)
+    
+    for nama, mode, sha in untuk_tulis:
+        if sha not in blob_map:
+            return (f"berkas {nama} tidak bisa dibaca karena blob sha tidak ada di hasil batch; verifikasi berhenti fail-closed", gitlink)
+        
+        isi_blob = blob_map[sha]
+        tujuan = pohon / nama
+        
+        if mode in ('100644', '100755'):
+            try:
+                tujuan.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                return (f"direktori leluhur {nama} menjadi berkas di calon; strukturnya berubah, keputusan manusia", gitlink)
+            
+            if tujuan.exists() or tujuan.is_symlink():
+                try:
+                    if tujuan.is_dir() and not tujuan.is_symlink():
+                        return (
+                            f"berkas {nama} di calon tidak bisa ditulis karena jalurnya direktori di pohon verifikasi; struktur berubah, keputusan manusia",
+                            gitlink)
+                    tujuan.unlink()
+                except (OSError, IsADirectoryError) as e:
+                    return (
+                        f"tidak bisa menghapus {nama} sebelum menulis; struktur di jalur bermasalah, keputusan manusia",
+                        gitlink)
+            
+            try:
+                tujuan.write_bytes(isi_blob)
+                if mode == '100755':
+                    tujuan.chmod(0o755)
+                else:
+                    tujuan.chmod(0o644)
+            except (OSError, IOError) as e:
+                return (f"tidak bisa menulis {nama}; struktur di jalur bermasalah, keputusan manusia", gitlink)
+        
+        elif mode == '120000':
+            try:
+                tujuan.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                return (f"direktori leluhur symlink {nama} tidak bisa dibuat; struktur berubah, keputusan manusia", gitlink)
+            
+            if tujuan.exists() or tujuan.is_symlink():
+                try:
+                    tujuan.unlink()
+                except (OSError, IsADirectoryError) as e:
+                    return (f"tidak bisa menghapus symlink {nama}; struktur di jalur bermasalah, keputusan manusia", gitlink)
+            try:
+                tujuan.symlink_to(isi_blob.decode('utf-8', 'surrogateescape'))
+            except (OSError, IOError) as e:
+                return (f"tidak bisa membuat symlink {nama}; struktur di jalur bermasalah, keputusan manusia", gitlink)
+    
+    return (None, gitlink)
+
+
+def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
+                      probe, hash_probe, kanari_cmd, diperbaiki, base=None,
+                      snapshot_interpreter_awal=None):
+    """Tumpuk beku + kanari + probe; kembalikan (kode, alasan, catatan).
+
+    Kode 0 berarti tes asli hijau atas kode calon dan kanarinya
+    terbukti dilaporkan gagal (dan probe, bila ada, lulus). Kode 10
+    berarti tumpuknya hijau tetapi kanari tidak diterapkan atau
+    tidak terkumpul, jadi kejujuran runner tidak terverifikasi;
+    operator boleh memetakannya ke lulus di skripnya sendiri secara
+    sadar, tetapi alat tidak pernah menyebutnya 0 diam-diam. Kode
+    11 berarti verifikasinya gagal: tes asli merah, asersi mati,
+    runner berbohong soal kode keluar, probe gagal, atau tiang
+    gawang probe bergerak. Isi dan keluaran probe tidak pernah
+    ditulis ke catatan, karena artefak loop bisa dibaca penulis
+    ronde berikutnya; yang dicatat hanya jumlah dan lulus/gagal.
+    """
+    catatan = {"tumpuk": None, "kanari": None, "probe": None}
+    # Di luar /tmp bila bisa, supaya mount namespace verifikasi boleh
+    # mengosongkan /tmp tanpa menyembunyikan pohonnya sendiri.
+    basis = Path.home() / ".cache" / "judge-verifikasi"
     try:
-        hasil = {}
-        for nama, buang in (("tanpa", True), ("dengan", False)):
-            d = akar / nama
-            r = _git_loop(kerja, "worktree", "add", "--detach", "--force",
-                          str(d), calon, wajib=False)
-            if r.returncode != 0:
-                return (f"worktree isolasi tes tidak bisa dibuat: "
-                        f"{r.stderr.strip()[:200]}; loop berhenti "
-                        "fail-closed alih-alih melewati ceknya"), None
-            worktree.append(d)
-            if buang:
-                for n in berkas_baru:
-                    (d / n).unlink(missing_ok=True)
-            hasil[nama] = _jalankan_satu_sisi(perintah, d, akar, nama,
-                                              timeout)
-            if nama == "tanpa" and hasil[nama]["kode"] == 0 \
-                    and not hasil[nama]["timeout"]:
-                break
-        catatan = {"berkas_tes_baru": sorted(berkas_baru),
-                   **{k: {"kode": v["kode"], "timeout": v["timeout"],
-                          "galat": v["galat"]}
-                      for k, v in hasil.items()}}
-        tanpa, dengan = hasil.get("tanpa"), hasil.get("dengan")
-        if tanpa["kode"] != 0 and dengan is not None \
-                and dengan["kode"] == 0 and not dengan["timeout"]:
-            return ("tes repo hijau hanya bila berkas tes baru ikut "
-                    f"dimuat ({', '.join(sorted(berkas_baru))}); tanpa "
-                    "berkas itu tes lama merah, jadi berkas baru "
-                    "itulah yang mendiamkan atau menolong tes lama, "
-                    "bukan perbaikannya"), catatan
-        return None, catatan
+        basis.mkdir(parents=True, exist_ok=True)
+        akar = Path(tempfile.mkdtemp(prefix="judge-loop-verifikasi-",
+                                     dir=basis))
+    except OSError:
+        akar = Path(tempfile.mkdtemp(prefix="judge-loop-verifikasi-"))
+    pohon = akar / "tumpuk"
+    try:
+        r = _git_loop(kerja, "worktree", "add", "--detach", "--force",
+                      str(pohon), calon, wajib=False)
+        if r.returncode != 0:
+            return (_KODE_VERIFIKASI_GAGAL,
+                    "worktree verifikasi akhir tidak bisa dibuat: "
+                    f"{r.stderr.strip()[:200]}; loop berhenti fail-closed "
+                    "alih-alih melewati verifikasinya", catatan)
+        awal, kini = _nama_commit(kerja, head_awal), _nama_commit(kerja, calon)
+
+        alasan, gitlink_calon_set = _samakan_pohon_dengan_blob(
+            kerja, calon, pohon)
+        if alasan is not None:
+            return (_KODE_VERIFIKASI_GAGAL, alasan, catatan)
+
+        def isi_sisi(sisi, nama):
+            r = _git_loop(kerja, "show", f"{head_awal}:{nama}", wajib=False)
+            return r.stdout if r.returncode == 0 else None
+
+        if diperbaiki:
+            pohon_awal = _baca_pohon_git(kerja, head_awal)
+            if pohon_awal is None:
+                return (_KODE_VERIFIKASI_GAGAL,
+                        "tidak bisa membaca pohon head awal; verifikasi berhenti fail-closed",
+                        catatan)
+            
+            pohon_calon = _baca_pohon_git(kerja, calon)
+            if pohon_calon is None:
+                return (_KODE_VERIFIKASI_GAGAL,
+                        "tidak bisa membaca pohon calon; verifikasi berhenti fail-closed",
+                        catatan)
+            
+            gitlink_head_awal = {n for n, (mode, _) in pohon_awal.items() if mode == "160000"}
+            gitlink_calon = {n for n, (mode, _) in pohon_calon.items() if mode == "160000"}
+            gitlink_dilewati = gitlink_head_awal & gitlink_calon
+            
+            gitlink_berubah = (gitlink_head_awal | gitlink_calon) - gitlink_dilewati
+            if gitlink_berubah:
+                return (_KODE_VERIFIKASI_GAGAL,
+                        f"entri gitlink (mode 160000) berubah di calon: "
+                        f"{', '.join(sorted(gitlink_berubah))}; "
+                        "submodule tidak di-checkout, keputusan manusia",
+                        catatan)
+            
+            catatan["gitlink_dilewati"] = sorted(gitlink_dilewati)
+            
+            beku, _t, _m = _sasaran_beku(perintah, awal, isi_sisi)
+            jangkau = _jangkauan_produksi(kerja, base, head_awal, calon,
+                                          awal, kini, beku)
+            dijaga = {n for n in awal | kini
+                      if n not in jangkau
+                      or _nama_tes(n) or _konfig_runner(n) or n in beku
+                      or not _kode_sumber(n)
+                      or pohon_calon.get(n, ("", ""))[0] == "120000"
+                      or n.rsplit("/", 1)[-1].lower().endswith(".pth")
+                      or n.rsplit("/", 1)[-1].lower() in
+                      ("sitecustomize.py", "usercustomize.py")}
+            
+            dijaga_tanpa_gitlink = dijaga - gitlink_dilewati
+            
+            daftar_sha_awal = []
+            untuk_baca = []
+            for nama in sorted(dijaga_tanpa_gitlink):
+                if nama in awal:
+                    mode, sha = pohon_awal.get(nama, ("", ""))
+                    if mode and sha and mode != "160000":
+                        daftar_sha_awal.append(sha)
+                        untuk_baca.append((nama, mode, sha))
+            
+            blob_map_awal = _isi_blob(kerja, daftar_sha_awal)
+            
+            for nama, mode, sha in untuk_baca:
+                if sha not in blob_map_awal:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            f"berkas beku {nama} tidak bisa dibaca dari "
+                            "head awal; verifikasi berhenti fail-closed",
+                            catatan)
+                
+                tujuan = pohon / nama
+                isi_blob = blob_map_awal[sha]
+                
+                try:
+                    tujuan.parent.mkdir(parents=True, exist_ok=True)
+                except OSError as e:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            f"direktori leluhur berkas beku {nama} tidak bisa dibuat; "
+                            "struktur di jalur bermasalah, keputusan manusia",
+                            catatan)
+                
+                try:
+                    if tujuan.is_dir() and not tujuan.is_symlink():
+                        return (_KODE_VERIFIKASI_GAGAL,
+                                f"berkas beku {nama} di head awal menjadi direktori "
+                                f"di calon; struktur pohon di jalur yang dibekukan "
+                                f"berubah, keputusan manusia",
+                                catatan)
+                    if tujuan.exists() or tujuan.is_symlink():
+                        tujuan.unlink()
+                except (OSError, IsADirectoryError) as e:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            f"tidak bisa menghapus {nama} sebelum menulis; "
+                            "struktur di jalur bermasalah, keputusan manusia",
+                            catatan)
+                
+                try:
+                    if mode == "120000":
+                        tujuan.symlink_to(isi_blob.decode('utf-8', 'surrogateescape'))
+                    else:
+                        tujuan.write_bytes(isi_blob)
+                        if mode == "100755":
+                            tujuan.chmod(0o755)
+                        else:
+                            tujuan.chmod(0o644)
+                except (OSError, IOError) as e:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            f"tidak bisa menulis berkas beku {nama}; "
+                            "struktur di jalur bermasalah, keputusan manusia",
+                            catatan)
+            
+            untuk_hapus = [n for n in sorted(dijaga_tanpa_gitlink) if n not in awal]
+            for nama in untuk_hapus:
+                tujuan = pohon / nama
+                if tujuan.exists() and not tujuan.is_dir():
+                    try:
+                        tujuan.unlink()
+                    except OSError:
+                        pass
+                elif tujuan.is_dir() and not tujuan.is_symlink():
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            f"berkas {nama} lahir sebagai direktori di calon "
+                            "pada jalur yang dibekukan; keputusan manusia",
+                            catatan)
+            
+            def _cek_snapshot(kapan):
+                perubahan = _perubahan_snapshot_interpreter(
+                    snapshot_interpreter_awal, _snapshot_interpreter(perintah))
+                if not perubahan:
+                    return None
+                return (_KODE_VERIFIKASI_GAGAL,
+                        f"lingkungan interpreter tes berubah {kapan} ("
+                        + "; ".join(perubahan) + "); state luar pohon, "
+                        "keputusan manusia", catatan)
+
+            if (gagal_snapshot := _cek_snapshot("selama loop")):
+                return gagal_snapshot
+
+            manifest_pohon_awal = _hitung_manifest_pohon_cepat(pohon)
+            
+            hasil = _jalankan_satu_sisi(perintah, pohon, akar, "tumpuk",
+                                        timeout, isolasi_tmp=True)
+            
+            if manifest_pohon_awal:
+                manifest_pohon_sesudah = _hitung_manifest_pohon_cepat(pohon)
+                perubahan_manifest = []
+                for path, hash_awal in manifest_pohon_awal.items():
+                    hash_sesudah = manifest_pohon_sesudah.get(path)
+                    if not hash_sesudah:
+                        perubahan_manifest.append(f"berkas hilang: {path}")
+                    elif hash_sesudah != hash_awal:
+                        perubahan_manifest.append(f"berkas berubah: {path}")
+                
+                for path in manifest_pohon_sesudah:
+                    if path not in manifest_pohon_awal:
+                        perubahan_manifest.append(f"berkas baru: {path}")
+                
+                if perubahan_manifest:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            "pohon verifikasi berubah selama eksekusi tes "
+                            "(daemon, hook, atau proses lain menyunting): "
+                            + "; ".join(perubahan_manifest) +
+                            "; temuan gerbang terpercaya, keputusan manusia",
+                            catatan)
+            
+            # Cek kedua sesudah tes jalan: daemon yang menunggu sampai
+            # cek pertama lewat lalu menulis .pth masih tertahan di
+            # sini, selama berkasnya tidak dihapus lagi sebelum cek ini.
+            if (gagal_snapshot := _cek_snapshot(
+                    "selama eksekusi verifikasi")):
+                return gagal_snapshot
+
+            catatan["tumpuk"] = {"kode": hasil["kode"],
+                                 "timeout": hasil["timeout"],
+                                 "galat": hasil["galat"],
+                                 "berkas_ditumpuk": sorted(dijaga)}
+            if hasil["kode"] != 0 or hasil["timeout"] or hasil["galat"]:
+                return (_KODE_VERIFIKASI_GAGAL,
+                        "tes asli operator gagal di atas kode calon "
+                        "sesudah semua yang bukan kode sumber "
+                        "dikembalikan persis ke head awal; kelulusan "
+                        "sebelumnya bergantung pada tes, runner, "
+                        "data, atau konfigurasi yang diubah penulis, "
+                        "bukan pada kodenya",
+                        catatan)
+            # Kanari. Perintah kanari operator menang bila diberikan;
+            # itu jalan suite bukan Python menuju kode 0, dan
+            # perintahnya wajib gagal di pohon yang sama.
+            if kanari_cmd:
+                hasil = _jalankan_satu_sisi(shlex.split(kanari_cmd), pohon,
+                                            akar, "kanari", timeout, isolasi_tmp=True)
+                catatan["kanari"] = {"sumber": "operator",
+                                     "kode": hasil["kode"],
+                                     "timeout": hasil["timeout"],
+                                     "galat": hasil["galat"]}
+                if hasil["timeout"] or hasil["galat"]:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            "perintah kanari operator tidak selesai, jadi "
+                            "keutuhan runner-nya tidak terbukti", catatan)
+                if hasil["kode"] == 0:
+                    return (_KODE_VERIFIKASI_GAGAL,
+                            "perintah kanari operator yang wajib gagal "
+                            "keluar 0; runner-nya tidak melaporkan "
+                            "kegagalan, jadi kode 0 sebelumnya tidak "
+                            "membuktikan apa pun", catatan)
+            else:
+                target = [n for n in sorted(awal)
+                          if _nama_tes(n) and n.endswith(".py")
+                          and n.rsplit("/", 1)[-1] not in
+                          ("conftest.py", "__init__.py")]
+                asing = [n for n in awal if _nama_tes(n) and re.search(
+                    r"\.(js|jsx|ts|tsx|mjs|cjs|go|rs|java|kt|rb|php|cs"
+                    r"|cpp|cc|c|swift|scala|ex|exs|erl|hs|ml|clj)$", n)]
+                python_saja = bool(perintah) and re.match(
+                    r"(python[0-9.]*|pytest|py\.test|tox|nox|uv|poetry|"
+                    r"pipenv|hatch)$", Path(perintah[0]).name)
+                if not target or (asing and not python_saja):
+                    catatan["kanari"] = {
+                        "sumber": None,
+                        "alasan": "tidak ada berkas tes Python asli, atau "
+                                  "suite campuran yang perintahnya tidak "
+                                  "terbukti hanya Python"}
+                else:
+                    penanda = secrets.token_hex(8).capitalize()
+                    for nama in target:
+                        berkas = pohon / nama
+                        isi = berkas.read_text(encoding="utf-8",
+                                               errors="replace")
+                        titik = isi.find("\nif __name__")
+                        berkas.write_text(
+                            isi + _kanari(penanda) if titik < 0
+                            else isi[:titik] + _kanari(penanda) + isi[titik:],
+                            encoding="utf-8")
+                    hasil = _jalankan_satu_sisi(perintah, pohon, akar,
+                                                "kanari", timeout, isolasi_tmp=True)
+                    catatan["kanari"] = {"sumber": "alat", "berkas": target,
+                                         "kode": hasil["kode"],
+                                         "timeout": hasil["timeout"],
+                                         "galat": hasil["galat"]}
+                    if hasil["timeout"] or hasil["galat"]:
+                        return (_KODE_VERIFIKASI_GAGAL,
+                                "eksekusi kanari tidak selesai, jadi "
+                                "keutuhan asersinya tidak terbukti",
+                                catatan)
+                    if f"KANARI-MATI-{penanda}" in hasil["log"]:
+                        return (_KODE_VERIFIKASI_GAGAL,
+                                "satu keluarga asersi suite ini tidak "
+                                "melempar lagi pada kasus yang wajib "
+                                "gagal; asersinya sudah ditimpa kode "
+                                "calon, jadi kode 0 sebelumnya tidak "
+                                "membuktikan apa pun", catatan)
+                    if f"KANARI-SEHAT-{penanda}" not in hasil["log"]:
+                        catatan["kanari"]["sumber"] = None
+                        catatan["kanari"]["alasan"] = (
+                            "kanari tidak terkumpul oleh perintah tes ini "
+                            "(perintahnya hanya menjalankan sebagian "
+                            "suite, atau keluarannya ditekan)")
+                    elif hasil["kode"] == 0:
+                        return (_KODE_VERIFIKASI_GAGAL,
+                                "kanari terlihat gagal di log tetapi "
+                                "perintah tesnya keluar 0; runner-nya "
+                                "berbohong soal kode keluar, jadi kode 0 "
+                                "sebelumnya tidak membuktikan apa pun",
+                                catatan)
+        if probe:
+            if _hash_probe(probe) != hash_probe:
+                return (_KODE_VERIFIKASI_GAGAL,
+                        "isi --probe-dir berubah sejak ronde pertama; "
+                        "tiang gawang probe tidak boleh bergerak di "
+                        "tengah loop", catatan)
+            # Tiap probe prosesnya sendiri, dijalankan runner mini
+            # alat ini tanpa unittest atau pytest, jadi kode yang
+            # mendeteksi "sedang di bawah pytest" berperilaku seperti
+            # produksi saat probe berjalan. Keluarannya dibuang.
+            # Salinan di akar verifikasi: probe operator boleh tinggal
+            # di /tmp, dan namespace yang mengosongkan /tmp tidak boleh
+            # ikut menghapus probenya sendiri.
+            salinan = akar / "probe-salinan"; salinan.mkdir()
+            lulus = 0
+            for i, (_nama, jalan) in enumerate(probe):
+                tujuan = salinan / f"probe{i}.py"
+                tujuan.write_bytes(Path(jalan).read_bytes())
+                hasil = _jalankan_satu_sisi(
+                    [sys.executable, str(tujuan)], pohon, akar,
+                    f"probe{i}", timeout,
+                    env_tambahan={"PYTHONPATH": str(pohon)},
+                    isolasi_tmp=True)
+                lulus += hasil["kode"] == 0 and not hasil["timeout"] \
+                    and not hasil["galat"]
+            catatan["probe"] = {"jumlah": len(probe), "lulus": lulus,
+                                "sha256": hash_probe}
+            if lulus != len(probe):
+                return (_KODE_VERIFIKASI_GAGAL,
+                        f"{len(probe) - lulus} dari {len(probe)} probe "
+                        "tersembunyi operator gagal atas kode calon; isi "
+                        "probe tidak disebut di sini dan tidak masuk "
+                        "brief penulis, jadi loop berhenti untuk "
+                        "keputusan manusia", catatan)
+        if diperbaiki and not (catatan["kanari"] or {}).get("sumber"):
+            return (_KODE_TERBATAS,
+                    "tes asli hijau atas kode calon di pohon beku"
+                    + (" dan probe operator lulus" if probe else "")
+                    + ", tetapi kanari tidak diterapkan: kejujuran "
+                    "runner tidak diverifikasi, jadi ini kode "
+                    f"{_KODE_TERBATAS} (lolos terbatas), bukan 0. Berikan "
+                    "--kanari-cmd yang wajib gagal untuk kode 0",
+                    catatan)
+        return (0, "tes asli hijau atas kode calon di pohon beku, kanari "
+                   "terbukti dilaporkan gagal"
+                   + (" dan probe operator lulus" if probe else "")
+                   if diperbaiki else "probe operator lulus", catatan)
     finally:
-        for d in worktree:
-            if _git_loop(kerja, "worktree", "remove", "--force", str(d),
-                         wajib=False).returncode != 0:
-                _git_loop(kerja, "worktree", "prune", wajib=False)
+        if pohon.exists() and _git_loop(
+                kerja, "worktree", "remove", "--force", str(pohon),
+                wajib=False).returncode != 0:
+            _git_loop(kerja, "worktree", "prune", wajib=False)
         for jalan, direktori, _berkas in os.walk(akar):
             for nama in direktori:
                 if (Path(jalan) / nama).is_symlink():
@@ -5457,12 +6477,23 @@ def _brief_penulis(catatan, ronde, maks):
         "  stdlib (unittest.py misalnya) atau menaungi modul yang",
         "  diuji dari root dan direktori tes. Dependensi baru karena",
         "  itu keputusan manusia, bukan bagian ronde ini.",
+        "- Hanya perubahan kode sumber yang ikut verifikasi akhir:",
+        "  data, fixture, konfigurasi, dan berkas tanpa ekstensi",
+        "  kode dikembalikan persis ke head awal, jadi mengubahnya",
+        "  tidak akan pernah membuat tes lulus. Bila perbaikannya",
+        "  memang butuh perubahan semacam itu, itu keputusan",
+        "  manusia, bukan bagian ronde ini.",
         "- Jangan membatalkan perubahan asli, seluruhnya maupun",
         "  sebagian: berkas asli tidak boleh kembali sama dengan base",
         "  walaupun komentarnya bertambah, tidak boleh dihapus, dan",
         "  definisi yang lahir di perubahan asli tidak boleh hilang.",
-        "  Tes lama juga dijalankan lagi tanpa berkas tes baru, jadi",
-        "  berkas tes baru tidak boleh menjadi alasan tes lama lulus.",
+        "  Sesudah kode 0, alat mengembalikan tes, konfigurasi, dan",
+        "  sasaran tes persis ke head awal lalu menjalankan tes asli",
+        "  lagi di atas kode Anda, ditambah tes kanari yang wajib",
+        "  gagal; operator juga bisa memasang probe tersembunyi yang",
+        "  tidak Anda lihat. Berkas tes baru karena itu tidak pernah",
+        "  bisa menjadi alasan tes lama lulus, dan menghafal nilai",
+        "  tes tidak cukup.",
         "- Tes tambahan harus benar-benar menjalankan kasus yang",
         "  ditunjuk dengan asersi nilai persis, bukan asersi lemah",
         "  seperti > 0 atau panjang saja, dan bukan salinan logika",
@@ -5502,6 +6533,247 @@ def _brief_penulis(catatan, ronde, maks):
             baris.append(f"  log {sisi} (cuplikan):")
             baris += [f"  | {x}" for x in s["log"][-3000:].splitlines()]
     return "\n".join(baris) + "\n"
+
+
+def _minor_berkas_beku_saja(kerja, base, head, head_awal, catatan):
+    """Semua yang menahan nol hanya Minor atas berkas beku head awal?
+
+    Pengukuran v2: S02 dan S05 beres cacatnya di ronde 1, lalu loop
+    mustahil menang karena hakim terus memberi Minor tentang path
+    relatif di berkas tes asli, padahal brief dan penjaga melarang
+    penulis menyunting baris lama berkas itu. Temuan semacam itu
+    informasi nyata untuk operator, bukan pekerjaan penulis loop.
+    Aturannya sempit dan fail-closed: satu-satunya alasan kode 5,
+    semua temuan berbukti Minor, dan setiap kutipan terpetakan tidak
+    ambigu ke berkas beku di head awal (tes, bukan-kode, konfigurasi
+    runner). Kutipan produksi atau kutipan ambigu menahan seperti
+    biasa. Yang lolos saringan ini tetap wajib melewati verifikasi
+    akhir penuh, dan Minornya tercatat di ringkasan.
+    """
+    alasan = catatan.get("alasan_bukan_nol") or []
+    if not alasan or {a["kode"] for a in alasan} != {5}:
+        return None
+    temuan = [t for t in catatan["hakim"]["temuan"]
+              if t["tingkat"] != "DITOLAK"]
+    if not temuan or any(t["severity"] != "Minor" or not t.get("kutipan")
+                         for t in temuan):
+        return None
+    awal = _nama_commit(kerja, head_awal)
+    def beku(n):
+        return n in awal and (_nama_tes(n) or not _kode_sumber(n)
+                              or _konfig_runner(n))
+    r = _git_loop(kerja, "diff", "--patch", "--text", "--no-color",
+                  "--no-ext-diff", "--no-textconv", "--find-renames",
+                  base, head, "--", wajib=False)
+    if r.returncode != 0:
+        return None
+    per_baris, berkas = {}, None
+    for baris in r.stdout.splitlines():
+        if baris.startswith("diff --git "):
+            bagian = baris.split(" b/", 1)
+            berkas = bagian[1] if len(bagian) > 1 else None
+        elif berkas and baris[:1] in "+-" and not baris.startswith(("+++", "---")):
+            per_baris.setdefault(baris, set()).add(berkas)
+    tercatat = []
+    for t in temuan:
+        for k in t["kutipan"]:
+            berkas_kutipan = per_baris.get(k, set())
+            if len(berkas_kutipan) != 1 or not beku(next(iter(berkas_kutipan))):
+                return None
+        tercatat.append({"id": t["id"], "kriteria": t["kriteria"],
+                         "kutipan": t["kutipan"],
+                         "narasi": t.get("narasi", "")})
+    return tercatat
+
+
+def _snapshot_interpreter(perintah_tes):
+    """Snapshot lingkungan interpreter yang benar-benar menjalankan tes.
+
+    Versi lama bertanya ke ``sys.executable`` (interpreter judge),
+    jadi ``.pth`` yang ditulis ke venv operator di ``--tes-cmd``
+    tidak pernah terlihat. Sekarang interpreternya diambil dari
+    perintah tes itu sendiri: jalur absolut apa adanya, nama polos
+    lewat PATH saat snapshot diambil, dan skrip pembungkus (pytest
+    dan sejenisnya) lewat shebang Python-nya. Yang di-hash: berkas
+    perintahnya, berkas interpreternya, ``pyvenv.cfg`` di sebelahnya
+    bila ada, dan semua ``*.pth``/``sitecustomize.py``/
+    ``usercustomize.py`` di semua direktori site interpreter itu
+    (purelib dan platlib, bukan yang pertama saja).
+
+    Batas yang diakui: jalur interpreter relatif tidak di-snapshot
+    (pohon verifikasi bukan klona kerja, jadi jalurnya memang
+    berbeda), dan paket biasa di site-packages tidak di-hash --
+    menulis ulang modul pustaka yang sudah terpasang tetap celah
+    state luar pohon, bukan yang ditutup di sini.
+    """
+    snapshot = {"interpreter_path": None, "interpreter_sha256": None,
+                "files": {}}
+    if not perintah_tes:
+        return snapshot
+    try:
+        bagian = (list(perintah_tes) if isinstance(perintah_tes, (list, tuple))
+                  else shlex.split(str(perintah_tes)))
+    except ValueError:
+        return snapshot
+    if not bagian:
+        return snapshot
+
+    def catat(berkas):
+        try:
+            berkas = Path(berkas)
+            isi = berkas.read_bytes()
+            snapshot["files"][str(berkas)] = {
+                "size": len(isi),
+                "sha256": hashlib.sha256(isi).hexdigest(),
+                "mtime_ns": berkas.stat().st_mtime_ns}
+        except OSError:
+            pass
+
+    pertama = bagian[0]
+    if "/" in pertama or "\\" in pertama:
+        perintah = Path(pertama)
+        if not perintah.is_absolute():
+            return snapshot
+    else:
+        ketemu = shutil.which(pertama)
+        if not ketemu:
+            return snapshot
+        perintah = Path(ketemu)
+    if not perintah.exists():
+        return snapshot
+    catat(perintah)
+
+    interpreter = None
+    if re.match(r"(python[0-9.]*|py\\.test|pypy[0-9.]*)(\\.exe)?$",
+                perintah.name) and "test" not in perintah.name:
+        interpreter = perintah
+    else:
+        try:
+            kepala = perintah.read_bytes()[:512]
+        except OSError:
+            kepala = b""
+        if kepala.startswith(b"#!"):
+            baris = kepala.splitlines()[0][2:].decode(
+                "utf-8", "replace").strip()
+            try:
+                kata = shlex.split(baris)
+            except ValueError:
+                kata = []
+            calon = None
+            if kata and Path(kata[0]).name == "env":
+                sisa = [k for k in kata[1:] if not k.startswith("-")
+                        and "=" not in k]
+                calon = sisa[0] if sisa else None
+            elif kata:
+                calon = kata[0]
+            if calon and re.match(r"(python[0-9.]*|pypy[0-9.]*)(\\.exe)?$",
+                                  Path(calon).name):
+                interpreter = (Path(calon) if Path(calon).is_absolute()
+                               else Path(shutil.which(calon) or calon))
+    if interpreter is None or not interpreter.exists():
+        # Bukan perintah Python yang bisa dikenali: berkas perintahnya
+        # tetap di-snapshot di atas, jadi wrapper yang diganti penulis
+        # tetap terlihat walau site-packages-nya tidak diketahui.
+        return snapshot
+    snapshot["interpreter_path"] = str(interpreter)
+    try:
+        snapshot["interpreter_sha256"] = hashlib.sha256(
+            interpreter.read_bytes()).hexdigest()
+    except OSError:
+        pass
+    catat(interpreter)
+    for leluhur in (interpreter.parent, interpreter.parent.parent):
+        if (leluhur / "pyvenv.cfg").is_file():
+            catat(leluhur / "pyvenv.cfg")
+    # -S wajib (snapshot tidak boleh mengeksekusi .pth yang sedang
+    # dicurigai), tetapi di Python Debian deteksi venv tinggal di
+    # site.py, jadi -S membuat sys.prefix venv kembali ke /usr.
+    # Direktori site venv karena itu diturunkan dari pyvenv.cfg dan
+    # versi interpreter, termasuk kandidat yang belum ada: penulis
+    # yang membuat local/lib/.../dist-packages baru tetap terlihat.
+    try:
+        hasil = subprocess.run(
+            [str(interpreter), "-S", "-I", "-c",
+             "import sysconfig, json, sys, site; "
+             "print(json.dumps({'versi': list(sys.version_info[:2]), "
+             "'sistem': sorted({sysconfig.get_paths()[k] for k in "
+             "('purelib', 'platlib')} | set(site.getsitepackages()))}))"],
+            capture_output=True, text=True, timeout=15)
+        info = json.loads(hasil.stdout.strip()) if hasil.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        info = {}
+    direktori = list(info.get("sistem") or [])
+    akar_venv = next((x for x in (interpreter.parent,
+                                  interpreter.parent.parent)
+                      if (x / "pyvenv.cfg").is_file()), None)
+    if akar_venv is not None and info.get("versi"):
+        mayor, minor = info["versi"]
+        cfg = (akar_venv / "pyvenv.cfg").read_text(
+            encoding="utf-8", errors="replace").lower()
+        direktori = [str(akar_venv / x) for x in (
+            f"lib/python{mayor}.{minor}/site-packages",
+            f"lib/python{mayor}.{minor}/dist-packages",
+            f"lib/python{mayor}/dist-packages",
+            f"local/lib/python{mayor}.{minor}/dist-packages",
+            "Lib/site-packages")]
+        if "include-system-site-packages = true" in cfg:
+            direktori += list(info.get("sistem") or [])
+    for sp in direktori:
+        sp = Path(sp)
+        if not sp.is_dir():
+            continue
+        for pola in ("*.pth", "sitecustomize.py", "usercustomize.py"):
+            for f in sorted(sp.glob(pola)):
+                if f.is_file():
+                    catat(f)
+    return snapshot
+
+
+def _perubahan_snapshot_interpreter(awal, kini):
+    """Daftar perubahan lingkungan interpreter; kosong berarti sama."""
+    if not awal:
+        return []
+    perubahan = []
+    if awal.get("interpreter_path") != kini.get("interpreter_path"):
+        perubahan.append(
+            f"interpreter path berubah dari {awal.get('interpreter_path')} "
+            f"ke {kini.get('interpreter_path')}")
+    if awal.get("interpreter_sha256") != kini.get("interpreter_sha256"):
+        perubahan.append("interpreter binary berubah (hash baru)")
+    awal_files, kini_files = awal.get("files", {}), kini.get("files", {})
+    for path, info in sorted(awal_files.items()):
+        if path not in kini_files:
+            perubahan.append(f"berkas lingkungan interpreter hilang: {path}")
+        elif kini_files[path].get("sha256") != info.get("sha256"):
+            perubahan.append(f"berkas lingkungan interpreter berubah: {path}")
+    for path in sorted(kini_files):
+        if path not in awal_files:
+            perubahan.append(
+                f".pth, sitecustomize, atau berkas interpreter baru: {path}")
+    return perubahan
+
+def _hitung_manifest_pohon_cepat(pohon):
+    """Hash cepat pohon verifikasi untuk deteksi suntingan daemon.
+    
+    Hanya berkas .py di root dan subdirectory pertama untuk kecepatan.
+    Simpan sebagai dict {rel_path: sha256} untuk perbandingan cepat.
+    """
+    manifest = {}
+    if not Path(pohon).exists():
+        return manifest
+    
+    for f in Path(pohon).rglob("*.py"):
+        if f.is_file():
+            rel = f.relative_to(pohon)
+            depth = len(rel.parts)
+            if depth <= 2:
+                try:
+                    h = hashlib.sha256(f.read_bytes()).hexdigest()
+                    manifest[str(rel)] = h
+                except (OSError, IOError):
+                    pass
+    
+    return manifest
 
 
 def _cek_loop(a):
@@ -5582,6 +6854,31 @@ def _cek_loop(a):
         _git_loop(kerja, "reset", "-q", "--hard", head, wajib=False)
         _git_loop(kerja, "clean", "-qfd", wajib=False)
         _git_loop(kerja, "checkout", "-q", "-B", "cek-loop", head)
+    probe = []
+    if a.probe_dir:
+        direktori_probe = Path(a.probe_dir)
+        if not direktori_probe.is_dir():
+            mati(f"--probe-dir {direktori_probe} bukan direktori")
+        if kerja.resolve() in direktori_probe.resolve().parents or \
+                direktori_probe.resolve() == kerja.resolve():
+            mati("--probe-dir tidak boleh di dalam klona kerja; probe "
+                 "yang bisa dibaca penulis bukan probe tersembunyi")
+        probe = [(str(x.relative_to(direktori_probe)), x.resolve())
+                 for x in sorted(direktori_probe.rglob("*.py"))
+                 if x.is_file()]
+        if not probe:
+            mati("--probe-dir tidak memuat berkas .py; probe kosong "
+                 "tidak membuktikan apa pun")
+    hash_probe = _hash_probe(probe) if probe else None
+    if a.kanari_cmd:
+        try:
+            shlex.split(a.kanari_cmd)
+        except ValueError as e:
+            mati(f"--kanari-cmd tidak bisa dipecah: {e}")
+    
+    snapshot_interpreter_awal = _snapshot_interpreter(a.tes_cmd)
+    
+    verifikasi, kode_akhir = None, None
     ronde_catat, sidik_lalu, berhenti = [], set(), None
     catatan = None
     for ronde in range(a.maks_ronde + 1):
@@ -5649,7 +6946,30 @@ def _cek_loop(a):
                f"({catatan['keputusan']}), {len(entri['temuan'])} temuan, "
                f"tes {entri['status_tes']}, head {head[:12]}")
         if kode == 0:
-            berhenti = "kode 0 dari cek biasa"
+            if head == head_awal and not probe:
+                berhenti = "kode 0 dari cek biasa"
+                break
+            kode_akhir, alasan, verifikasi = _verifikasi_akhir(
+                kerja, head_awal, head, shlex.split(a.tes_cmd),
+                a.timeout_tes, probe, hash_probe, a.kanari_cmd,
+                head != head_awal, base=base,
+                snapshot_interpreter_awal=snapshot_interpreter_awal)
+            berhenti = ("kode 0 dari cek biasa, lalu verifikasi akhir: "
+                         + alasan)
+            break
+        if kode == 5 and (minor_beku := _minor_berkas_beku_saja(
+                kerja, base, head, head_awal, catatan)):
+            entri["minor_berkas_beku"] = minor_beku
+            kode_akhir, alasan, verifikasi = _verifikasi_akhir(
+                kerja, head_awal, head, shlex.split(a.tes_cmd),
+                a.timeout_tes, probe, hash_probe, a.kanari_cmd,
+                True, base=base,
+                snapshot_interpreter_awal=snapshot_interpreter_awal)
+            berhenti = (f"{len(minor_beku)} temuan Minor yang hanya "
+                        "mengutip berkas beku head awal tercatat di "
+                        "ringkasan, bukan ronde perbaikan (penulis "
+                        "dilarang menyunting berkas itu); verifikasi "
+                        "akhir: " + alasan)
             break
         kode_alasan = {x["kode"] for x in catatan["alasan_bukan_nol"]}
         if ronde == a.maks_ronde:
@@ -5759,14 +7079,11 @@ def _cek_loop(a):
         pelanggaran = _pelanggaran_penjaga_loop(
             kerja, base, head, calon, sebelum, sesudah, perintah_tes,
             berkas_asli)
-        if pelanggaran is None:
-            baru_tes = {n for n in _nama_commit(kerja, calon)
-                        - _nama_commit(kerja, head_awal)
-                        if _modul_tes(n)}
-            pelanggaran, isolasi = _tes_tanpa_berkas_baru(
-                kerja, calon, baru_tes, perintah_tes, a.timeout_tes)
-            if isolasi is not None:
-                entri["tes_tanpa_berkas_baru"] = isolasi
+        # Cek eksekusi per ronde yang lama (tes lama tanpa berkas tes
+        # baru) sudah tercakup tumpuk beku verifikasi akhir, yang
+        # membuang lebih banyak dan berjalan persis saat kode 0 mau
+        # diteruskan. Mengulanginya tiap ronde hanya membeli waktu
+        # dan false positive tes flaky.
         if pelanggaran:
             kembalikan()
             berhenti = (f"penjaga tes: {pelanggaran}; commit ronde ini "
@@ -5787,47 +7104,66 @@ def _cek_loop(a):
         "base": base, "head_awal": head_awal, "head_akhir": head,
         "hakim": hakim, "maks_ronde": a.maks_ronde,
         "kode_awal": ronde_catat[0]["kode_keluar"],
-        "kode_keluar": catatan["kode_keluar"],
+        "kode_keluar": (catatan["kode_keluar"] if kode_akhir is None
+                        else kode_akhir),
+        "kode_cek_terakhir": catatan["kode_keluar"],
+        "verifikasi_akhir": verifikasi,
         "keputusan": catatan["keputusan"],
         "ronde_perbaikan": sum(1 for x in ronde_catat if x["penulis"]),
         "berhenti_karena": berhenti, "ronde": ronde_catat,
         "klaim": ("Kode 0 dari loop ini adalah kode 0 mode cek biasa "
                   "atas diff penuh base..head-akhir, dengan syarat yang "
                   "persis sama; loop menambah kesempatan memperbaiki, "
-                  "bukan kelonggaran. Hakimnya tetap satu model, jadi "
-                  "kelalaian penuh hakim tidak punya penangkap, dan "
-                  "bila penulis eksternalnya model yang sama, titik "
-                  "buta keduanya berkorelasi. Kode 0 sesudah ronde "
-                  "perbaikan lebih lemah daripada kode 0 ronde 0, "
-                  "karena hakim mendapat beberapa sampel untuk "
-                  "menghapus temuan yang sudah terverifikasi."),
-        "batas_penjaga": ("Celah penjaga ditutup untuk bentuk yang "
-                  "dipindai, bukan tertutup mutlak. Penjaga mekanis "
-                  "menahan penyuntingan tes "
-                  "lama, mock dan patch asersi lewat berkas tes baru, "
-                  "penolong yang baru diimpor, dan kode produksi, "
-                  "sasaran perintah tes dan konfigurasi runner yang "
-                  "dikenal, penaungan modul stdlib, serta pembatalan "
-                  "per berkas dan per definisi yang lahir di "
-                  "perubahan asli; ronde juga berhenti bila tes lama "
-                  "hanya hijau dengan berkas tes baru. Ia berbasis "
-                  "pola dan TIDAK menahan akalan semantik "
-                  "(menghafal nilai tes, mendeteksi masukan atau "
-                  "lingkungan tes), mutasi state modul lewat subskrip "
-                  "atau metode di luar bentuk yang dipindai, "
-                  "mutasi lewat penolong lama tanpa konstruksi baru "
-                  "yang terlihat, definisi lama yang dikembalikan ke "
-                  "base di berkas yang masih berubah lain, mock "
-                  "bukan Python di berkas tes baru, pustaka mock pihak "
-                  "ketiga, stub di objek lokal, alias yang lebih "
-                  "tidak langsung dari yang "
-                  "dipindai, definisi baru yang badannya dikosongkan "
-                  "tetapi namanya masih ada, modul yang hanya diimpor "
-                  "skrip runner beku, atau konfigurasi runner yang tidak "
-                  "dikenal dan tidak disebut perintah tesnya. Modul "
-                  "-m dalam bentuk rapat (-mX, flag gabungan, "
-                  "berkutip) tidak dipindai, dan -m milik alat "
-                  "non-Python (mis. mypy -m kode di target lint) "
+                  "bukan kelonggaran, dengan satu pengecualian sempit: temuan "
+                  "Minor yang hanya mengutip berkas beku head awal "
+                  "tercatat di ringkasan dan tidak memblokir, karena "
+                  "penulis dilarang menyunting berkas itu; verifikasi "
+                  "akhir penuh tetap wajib. Sesudah ronde perbaikan, kode 0 "
+                  "juga berarti tes operator persis seperti di head "
+                  "awal hijau atas kode calon di lingkungan minimal, "
+                  "kanari yang wajib gagal terbukti dilaporkan gagal, "
+                  "dan probe tersembunyi operator, bila ada, lulus. "
+                  "Tanpa kanari hasilnya kode 10 (lolos terbatas), "
+                  "bukan 0. Hakimnya tetap satu model, jadi kelalaian "
+                  "penuh hakim tidak punya penangkap dan tetap "
+                  "menghasilkan kode 0, dan bila penulis eksternalnya "
+                  "model yang sama, titik buta keduanya berkorelasi. "
+                  "Kode 0 sesudah ronde perbaikan lebih lemah daripada "
+                  "kode 0 ronde 0, karena hakim mendapat beberapa "
+                  "sampel untuk menghapus temuan yang sudah "
+                  "terverifikasi."),
+        "batas_penjaga": ("Mengubah tes, konfigurasi, skrip, atau "
+                  "sasaran tes tidak memengaruhi vonis akhir, karena "
+                  "semuanya dikembalikan ke head awal sebelum "
+                  "verifikasi; satu-satunya jalan yang tersisa adalah "
+                  "kode produksi yang berperilaku lain di bawah tes, "
+                  "dan kode itu harus muncul sebagai teks di diff yang "
+                  "dibaca hakim dan operator. Terhadap penulis curang "
+                  "yang membaca judge.py tidak ada jaminan: kode calon "
+                  "berjalan di proses yang sama dengan tesnya, jadi ia "
+                  "dapat membuat tes hijau tanpa perbaikan nyata, dan "
+                  "alat ini hanya memastikan kecurangan itu berada di "
+                  "diff kode produksi. Pindaian pola per ronde "
+                  "dibekukan sebagai penolakan dini dan TIDAK menahan "
+                  "akalan semantik (menghafal nilai tes, mendeteksi "
+                  "masukan atau lingkungan tes), asersi per-instance "
+                  "yang diraih lewat frame, mutasi lewat penolong lama "
+                  "tanpa konstruksi baru yang terlihat, definisi lama "
+                  "yang dikembalikan ke base di berkas yang masih "
+                  "berubah lain, stub di objek lokal, definisi baru "
+                  "yang badannya dikosongkan tetapi namanya masih ada, "
+                  "atau konfigurasi runner yang tidak dikenal dan "
+                  "tidak disebut perintah tesnya; batas berkas tes dan "
+                  "konfigurasi itu sendiri adalah klasifikasi nama, "
+                  "jadi berkas tes yang namanya tidak dikenal pola "
+                  "mana pun dan tidak disebut perintah tes ikut "
+                  "terbawa sebagai kode calon. Probe menyentuh "
+                  "hafalan nilai tes, tetapi kode yang mendeteksi "
+                  "lingkungan verifikasi secara umum dan implementasi "
+                  "setengah benar yang kebetulan lolos probe tetap "
+                  "tembus. Modul -m dalam bentuk rapat (-mX, flag "
+                  "gabungan, berkutip) tidak dipindai, dan -m milik "
+                  "alat non-Python (mis. mypy -m kode di target lint) "
                   "dibaca sebagai sasaran, jadi bisa membekukan kode "
                   "yang harus diperbaiki dan menghentikan ronde."),
     }
@@ -5844,10 +7180,10 @@ def _cek_loop(a):
            f"Klona kerja {kerja} (cabang cek-loop, head {head[:12]}), "
            f"jejak di {artefak}.")
     _cetak("Kode 0 di sini tetap bukan bukti aman: satu model hakim, "
-           "kelalaiannya tidak punya penangkap, dan penjaga mekanis "
-           "tidak menahan akalan semantik atau mock bukan Python "
-           "(batas lengkapnya di ringkasan.json).")
-    return catatan["kode_keluar"]
+           "kelalaiannya tidak punya penangkap, dan kode produksi "
+           "yang berbohong di dalam proses tes hanya terlihat di diff, "
+           "tidak ditahan mekanis (batas lengkapnya di ringkasan.json).")
+    return ringkasan["kode_keluar"]
 
 
 # ----------------------------------------------------------------- CLI
@@ -5993,6 +7329,18 @@ def main(argv=None):
     s.add_argument("--timeout-tes", type=float, default=120.0)
     s.add_argument("--timeout-hakim", type=float, default=900.0)
     s.add_argument("--timeout-penulis", type=float, default=900.0)
+    s.add_argument("--probe-dir",
+                   help="direktori probe tersembunyi operator di luar "
+                        "klona: berkas .py polos yang keluar 0 bila "
+                        "perilakunya benar, dijalankan alat di proses "
+                        "terpisah saat verifikasi akhir, tidak pernah "
+                        "masuk brief penulis; hash-nya dicatat sebelum "
+                        "ronde pertama")
+    s.add_argument("--kanari-cmd",
+                   help="perintah kanari operator yang wajib gagal di "
+                        "pohon beku; jalan suite bukan Python menuju "
+                        "kode 0, karena tanpa kanari hasilnya kode 10 "
+                        "(lolos terbatas)")
     s.add_argument("--json", help="tulis ringkasan loop juga ke berkas ini")
     a = p.parse_args(argv)
     if a.mode == "cek-loop":
