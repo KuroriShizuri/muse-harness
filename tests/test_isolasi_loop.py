@@ -13,8 +13,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import judge  # noqa: E402
 import test_cek_loop  # noqa: E402
+
+import judge  # noqa: E402
 
 TES_KUAT = ("import unittest\nfrom kode import kurang\n\n\n"
             "class T(unittest.TestCase):\n"

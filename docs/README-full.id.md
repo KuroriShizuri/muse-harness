@@ -20,8 +20,11 @@ berbukti kutipan, suntikan kutipan karangan teruji sintetis 0/120 sampai
 ke daftar operator, dan recall daftar 19/20. Yang belum diklaim sama
 jelasnya: belum ada validasi manusia, angka 42/42 bukan presisi
 terhadap kebenaran, dan hakim kedua belum terukur dalam laporan itu.
-Windows sekarang diuji CI bersama Ubuntu dan macOS, yang membuktikan
-tesnya lulus di sana, bukan bahwa operator pernah memakainya di sana.
+Windows tidak didukung: sejak mode cek/cek-loop masuk, baterai tesnya
+gagal di sana (run CI 50875875083 windows 3.10: 139 failures dan 17
+errors dari 399 tes) dan job Windows di CI hanya non-blocking
+berlabel jelas. Matriks yang mengikat Ubuntu dan macOS; Linux
+platform yang dipakai operator.
 
 Kode lama di [`arsip/`](../arsip/) berstatus advisory, tidak dipelihara,
 dan jangan dipakai sebagai gate, karena pemblokir markdown di sana
@@ -784,8 +787,10 @@ Klaim operator-tested di atas hanya berlaku bila syarat ini dipenuhi:
 
 Di luar syarat itu — multi-user, isi bermusuhan, penulisan bersamaan
 pada masukan — alat ini tidak diklaim apa-apa. Klaim operator-tested
-juga hanya milik Linux: Windows dan macOS lulus CI sejak 1.2.0, tapi
-operator belum pernah memakai alat ini di sana.
+juga hanya milik Linux: macOS ada di matriks CI yang mengikat tapi
+operator belum pernah memakai alat ini di sana, dan Windows tidak
+didukung sejak mode cek/cek-loop masuk (baterainya gagal di sana;
+job Windows di CI non-blocking berlabel jelas).
 
 ## Bagaimana alatnya memutuskan
 
@@ -1023,15 +1028,24 @@ membeli keamanan yang nyata untuk pemakaian ini.
 - **Diff saja yang dinilai.** Cacat lama yang tidak disentuh rentang
   ini tidak terlihat hakim, dan perilaku yang hanya muncul saat kode
   dijalankan tertangkap hanya sejauh log tes menunjukkannya.
-- **Windows dan macOS diuji CI, belum dipakai operator.** Matriks CI
-  menjalankan seluruh tes dan contohnya di Ubuntu, Windows, dan macOS
-  pada Python 3.10 dan 3.13. CI Windows pertama menemukan kegagalan
-  nyata, terutama keluaran cp1252 yang menjatuhkan prompt, dan
-  perbaikannya ada di `CHANGELOG.md`. Yang belum ada adalah pemakaian
-  sungguhan di sana, dan satu bagian tes nama berkas ber-kutip, tab,
-  dan newline hanya jalan di POSIX karena NTFS menolak nama seperti
-  itu di pohon kerja, padahal commit dari Linux bisa membawanya ke
-  clone Windows; jalur itu belum teruji di sana, bukan mustahil.
+- **Windows tidak didukung; macOS diuji CI, belum dipakai operator.**
+  Matriks CI yang mengikat menjalankan seluruh tes dan contohnya di
+  Ubuntu dan macOS pada Python 3.10 dan 3.13. Windows lulus CI pada
+  era triase (CI Windows pertama menemukan kegagalan nyata, terutama
+  keluaran cp1252 yang menjatuhkan prompt, dan perbaikannya ada di
+  `CHANGELOG.md`), tetapi sejak mode cek/cek-loop masuk baterainya
+  gagal di sana: run 50875875083 windows 3.10 mencatat 139 failures,
+  17 errors, dan 13 skipped dari 399 tes, terutama karena eksekusi
+  tes dan snapshot lingkungannya memakai mekanisme POSIX
+  (`preexec_fn`, process group, tata letak venv `lib`/`bin`,
+  pemecahan perintah `shlex`) tanpa padanan setara di Windows. Job
+  Windows di CI tetap menjalankan seluruh baterai sebagai
+  non-blocking berlabel jelas supaya kegagalan itu terlihat, bukan
+  sebagai bukti dukungan. Satu bagian tes nama berkas ber-kutip,
+  tab, dan newline juga hanya jalan di POSIX karena NTFS menolak
+  nama seperti itu di pohon kerja, padahal commit dari Linux bisa
+  membawanya ke clone Windows; jalur itu belum teruji di sana, bukan
+  mustahil.
 - **Isi biner, submodule, dan pointer Git LFS tidak dinilai.** Berkas
   yang mengandung NUL hanya terlihat kepala diffnya, gitlink submodule
   hanya terlihat hashnya, dan pointer Git LFS hanya terlihat teks

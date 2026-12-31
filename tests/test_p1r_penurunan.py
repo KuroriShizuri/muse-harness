@@ -20,8 +20,9 @@ from pathlib import Path
 AKAR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(AKAR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import judge  # noqa: E402
 import test_cek_loop  # noqa: E402
+
+import judge  # noqa: E402
 
 PEMLOKIR = ('satu("Pemblokir", "+    return a - b", "cacat", '
             '"K-CODE-01")\n')

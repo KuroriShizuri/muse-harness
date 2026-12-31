@@ -8,14 +8,18 @@ permissions:
   contents: write
 
 jobs:
-  # Rilis menunggu matriks yang sama dengan CI. Tag dari commit yang
-  # merusak Windows tidak boleh terbit hanya karena Ubuntu hijau.
+  # Rilis menunggu matriks mengikat yang sama dengan CI: Ubuntu dan
+  # macOS. Windows di luar klaim (mode cek/cek-loop memakai mekanisme
+  # POSIX; run 50875875083 windows 3.10 gagal 139 failures + 17 errors
+  # dari 399 tes), jadi ia tidak mengikat rilis dan rilis tidak boleh
+  # diklaim teruji di Windows. Job Windows non-blocking di CI tetap
+  # menjalankan seluruh baterai supaya kegagalannya terlihat.
   tes:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v7

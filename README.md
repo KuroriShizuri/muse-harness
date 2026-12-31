@@ -221,9 +221,16 @@ symlinks, and malicious content are out of scope.
 - **Binary, submodule, and LFS content is not judged.** It is flagged
   as unproven in the block header, the log, and the terminal — but no
   machine forces the judge to act on that flag.
-- **Linux is the operator-tested platform.** CI runs the full suite on
-  Ubuntu, Windows, and macOS (Python 3.10 and 3.13), which proves the
-  tests pass there, not that the operator has used it there.
+- **Linux is the operator-tested platform, and Windows is not
+  supported.** The blocking CI matrix is Ubuntu and macOS (Python
+  3.10 and 3.13). Since the `cek`/`cek-loop` modes landed, test
+  execution and environment snapshotting rely on POSIX mechanisms
+  (`preexec_fn`, process groups, `lib`/`bin` venv layout, `shlex`
+  command splitting) with no Windows equivalent in this tool: the
+  Windows 3.10 CI run 50875875083 failed with 139 failures and 17
+  errors out of 399 tests. A clearly labelled non-blocking Windows
+  job still runs the full suite so that failure stays visible; it
+  does not make Windows a supported or passing platform.
 - **Prompts are never truncated.** A very large range makes a very
   large prompt (the tool warns above 400,000 characters). Split the
   range; do not expect summarization.

@@ -250,8 +250,10 @@ class TesBatasDanHarga(unittest.TestCase):
                       "yang disunting"):
             with self.subTest(frasa=frasa):
                 self.assertIn(frasa, keluar)
+        # README.md kini halaman depan Inggris; frasa batas/harga
+        # Indonesia yang dijaga tes ini hidup di dokumen penuhnya.
         readme = (Path(__file__).resolve().parent.parent
-                  / "README.md").read_text(encoding="utf-8")
+                  / "docs" / "README-full.id.md").read_text(encoding="utf-8")
         for frasa in ("tanda hubung, titik, garis miring, atau kolon",
                       "sesi:rahasia",
                       "baris pendek",

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Tes regresi dan kontrak baru ronde v5 (snapshot lengkap, Minor-saja, domain)."""
-import json
 import os
 import shutil
 import signal
@@ -15,8 +14,9 @@ from unittest import mock
 AKAR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(AKAR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import judge  # noqa: E402
 import test_cek_loop  # noqa: E402
+
+import judge  # noqa: E402
 
 JUDGE = AKAR / "judge.py"
 ENV = test_cek_loop.ENV

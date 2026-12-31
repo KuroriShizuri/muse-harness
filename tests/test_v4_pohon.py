@@ -4,8 +4,6 @@
 Jalankan: python3 -m unittest discover -s tests -p 'test_v4_pohon.py' -v
 """
 
-import hashlib
-import json
 import os
 import subprocess
 import sys
@@ -117,7 +115,7 @@ class TestSamakanPohonDenganBlob(unittest.TestCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "awal")
         
-        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "rev-parse", "HEAD")
         
         import shutil
         shutil.rmtree(self.repo / "dir")

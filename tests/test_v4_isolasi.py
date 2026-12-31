@@ -9,15 +9,11 @@ Non-interactive tests untuk mitigasi v4:
 Hanya di Linux dengan unshare tersedia. Semua tes Linux-only.
 """
 import hashlib
-import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -25,8 +21,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import judge
 
 
+def _netns_bisa_dipakai():
+    """Probe mekanis: runner CI bisa melarang user namespace
+    (unshare: write failed /proc/self/uid_map: Operation not
+    permitted) walau Linux dan /proc/sys/net ada. Alat sendiri
+    melaporkan keadaan itu sebagai tidak tersedia, jadi tes
+    prasyarat ini skip dengan alasan yang terdeteksi, bukan gagal."""
+    if not (sys.platform.startswith("linux") and shutil.which("unshare")):
+        return False
+    try:
+        r = subprocess.run(["unshare", "-rmn", "true"],
+                           capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
 class TestNetnsAvailable(unittest.TestCase):
     """Network namespace tersedia: unshare -rmn + loopback up."""
+
+    def setUp(self):
+        if not _netns_bisa_dipakai():
+            self.skipTest("unshare -rmn tidak bisa dipakai di host ini "
+                          "(user namespace dilarang/tidak tersedia)")
 
     @unittest.skipUnless(
         sys.platform.startswith("linux") and os.path.exists("/proc/sys/net"),

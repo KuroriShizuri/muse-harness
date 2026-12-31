@@ -1,16 +1,14 @@
-# -*- coding: utf-8 -*-
 """Tes _jangkauan_produksi dan _nama_tes fase v4.
 
 Tes ini dijalankan dengan: python3 -m unittest tests.test_v4_jangkauan -v
 Dari kanvas-v4/, membangun repo git sementara untuk reproduksi.
 """
-import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-import subprocess
-import shutil
 
 # Impor judge untuk akses langsung fungsi
 sys.path.insert(0, str(Path(__file__).parent.parent))

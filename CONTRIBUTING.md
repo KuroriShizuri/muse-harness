@@ -21,9 +21,11 @@ python laporan/verifikasi_gabungan.py
 ```
 
 Tesnya membangun repo git sungguhan di direktori sementara, jadi tidak
-butuh fixture dan tidak butuh jaringan. CI menjalankannya di Ubuntu,
-Windows, dan macOS; kalau perubahanmu menyentuh path, encoding, atau
-mode berkas, anggap Windows yang menentukan.
+butuh fixture dan tidak butuh jaringan. CI yang mengikat
+menjalankannya di Ubuntu dan macOS. Windows tidak didukung sejak mode
+cek/cek-loop masuk (baterainya gagal di sana; lihat README), dan job
+Windows di CI hanya non-blocking berlabel jelas supaya kegagalannya
+tetap terlihat.
 
 ## Aturan yang tidak bisa ditawar
 

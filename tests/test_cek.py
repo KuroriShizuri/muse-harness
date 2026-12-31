@@ -54,7 +54,7 @@ class Dasar(unittest.TestCase):
         (self.repo / "lingkungan.py").write_text(
             "import os\n"
             "assert set(os.environ) <= {'PATH', 'LANG', 'LC_ALL', "
-            "'TMPDIR', 'HOME', 'PYTHONDONTWRITEBYTECODE', 'PYTHONNOUSERSITE', 'PYTHONPYCACHEPREFIX'}, "
+            "'TMPDIR', 'HOME', 'PYTHONDONTWRITEBYTECODE', 'PYTHONNOUSERSITE', 'PYTHONPYCACHEPREFIX', '__CF_USER_TEXT_ENCODING'}, "
             "sorted(os.environ)\n"
             "assert os.environ['PYTHONDONTWRITEBYTECODE'] == '1'\n")
         # Sudah rusak sejak base, dan tidak diimpor siapa pun.

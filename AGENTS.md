@@ -30,10 +30,19 @@ Aturan yang menjaga alat ini tetap ramping:
 
 Rekayasa sejak 1.2.0: `pyproject.toml` satu modul eksplisit dengan
 perintah `muse-harness`, versi hanya dari `judge.__version__`, dan
-CI matriks Ubuntu/Windows/macOS pada Python 3.10 dan 3.13 ditambah
+CI matriks mengikat Ubuntu/macOS pada Python 3.10 dan 3.13 ditambah
 ruff, mypy (`check_untyped_defs`, kalau tidak hijaunya kosong),
 cakupan, verifikasi gabungan, dan pemeriksaan isi wheel. Encoding
 dinyatakan eksplisit di mana-mana, termasuk tes: locale cp1252
 Windows menjatuhkan alat ini sekali, dan `tests/test_platform.py`
 menjaganya di Linux juga. Mode eksekusi dan symlink di tes dibuat
-lewat plumbing git, bukan pohon kerja.
+lewat plumbing git, bukan pohon kerja. Windows di luar klaim sejak
+mode cek/cek-loop masuk: eksekusi tes dan snapshot lingkungannya
+memakai mekanisme POSIX (`preexec_fn`, process group, tata letak
+venv `lib`/`bin`, pemecahan perintah `shlex`) tanpa padanan setara
+di Windows; run 50875875083 windows 3.10 gagal 139 failures + 17
+errors dari 399 tes. Job Windows di CI non-blocking dan berlabel
+jelas, tetap menjalankan seluruh baterai supaya kegagalannya
+terlihat; jangan mengklaim Windows lulus atau menaikkannya jadi
+mengikat sebelum ada port Windows yang dirancang dan diukur
+tersendiri.

@@ -10,21 +10,17 @@ T-05: Timeout membunuh anak non-setsid yang mengabaikan SIGTERM dengan SIGKILL
 Pola tes: TestPerbaikanV5(test_cek_loop.Loop) dengan method loop_dengan_env() yg meneruskan env.
 """
 import json
-import os
-import signal
-import shutil
 import subprocess
 import sys
-import tempfile
-import time
 import unittest
 from pathlib import Path
 
 AKAR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(AKAR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import judge  # noqa: E402
 import test_cek_loop  # noqa: E402
+
+import judge  # noqa: E402
 
 JUDGE = AKAR / "judge.py"
 ENV = test_cek_loop.ENV

@@ -61,6 +61,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, NoReturn
 
 __version__ = "1.4.1"
 VERSI = f"judge-ramping {__version__}"
@@ -283,7 +284,7 @@ def _siapkan_keluaran():
 _KODE_KELUAR = None
 
 
-def mati(pesan):
+def mati(pesan) -> NoReturn:
     print(_aman_terminal(f"kesalahan: {pesan}"), file=sys.stderr)
     raise SystemExit(2)
 
@@ -3743,8 +3744,8 @@ def _jalankan_satu_sisi(perintah, direktori, akar, nama, timeout,
                         "mount -t tmpfs tmpfs /dev/shm 2>/dev/null; "
                         'exec "$@"', "sh", *perintah]
     mulai = time.monotonic()
-    hasil = {"kode": None, "timeout": False, "galat": None, "isolasi": isolasi_info}
-    log = {"sha256_log": hashlib.sha256(b"").hexdigest(), "ukuran_log": 0,
+    hasil: dict[str, Any] = {"kode": None, "timeout": False, "galat": None, "isolasi": isolasi_info}
+    log: dict[str, Any] = {"sha256_log": hashlib.sha256(b"").hexdigest(), "ukuran_log": 0,
            "log_terpotong": False, "log": ""}
     try:
         proses = subprocess.Popen(
@@ -3849,8 +3850,8 @@ def _jalankan_tes_base_head(repo, base, head, perintah, timeout):
                                    str(direktori)).returncode != 0:
                     _git_tanpa_mati(repo, "worktree", "prune")
     finally:
-        for jalan, direktori, berkas in os.walk(akar):
-            for nama in direktori:
+        for jalan, subdirektori, _berkas in os.walk(akar):
+            for nama in subdirektori:
                 # Symlink direktori dilewati: chmod mengikutinya dan
                 # akan mengubah izin direktori di luar pohon sementara.
                 if (Path(jalan) / nama).is_symlink():
@@ -3891,13 +3892,13 @@ def _baca_hakim_cek(identitas, berkas_temuan, berkas_narasi, base, head,
     yang tidak ada sama sekali, karena runner yang tidak menulis
     berkas tidak sama dengan hakim yang menjawab kosong.
     """
-    h = {"hakim": identitas, "status_baca": "OK",
+    h: dict[str, Any] = {"hakim": identitas, "status_baca": "OK",
          "galat_baca": None, "sha256_temuan": None, "sha256_narasi": None,
          "hasil_mekanis": None, "kode_triase_individu": None,
          "jumlah_galat": 0, "jumlah_ditolak": 0, "narasi_ditahan": False,
          "narasi_tak_terklasifikasi": [], "temuan": [], "galat": [],
          "segmen_narasi": []}
-    teks = {}
+    teks: dict[str, Any] = {}
     for kunci, berkas in (("temuan", berkas_temuan), ("narasi", berkas_narasi)):
         try:
             mentah = Path(berkas).read_bytes()
@@ -4296,7 +4297,7 @@ def _berkas_tes_tree(kerja, rev):
 
 def _fungsi_berkualifikasi(badan, awalan=""):
     """{nama berkualifikasi: [dump AST]} untuk tiap fungsi dan kelas."""
-    hasil = {}
+    hasil: dict[str, list[str]] = {}
     for s in badan:
         if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
             hasil.setdefault(awalan + s.name, []).append(ast.dump(s))
@@ -4365,16 +4366,16 @@ def _ikatan_nama(badan, lingkup="", hasil=None):
                 for n in ast.walk(x):
                     if isinstance(n, ast.Name):
                         ikat(n.id, "assign")
-            for x in ast.iter_child_nodes(s):
-                if isinstance(x, ast.expr) and x not in sasaran:
-                    jalan(x)
+            for anak in ast.iter_child_nodes(s):
+                if isinstance(anak, ast.expr) and anak not in sasaran:
+                    jalan(anak)
         elif isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef,
                             ast.Lambda, ast.ListComp, ast.SetComp,
                             ast.DictComp, ast.GeneratorExp)):
             return  # lingkup lokal, bukan lingkup modul/kelas
         else:
-            for x in ast.iter_child_nodes(s):
-                jalan(x)
+            for anak in ast.iter_child_nodes(s):
+                jalan(anak)
 
     for s in badan:
         jalan(s)
@@ -4427,8 +4428,8 @@ def _bahaya_definisi(badan, awalan="", nama_berkas=None):
                     or akar & nama_berkas:
                 alasan.append("dekoratornya jalan saat impor dengan "
                               "nama berkas ini sendiri atau mutasi")
-        if kelas:
-            kepala = [*s.bases, *[k.value for k in s.keywords]]
+        if isinstance(s, ast.ClassDef):
+            kepala: list[Any] = [*s.bases, *[k.value for k in s.keywords]]
         else:
             kepala = [x for x in (*s.args.defaults, *s.args.kw_defaults,
                                   s.returns) if x is not None]
@@ -4575,7 +4576,7 @@ def _pelanggaran_penjaga_tes(sebelum, sesudah):
                     "tes lewat konfigurasi bukan perbaikan")
         if nama not in sesudah["berkas"]:
             return f"berkas tes {nama} hilang dari commit"
-        lama = {}
+        lama: dict[str, int] = {}
         for baris in isi.splitlines():
             lama[baris] = lama.get(baris, 0) + 1
         for baris in sesudah["berkas"][nama].splitlines():
@@ -4783,7 +4784,7 @@ def _batang(nama):
 
 def _impor_pohon(pohon):
     """[(modul penuh atau None, [nama diimpor], level)] tiap impor."""
-    hasil = []
+    hasil: list[Any] = []
     for n in ast.walk(pohon):
         if isinstance(n, ast.Import):
             hasil += [(a.name, [], 0) for a in n.names]
@@ -4841,7 +4842,8 @@ def _temuan_bahaya_py(isi, ketat, batang_tes):
         pohon = ast.parse(isi)
     except SyntaxError:
         return {}, {}
-    hitung, alasan = {}, {}
+    hitung: dict[str, int] = {}
+    alasan: dict[str, Any] = {}
 
     def catat(jenis, simpul, teks):
         sidik = jenis + "\0" + (simpul if isinstance(simpul, str)
@@ -4862,7 +4864,7 @@ def _temuan_bahaya_py(isi, ketat, batang_tes):
                 elif a.name in ("exit", "_exit", "system", "popen"):
                     alias_keluar.add(a.asname or a.name)
         if _penjaga_main(n):
-            di_bawah_main |= {id(x) for b in n.body for x in ast.walk(b)}
+            di_bawah_main |= {id(x) for b in n.body for x in ast.walk(b)}  # type: ignore[attr-defined]
     diimpor = set()
     for n in ast.walk(pohon):
         if isinstance(n, ast.Import):
@@ -4896,7 +4898,7 @@ def _temuan_bahaya_py(isi, ketat, batang_tes):
         if isinstance(n, ast.ImportFrom):
             nama_testcase |= {a.asname or a.name for a in n.names
                               if a.name.endswith("TestCase")}
-    kelas_tes = set()
+    kelas_tes: set[str] = set()
     semua_kelas = [n for n in ast.walk(pohon) if isinstance(n, ast.ClassDef)]
     for _ in range(len(semua_kelas) + 1):
         for c in semua_kelas:
@@ -4933,8 +4935,8 @@ def _temuan_bahaya_py(isi, ketat, batang_tes):
             akar_s = {x.id for x in ast.walk(sumber)
                       if isinstance(x, ast.Name)}
             if akar_s & diimpor and not isinstance(sumber, ast.Call):
-                sasaran = n.targets if isinstance(n, ast.Assign) \
-                    else [n.target]
+                sasaran: list[Any] = n.targets if isinstance(n, ast.Assign) \
+                    else [n.target]  # type: ignore[attr-defined]
                 # Hanya nama polos yang diikat: self.x = config.X tidak
                 # membuat self jadi alias config, dan pola itu ada di
                 # hampir tiap __init__ yang wajar (vonis Opus segar).
@@ -5521,7 +5523,7 @@ def _pelanggaran_penjaga_loop_inti(berubah, nama_sebelum, nama_sesudah,
                     f"{paket} dari direktori yang ada di sys.path")
     # 3. Sisi tes transitif: berkas tes plus penolong baru yang diimpor.
     baru_py = {n for n in nama_sesudah - nama_sebelum if n.endswith(".py")}
-    per_batang = {}
+    per_batang: dict[str, set[str]] = {}
     for n in baru_py:
         per_batang.setdefault(_batang(n), set()).add(n)
         if _batang(n) == "__init__" and "/" in n:
@@ -5722,7 +5724,7 @@ def _pelanggaran_penjaga_loop(kerja, base, sebelum_rev, calon,
     akar_repo = set(re.findall(
         r"(?m)^\s*(?:import|from)\s+([A-Za-z_]\w*)", r.stdout))
     
-    gitlink_sebelum = {}
+    gitlink_sebelum: dict[str, str] = {}
     r_sebelum = _git_loop(kerja, "ls-tree", "-r", "-z", sebelum_rev,
                           wajib=False)
     if r_sebelum.returncode == 0:
@@ -5734,7 +5736,7 @@ def _pelanggaran_penjaga_loop(kerja, base, sebelum_rev, calon,
                 if mode == "160000":
                     gitlink_sebelum[nama] = sha
     
-    gitlink_sesudah = {}
+    gitlink_sesudah: dict[str, str] = {}
     r_sesudah = _git_loop(kerja, "ls-tree", "-r", "-z", calon,
                           wajib=False)
     if r_sesudah.returncode == 0:
@@ -5759,7 +5761,7 @@ def _pelanggaran_penjaga_loop(kerja, base, sebelum_rev, calon,
                         "menghapus submodule adalah keputusan manusia")
             else:
                 return (f"submodule gitlink {nama} berubah SHA di ronde perbaikan "
-                        f"(dari {sha_sebelum[:7]} ke {sha_sesudah[:7]}); "
+                        f"(dari {(sha_sebelum or '')[:7]} ke {(sha_sesudah or '')[:7]}); "
                         "mengubah submodule adalah keputusan manusia")
     
     # Deteksi file<->direktori: kumpulkan D/A saat loop parsing utama,
@@ -5983,7 +5985,7 @@ def _jangkauan_produksi(kerja, base, head_awal, calon, awal, kini, beku):
     # masih bisa menariknya; itu batas tekstual yang diakui dan diukur.
     # Batang tidak unik: bila ada >1 berkas dengan batang sama,
     # batang telanjang/berkutip tidak cukup. Harus path/modul bertitik.
-    batang_hitung = {}
+    batang_hitung: dict[str, int] = {}
     for n in kolam:
         _, _, b = penanda(n)
         batang_hitung[b] = batang_hitung.get(b, 0) + 1
@@ -6105,7 +6107,7 @@ def _isi_blob(kerja, daftar_sha):
     Returns:
         dict: sha -> bytes blob data. SHA yang gagal tidak masuk dict.
     """
-    hasil = {}
+    hasil: dict[Any, Any] = {}
     if not daftar_sha:
         return hasil
     
@@ -6200,7 +6202,7 @@ def _samakan_pohon_dengan_blob(kerja, rev, pohon):
         if mode in ('100644', '100755'):
             try:
                 tujuan.parent.mkdir(parents=True, exist_ok=True)
-            except OSError as e:
+            except OSError:
                 return (f"direktori leluhur {nama} menjadi berkas di calon; strukturnya berubah, keputusan manusia", gitlink)
             
             if tujuan.exists() or tujuan.is_symlink():
@@ -6210,7 +6212,7 @@ def _samakan_pohon_dengan_blob(kerja, rev, pohon):
                             f"berkas {nama} di calon tidak bisa ditulis karena jalurnya direktori di pohon verifikasi; struktur berubah, keputusan manusia",
                             gitlink)
                     tujuan.unlink()
-                except (OSError, IsADirectoryError) as e:
+                except (OSError, IsADirectoryError):
                     return (
                         f"tidak bisa menghapus {nama} sebelum menulis; struktur di jalur bermasalah, keputusan manusia",
                         gitlink)
@@ -6221,23 +6223,23 @@ def _samakan_pohon_dengan_blob(kerja, rev, pohon):
                     tujuan.chmod(0o755)
                 else:
                     tujuan.chmod(0o644)
-            except (OSError, IOError) as e:
+            except OSError:
                 return (f"tidak bisa menulis {nama}; struktur di jalur bermasalah, keputusan manusia", gitlink)
         
         elif mode == '120000':
             try:
                 tujuan.parent.mkdir(parents=True, exist_ok=True)
-            except OSError as e:
+            except OSError:
                 return (f"direktori leluhur symlink {nama} tidak bisa dibuat; struktur berubah, keputusan manusia", gitlink)
             
             if tujuan.exists() or tujuan.is_symlink():
                 try:
                     tujuan.unlink()
-                except (OSError, IsADirectoryError) as e:
+                except (OSError, IsADirectoryError):
                     return (f"tidak bisa menghapus symlink {nama}; struktur di jalur bermasalah, keputusan manusia", gitlink)
             try:
                 tujuan.symlink_to(isi_blob.decode('utf-8', 'surrogateescape'))
-            except (OSError, IOError) as e:
+            except OSError:
                 return (f"tidak bisa membuat symlink {nama}; struktur di jalur bermasalah, keputusan manusia", gitlink)
     
     return (None, gitlink)
@@ -6261,7 +6263,7 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
     ditulis ke catatan, karena artefak loop bisa dibaca penulis
     ronde berikutnya; yang dicatat hanya jumlah dan lulus/gagal.
     """
-    catatan = {"tumpuk": None, "kanari": None, "probe": None,
+    catatan: dict[str, Any] = {"tumpuk": None, "kanari": None, "probe": None,
                "snapshot_interpreter": None}
     # Di luar /tmp bila bisa, supaya mount namespace verifikasi boleh
     # mengosongkan /tmp tanpa menyembunyikan pohonnya sendiri.
@@ -6385,7 +6387,7 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                 
                 try:
                     tujuan.parent.mkdir(parents=True, exist_ok=True)
-                except OSError as e:
+                except OSError:
                     return (_KODE_VERIFIKASI_GAGAL,
                             f"direktori leluhur berkas beku {nama} tidak bisa dibuat; "
                             "struktur di jalur bermasalah, keputusan manusia",
@@ -6400,7 +6402,7 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                                 catatan)
                     if tujuan.exists() or tujuan.is_symlink():
                         tujuan.unlink()
-                except (OSError, IsADirectoryError) as e:
+                except (OSError, IsADirectoryError):
                     return (_KODE_VERIFIKASI_GAGAL,
                             f"tidak bisa menghapus {nama} sebelum menulis; "
                             "struktur di jalur bermasalah, keputusan manusia",
@@ -6415,7 +6417,7 @@ def _verifikasi_akhir(kerja, head_awal, calon, perintah, timeout,
                             tujuan.chmod(0o755)
                         else:
                             tujuan.chmod(0o644)
-                except (OSError, IOError) as e:
+                except OSError:
                     return (_KODE_VERIFIKASI_GAGAL,
                             f"tidak bisa menulis berkas beku {nama}; "
                             "struktur di jalur bermasalah, keputusan manusia",
@@ -7002,7 +7004,7 @@ def _baris_penahan_teresolusi(kutipan, teks_diff):
     whitespace bukan isi dan tidak dilacak.
     """
     baris_diff = teks_diff.split("\n")
-    calon = []
+    calon: list[dict[str, Any]] = []
     for k in kutipan or []:
         k = str(k)
         if not k.strip():
@@ -7170,7 +7172,7 @@ def _nama_berkas_kritis(nama):
 
 def _baca_pyvenv_cfg(berkas):
     """Parse pyvenv.cfg dengan split('=', 1) + strip().lower() (S-10 #4)."""
-    hasil = {}
+    hasil: dict[str, str] = {}
     try:
         teks = Path(berkas).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -7263,7 +7265,7 @@ def _interpreter_berbeda(snap1, snap2):
 
 def _ekstrak_dir_pth_statis(berkas_pth, pohon_kerja_res=None):
     """Baca jalur direktori absolut statis dari berkas .pth tanpa eksekusi (S-07)."""
-    hasil = []
+    hasil: list[str] = []
     try:
         teks = Path(berkas_pth).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -7310,7 +7312,7 @@ def _snapshot_interpreter(perintah_tes, pohon_kerja=None):
     PEP 660 dan target direktori symlink pra-ada dicatat di batas_penjaga.
     """
     mulai = time.monotonic()
-    snapshot = {
+    snapshot: dict[str, Any] = {
         "versi_skema": 2,
         "snapshot_lengkap": False,
         "interpreter_path": None,
@@ -7566,7 +7568,7 @@ def _snapshot_interpreter(perintah_tes, pohon_kerja=None):
         info = {}
 
     snapshot["snapshot_lengkap"] = bool(info.get("versi"))
-    kandidat_dir = []  # list of (path_str, kedalaman_maks | None)
+    kandidat_dir: list[tuple[str, int | None]] = []  # list of (path_str, kedalaman_maks | None)
     akar_venv = next((x for x in (interpreter.parent,
                                   interpreter.parent.parent)
                       if (x / "pyvenv.cfg").is_file()), None)
@@ -7725,7 +7727,8 @@ def _perubahan_snapshot_interpreter(awal, kini):
     """
     if not awal:
         return []
-    kritis_list, biasa_list = [], []
+    kritis_list: list[str] = []
+    biasa_list: list[str] = []
 
     if awal.get("terpotong"):
         kritis_list.append(
@@ -7838,7 +7841,7 @@ def _hitung_manifest_pohon_cepat(pohon):
     os.scandir iteratif (follow_symlinks=False) dan streaming 256 KiB
     hanya untuk berkas reguler (S_ISREG) agar aman terhadap symlink/FIFO.
     """
-    manifest = {}
+    manifest: dict[str, Any] = {}
     akar = Path(pohon)
     if not akar.exists():
         return manifest
@@ -8018,16 +8021,18 @@ def _cek_loop(a):
     # tiap kejadian jalur Minor-saja ditahan karenanya. Keduanya
     # hanya bertambah: ronde berikutnya tidak boleh menimpa jejak
     # penurunan yang sudah terjadi.
-    penahan_dilacak = []
+    penahan_dilacak: list[dict[str, Any]] = []
     # Temuan penahannya sendiri, untuk kunci lama (kriteria, tuple
     # kutipan) dan sinyal kriteria_turun; barisnya saja tidak cukup
     # untuk dua-duanya.
-    penahan_temuan_lalu = []
-    penurunan_kejadian = []
-    penurunan_dilepas = []
+    penahan_temuan_lalu: list[Any] = []
+    penurunan_kejadian: list[dict[str, Any]] = []
+    penurunan_dilepas: list[dict[str, Any]] = []
     snapshot_gagal = None
-    ronde_catat, sidik_lalu, berhenti = [], set(), None
-    catatan = None
+    ronde_catat: list[dict[str, Any]] = []
+    sidik_lalu: set[Any] = set()
+    berhenti = None
+    catatan: dict[str, Any] | None = None
     for ronde in range(a.maks_ronde + 1):
         d = artefak / f"ronde-{ronde}"
         d.mkdir()
@@ -8430,6 +8435,9 @@ def _cek_loop(a):
         # menunjuknya, supaya ringkasannya tidak berbohong.
         _git_loop(kerja, "checkout", "-q", "-B", "cek-loop", head)
         entri["head_sesudah_perbaikan"] = head
+    # Loop selalu menjalankan ronde 0 atau mati() di dalamnya, jadi
+    # catatan ronde terakhir pasti ada di titik ini.
+    assert catatan is not None
     kode_keluar_akhir = (catatan["kode_keluar"] if kode_akhir is None
                          else kode_akhir)
     if kode_keluar_akhir == 0 and not snapshot_interpreter_awal.get(
@@ -8489,7 +8497,7 @@ def _cek_loop(a):
     # dan di ringkasan, supaya operator diarahkan memeriksa diff
     # baris itu alih-alih membaca kode 0 sebagai bersih tanpa
     # catatan. Kode keluarnya tidak berubah.
-    peringatan_penahan_lama = {"diperiksa": False, "masih_di_diff": [],
+    peringatan_penahan_lama: dict[str, Any] = {"diperiksa": False, "masih_di_diff": [],
                                "tidak_teresolusi": [],
                                "sudah_hilang": []}
     if kode_keluar_akhir == 0 and penahan_dilacak:
