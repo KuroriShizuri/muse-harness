@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Veto bila ada pola secret di berkas teks pohon kerja.
+"""Veto when present pattern secret at file text tree work.
 
-Melaporkan berkas:baris + nama pola saja, TIDAK PERNAH mencetak
-nilai secret-nya. Pengecualian sempit di
+Report file:line + name pattern only, NO EVER mencetak
+score secret-its. Exception narrow at
 checks/secrets-allowlist.txt, format utama:
-path-relatif-persis:nomor-baris:nama-pola
-Format lama path-substring:nama-pola masih diterima untuk
-kompatibilitas, tetapi entri baru wajib memakai baris persis
-beserta bukti fixture-nya sebagai komentar. Allowlist tidak
-pernah mengecualikan satu direktori utuh.
+path-relatif-exactly:number-line:name-pattern
+Format old path-substring:name-pattern still accepted purpose
+kompatibilitas, but entry new required use line exactly
+beserta evidence fixture-its like comment. Allowlist no
+ever mengecualikan one directory whole.
 """
 import os
 import re
@@ -60,8 +60,8 @@ def allowlisted(allow, path, line_no, name):
             continue
         if allowed_line is not None and allowed_line != line_no:
             continue
-        # Entri berpath lengkap harus cocok persis (atau sebagai
-        # suffix path relatif), bukan sekadar substring longgar.
+        # Entry berpath complete must matches exactly (alternatively like
+        # suffix path relatif), non sekadar substring longgar.
         if "/" in sub:
             if path == sub or path.endswith("/" + sub):
                 return True
@@ -90,7 +90,7 @@ def candidate_files():
 
 def main() -> int:
     allow = load_allowlist()
-    gagal = 0
+    failed = 0
     for path in candidate_files():
         parts = set(path.split(os.sep))
         if parts & SKIP_DIRS:
@@ -100,8 +100,8 @@ def main() -> int:
         base = os.path.basename(path)
         if base == ".env" or (base.startswith(".env.") and
                               not base.endswith(".example")):
-            print(f"FAIL secret: berkas env ikut pohon kerja: {path}")
-            gagal += 1
+            print(f"FAIL secret: file env included tree work: {path}")
+            failed += 1
             continue
         try:
             with open(path, encoding="utf-8", errors="strict") as fh:
@@ -116,12 +116,12 @@ def main() -> int:
                     continue
                 if allowlisted(allow, path, i, name):
                     continue
-                print(f"FAIL secret pola {name} di {path}:{i} "
-                      f"(nilai tidak dicetak)")
-                gagal += 1
-    if not gagal:
-        print("OK tidak ada pola secret")
-    return 1 if gagal else 0
+                print(f"FAIL secret pattern {name} at {path}:{i} "
+                      f"(score no dicetak)")
+                failed += 1
+    if not failed:
+        print("OK no present pattern secret")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

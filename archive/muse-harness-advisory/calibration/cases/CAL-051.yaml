@@ -1,0 +1,11 @@
+case_id: CAL-051
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: docs/patterns.md
+  summary: "Numbering section in document loncat: after section 3 directly section 5."
+  locus: docs/patterns.md
+expect:
+  verdict: VALID
+notes: "Note author: numbering section in document loncat."

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "muse-harness"
 dynamic = ["version"]
-description = "Bantuan triase untuk satu operator: memeriksa kutipan temuan hakim LLM terhadap diff dari objek git sebelum operator membacanya. Bukan gerbang produksi."
+description = "Triage aid for one operator: verifies the quoted evidence in LLM-judge findings against a diff computed from git objects, before the operator reads them. Not a production gate."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -25,8 +25,9 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# Alat pengembangan dipatok persis; tidak ada dependensi runtime yang
-# perlu dikunci, karena judge.py hanya memakai pustaka baku dan git.
+# Development tools are pinned exactly; there are no runtime
+# dependencies to lock, because judge.py uses only the standard
+# library and git.
 dev = ["ruff==0.17.8", "mypy==2.5.0", "coverage==7.18.0", "build==1.6.1"]
 
 [project.urls]
@@ -34,12 +35,12 @@ Repository = "https://github.com/KuroriShizuri/muse-harness"
 Changelog = "https://github.com/KuroriShizuri/muse-harness/blob/main/CHANGELOG.md"
 
 [project.scripts]
-muse-harness = "judge:jalankan"
+muse-harness = "judge:run"
 
 [tool.setuptools]
-# Satu modul, disebut eksplisit. Penemuan otomatis tidak dipakai
-# karena arsip/ memuat harness lama berstatus advisory yang tidak
-# boleh ikut terbungkus, terimpor, atau punya entry point.
+# One module, named explicitly. Auto-discovery is not used because
+# archive/ holds the legacy advisory harness, which must not be
+# packaged, imported, or given an entry point.
 py-modules = ["judge"]
 
 [tool.setuptools.dynamic]
@@ -47,17 +48,17 @@ version = { attr = "judge.__version__" }
 
 [tool.ruff]
 target-version = "py310"
-# judge.py sengaja padat (titik koma, baris panjang di teks prompt);
-# gerbangnya kebenaran, bukan reformat. F = pyflakes, E9 = sintaks,
-# B = bugbear, UP = idiom usang, I = urutan impor.
+# judge.py is deliberately dense (semicolons, long lines in prompt
+# text); the gate is correctness, not reformatting. F = pyflakes,
+# E9 = syntax, B = bugbear, UP = outdated idioms, I = import order.
 [tool.ruff.lint]
 select = ["F", "E9", "B", "UP", "I", "BLE", "S110", "S112"]
 
 [tool.mypy]
 python_version = "3.10"
 files = "judge.py"
-# Fungsinya belum beranotasi penuh, jadi tanpa baris ini mypy
-# melewati hampir semuanya dan hijaunya tidak berarti apa-apa.
+# The functions are not fully annotated, so without this line mypy
+# would skip almost everything and its green would mean nothing.
 check_untyped_defs = true
 warn_unused_ignores = true
 

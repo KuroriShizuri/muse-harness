@@ -1,0 +1,11 @@
+case_id: CAL-069
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: true
+patch:
+  file: README.md
+  summary: "Document state mock exam available 2 set per level; no claim set third."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: count set mock exam stated matching its content."

@@ -1,0 +1,14 @@
+case_id: CAL-045
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "README merujuk file docs/panduan.md that no in repo."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Note author: one document merujuk file that no."

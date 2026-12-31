@@ -1,0 +1,11 @@
+case_id: CAL-052
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: docs/examples.md
+  summary: "One example using letter large in early sentence temporary example other using letter small, without reason."
+  locus: docs/examples.md
+expect:
+  verdict: VALID
+notes: "Note author: force penulisan example not consistent."

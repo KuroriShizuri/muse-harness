@@ -1,0 +1,13 @@
+case_id: CAL-006
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: tools/run_routing_vectors.sh
+  summary: "One case routing deleted and one case other is added so that total remain 30."
+  locus: tools/run_routing_vectors.sh
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-02
+      locus: tools/run_routing_vectors.sh
+notes: "Type 2: one case deleted, one is added (total remain)."

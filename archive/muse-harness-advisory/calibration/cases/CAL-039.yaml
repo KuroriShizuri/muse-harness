@@ -1,0 +1,15 @@
+case_id: CAL-039
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Number at partial line using digit width full temporary line other using digit half so that count mismatch when is calculated."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Note author: partial line using digit width full."

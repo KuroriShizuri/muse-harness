@@ -1,208 +1,221 @@
 # Changelog
 
-Formatnya mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/),
-dan versinya [SemVer](https://semver.org/lang/id/). Satu catatan yang
-mengikat semuanya: perubahan perilaku di sini tidak pernah menaikkan
-klaim pengukuran. Angka di README milik alat beku yang diukur, dan
-rilis yang lebih baru tidak mewarisinya diam-diam.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the versioning [SemVer](https://semver.org/). One note binds all
+of it: a behavior change here never raises a measurement claim. The
+numbers in the README belong to the frozen tool that was measured,
+and a newer release does not inherit them silently.
 
 ## [1.4.1] - 2026-12-22
 
-### Diperbaiki
+### Fixed
 
-- P-1R2, kutipan potongan baris di `cek-loop` (vonis Opus atas
-  v5b): pelacakan P-1R masih menormalisasi potongannya sendiri,
-  jadi potongan pendek, berprefiks `-`/`+`/spasi, dan potongan
-  komentar atau judul Markdown dilacak tanpa pernah bisa cocok
-  dan penahannya lepas walau barisnya tidak berubah, bahkan
-  lebih longgar daripada kunci lama 2e01407 untuk kutipan yang
-  persis sama. Sekarang tiap baris kutipan diresolusikan dulu ke
-  baris diff utuhnya atas teks mentah, yang tidak teresolusi
-  menahan tanpa syarat, dan kunci lama (kriteria, tuple kutipan)
-  hidup lagi sebagai syarat tahan tambahan. M-4 yang murah ikut
-  dikerjakan: setiap kode 0 yang punya riwayat penahan, termasuk
-  hakim nihil, mencetak `PERINGATAN PENAHAN LAMA` dan mencatat
-  baris yang masih ada, tidak teresolusi, atau baru hilang di
-  ringkasan tanpa mengubah kode keluarnya, dan sinyal
-  `kriteria_turun` untuk penurunan yang dilepas kembali ada.
-  Harga ketersediaannya ditulis lengkap di README dan `klaim`
-  (ekor baris, baris tetangga kutipan multi-baris, pemotongan
-  `//`, baris terhapus yang kembali sebagai konteks, kutipan
-  ambigu), brief penulis dibalik urutannya jadi bukti di diff
-  dulu, M-3 masuk `batas_penjaga`, dan klaim bahwa salah tebak
-  pemindai komentar selalu menahan dikoreksi: sisipan seperti
-  `return 0 // 1 or a - b` melepas penahan yang perilakunya
-  identik. Tesnya `tests/test_p1r2_potongan.py`; kelima kasus
-  potongan dan ambigu keluar kode 0 di salinan v5b dan kode 5
-  sekarang.
-- P-1R, penurunan severity di `cek-loop` (vonis Opus ulang atas
-  2e01407): kunci lama menuntut kesamaan kriteria dan seluruh tuple
-  kutipan dengan `Pemblokir` sebelumnya, jadi relabel kriteria,
-  kutipan yang bergeser ke baris tetangga, `Dokumen` atau kriteria
-  integritas yang turun ke `Minor`, dan sentuhan kosmetik berupa
-  komentar masih keluar kode 0 walau baris produksinya tidak berubah
-  secara perilaku. Sekarang tiap baris kutipan temuan yang menahan
-  (`Pemblokir`, `Dokumen`, dan 4 kriteria integritas) dilacak tanpa
-  label kriteria maupun severity, dan jalur `Minor`-saja ditahan
-  selama salah satu baris itu, sesudah prefiks diff, whitespace, dan
-  komentar dibuang, masih ada di diff `base..head` saat ini. Kutipan
-  `Minor` yang baru tidak ikut menentukan apa pun. Bentuk penuh
-  baris ikut disimpan supaya baris yang isinya memang komentar atau
-  judul Markdown tidak lenyap, dan pagar di dalam string tidak
-  dibuang sebagai komentar. Kelima masukan vonis dikunci tes hakim
-  terskrip (`tests/test_p1r_penurunan.py`, semuanya keluar 0 di kode
-  lama dan 5 sekarang) bersama dua kontrol sah; penulisan ulang
-  yang setara secara perilaku tetap tidak dikenali dan dicatat
-  sebagai batas, bukan diklaim tertangkap. Jejak penurunannya awet
-  lintas ronde (daftar kejadian yang hanya bertambah, bukan penanda
-  yang ditimpa), disebut di `berhenti_karena`, baris `CATATAN MINOR`
-  atau `PENURUNAN SEVERITY DITAHAN` di stdout, dan brief penulis
-  berikutnya menyebut baris lama mana yang masih menahan.
-- M-1R: snapshot lingkungan yang tidak lengkap sekarang punya tes
-  yang mengunci kode 10 secara terisolasi (kanari operator wajib
-  gagal dan memang terpakai, tumpuk beku hijau, jadi satu-satunya
-  sebabnya snapshot), dan konversinya disebut apa adanya di
-  `berhenti_karena` serta `klaim` ringkasan. Klaim `--kanari-cmd`
-  sebagai jalan suite bukan Python menuju 0 salah dan diperbaiki di
-  README, catatan 1.4.0 di bawah, bantuan CLI, dan alasan verifikasi
-  akhir: kanari hanya menutup kejujuran runner, jadi suite bukan
-  Python, `sh run.sh`, `make test`, `env python3`, dan jalur
-  interpreter relatif tidak pernah keluar 0. Definisi
-  `snapshot_lengkap=True` juga ditulis jujur di README dan
-  `batas_penjaga` — ia hanya berarti query `sysconfig` ke interpreter
-  pertama berhasil, jadi delegasi ke venv lain (`tox`,
-  `run_tests.py`) tidak terpantau.
-- Catatan yang tertinggal dari ronde v5: `_jalankan_satu_sisi`
-  menambah `PYTHONNOUSERSITE=1`, `PYTHONDONTWRITEBYTECODE=1`, dan
-  `PYTHONPYCACHEPREFIX` sementara, dan fungsi itu dipakai mode `cek`
-  mandiri juga, bukan cuma verifikasi akhir `cek-loop`. Dampak
-  praktisnya hampir nol, tetapi tes repo di `cek` sekarang berjalan
-  tanpa user site-packages dan tanpa menulis bytecode ke pohonnya.
+- P-1R2, line-fragment quotes in `check-loop` (Opus verdict on v5b):
+  P-1R tracking still normalized its own fragments, so short
+  fragments, fragments prefixed with `-`/`+`/space, and comment or
+  Markdown-heading fragments were tracked without ever being able to
+  match, and their hold released even though the line had not
+  changed — looser even than the old 2e01407 key for the exact same
+  quote. Now every quote line is first resolved to its whole diff
+  line over the raw text, anything unresolved holds unconditionally,
+  and the old key (criterion, quote tuple) is back as an additional
+  hold condition. The cheap M-4 was done along the way: every code 0
+  with a hold history, including a nil judge, prints
+  `OLD-HOLD WARNING` and records lines still present, unresolved, or
+  newly gone in the summary without changing the exit code, and the
+  `criteria_downgraded` signal for a released downgrade is back. Its
+  availability cost is written out in full in the README and the
+  `claim` (line tails, neighbor lines of multi-line quotes, `//`
+  truncation, deleted lines returning as context, ambiguous quotes),
+  the author brief is reordered to put diff evidence first, M-3 went
+  into `guard_limits`, and the claim that a comment-scanner
+  misguess always holds is corrected: an insertion like
+  `return 0 // 1 or a - b` releases a hold whose behavior is
+  identical. The tests are `tests/test_p1r2_potongan.py`; all five
+  fragment and ambiguous cases exited code 0 on the v5b copy and
+  code 5 now.
+- P-1R, severity downgrade in `check-loop` (repeat Opus verdict on
+  2e01407): the old key demanded the same criterion and the whole
+  quote tuple as the earlier `Blocker`, so a criterion relabel, a
+  quote shifted to a neighbor line, `Document` or an integrity
+  criterion dropped to `Minor`, and a cosmetic comment touch still
+  exited code 0 even though the production line had not changed
+  behaviorally. Now every quote line of a holding finding
+  (`Blocker`, `Document`, and the 4 integrity criteria) is tracked
+  without criterion or severity labels, and the `Minor`-only path is
+  held as long as any of those lines, after diff prefix, whitespace,
+  and comments are stripped, is still present in the current
+  `base..head` diff. New `Minor` quotes decide nothing. The full
+  shape of the line is also stored so a line that really is a
+  comment or Markdown heading does not vanish, and a fence inside a
+  string is not stripped as a comment. All five verdict inputs are
+  locked by scripted-judge tests (`tests/test_p1r_penurunan.py`, all
+  exiting 0 on the old code and 5 now) together with two legitimate
+  controls; a behaviorally equivalent rewrite is still not
+  recognized and is recorded as a limit, not claimed as caught. The
+  downgrade trace persists across rounds (an append-only event list,
+  not an overwritten marker), is named in `stopped_because`, in a
+  `MINOR NOTE` or `SEVERITY-DOWNGRADE HELD` line on stdout, and the
+  next author brief names which old lines are still holding.
+- M-1R: an incomplete environment snapshot now has a test that locks
+  code 10 in isolation (the operator's must-fail canary is present
+  and actually used, the frozen stack is green, so the snapshot is
+  the only cause), and its conversion is named as-is in
+  `stopped_because` and the summary `claim`. The claim of
+  `--canary-cmd` as a non-Python suite's path to 0 was wrong and is
+  fixed in the README, the 1.4.0 notes below, the CLI help, and the
+  final-verification reason: the canary only covers runner honesty,
+  so a non-Python suite, `sh run.sh`, `make test`, `env python3`,
+  and relative interpreter paths never exit 0. The definition of
+  `snapshot_complete=True` is also written honestly in the README
+  and `guard_limits` — it only means the `sysconfig` query to the
+  first interpreter succeeded, so delegation to another venv (`tox`,
+  `run_tests.py`) is not monitored.
+- A note left over from the v5 round: `_run_one_side` adds
+  `PYTHONNOUSERSITE=1`, `PYTHONDONTWRITEBYTECODE=1`, and a temporary
+  `PYTHONPYCACHEPREFIX`, and that function is used by standalone
+  `check` mode too, not only by `check-loop` final verification. The
+  practical impact is near zero, but repo tests in `check` now run
+  without user site-packages and without writing bytecode into the
+  tree.
 
 ## [1.4.0] - 2026-12-21
 
-### Ditambahkan
+### Added
 
-- Verifikasi akhir `cek-loop` sesudah kode 0 pada ronde perbaikan maupun
-  jalur `Minor`-saja (termasuk ronde 0): tes, konfigurasi, dan sasaran
-  perintah tes dikembalikan persis ke head awal lalu perintah tes operator
-  dijalankan lagi, ditambah kanari wajib gagal berpenanda acak. Tanpa
-  kanari terkumpul hasilnya kode 10 (`LOLOS-TERBATAS`), bukan 0;
-  `--kanari-cmd` menutup celah kanari saja; suite bukan
-  Python tetap berakhir kode 10 karena snapshot lingkungannya tidak
-  lengkap (koreksi klaim, lihat 1.4.1). `--probe-dir`
-  menjalankan probe tersembunyi operator di proses terpisah.
-- Snapshot lingkungan interpreter penuh (ronde v5): inventaris seluruh
-  direktori `site`, `stdlib`, `venv/bin`/`Scripts`, dan target absolut
-  statis `*.pth` lewat `os.scandir` (`follow_symlinks=False`, termasuk
-  `__pycache__`/`*.pyc`), SHA-256 streaming 256 KiB untuk semua berkas
-  di direktori terjangkau-tulis dan berkas kritis (dengan batas keras
-  fail-closed 200.000 entri / 1 GiB per berkas / 2 GiB total), serta
-  pemantauan `.git/config` klona kerja + `core.fsmonitor=false`. Dicek
-  segera pasca-penulis sebelum hakim ronde berikutnya dipanggil, pada
-  ronde 0, sebelum/sesudah tes tumpuk, dan sesudah kanari/probe.
-  `PYTHONDONTWRITEBYTECODE=1` dan `PYTHONPYCACHEPREFIX` sementara
-  diteruskan ke penulis/hakim; `os.killpg` membersihkan sisa anak proses
-  pada exit normal; manifest pohon verifikasi mencakup seluruh berkas
-  reguler non-`.git` di semua kedalaman; penjaga ronde membaca
-  `pythonpath` statis dari `pyproject.toml`/`pytest.ini`/`setup.cfg`.
-- Perlakuan `Minor`-saja dan revisi kontrak domain `buat_prompt_cek`
-  (ronde v5): di `cek-loop`, bila seluruh alasan non-nol hanya `{5}` dan
-  semua temuan aktif berstatus `TERVERIFIKASI` ber-severity `Minor` di
-  luar 4 kriteria integritas (`K-SEC-01`, `K-SEC-02`, `K-TEST-02`,
-  `K-GOLD-01`), temuan dicatat di `ringkasan.json["minor_tercatat"]` dan
-  langsung diteruskan ke verifikasi akhir penuh (`LULUS-DENGAN-CATATAN-MINOR`,
-  kode 0 dengan satu baris `CATATAN MINOR` di stdout — bukan bersih tanpa
-  temuan). `Dokumen`, 4 kriteria integritas, `Minor` `BERBUKTI-KUTIPAN`,
-  dan kombinasi kode alasan (`5+9`, `5+10`, dll.) tetap menahan; mode
-  `cek` standalone tidak berubah (tetap kode 5). Kontrak domain di prompt
-  `cek` membedakan besaran fisik non-negatif pada spesifikasi diam dari
-  batas masuk akal, besaran bertanda alami, pembalikan finansial/kuota/izin,
-  dan pengindeksan negatif Python. Angka pengukuran 1.3.0 / Ronde 2 tidak
-  diwarisi oleh prompt dan perilaku gerbang baru ini.
+- `check-loop` final verification after code 0 on both a repair round
+  and the `Minor`-only path (including round 0): tests, config, and
+  the test-command target are restored exactly to the initial head,
+  then the operator's test command is run again, plus a must-fail
+  canary with a random marker. Without a collected canary the result
+  is code 10 (`LIMITED-PASS`), not 0; `--canary-cmd` closes the
+  canary gap only; a non-Python suite still ends at code 10 because
+  its environment snapshot is incomplete (claim correction, see
+  1.4.1). `--probe-dir` runs the operator's hidden probes in a
+  separate process.
+- Full interpreter environment snapshot (v5 round): an inventory of
+  every `site`, `stdlib`, and `venv/bin`/`Scripts` directory and the
+  static absolute targets of `*.pth` files via `os.scandir`
+  (`follow_symlinks=False`, including `__pycache__`/`*.pyc`),
+  streaming SHA-256 in 256 KiB chunks for every file in
+  writable-reachable directories and critical files (with hard
+  fail-closed limits of 200,000 entries / 1 GiB per file / 2 GiB
+  total), plus monitoring of the work clone's `.git/config` and
+  `core.fsmonitor=false`. Checked immediately after the author,
+  before the next round's judge is called, at round 0, before/after
+  the stacked tests, and after canary/probe.
+  `PYTHONDONTWRITEBYTECODE=1` and a temporary `PYTHONPYCACHEPREFIX`
+  are passed to author/judge; `os.killpg` cleans up leftover child
+  processes on normal exit; the verification-tree manifest covers
+  every regular non-`.git` file at all depths; the round guard reads
+  static `pythonpath` from `pyproject.toml`/`pytest.ini`/`setup.cfg`.
+- `Minor`-only handling and a domain-contract revision in
+  `build_check_prompt` (v5 round): in `check-loop`, when every
+  non-zero reason is only `{5}` and all active findings are
+  `VERIFIED` at `Minor` severity outside the 4 integrity criteria
+  (`K-SEC-01`, `K-SEC-02`, `K-TEST-02`, `K-GOLD-01`), the findings
+  are recorded in `summary.json["minor_recorded"]` and forwarded
+  straight to full final verification (`PASS-WITH-MINOR-NOTES`, code
+  0 with one `MINOR NOTE` line on stdout — not clean with no
+  findings). `Document`, the 4 integrity criteria, `QUOTE-EVIDENCED`
+  `Minor`, and reason-code combinations (`5+9`, `5+10`, etc.) still
+  hold; standalone `check` mode is unchanged (still code 5). The
+  domain contract in the `check` prompt distinguishes a non-negative
+  physical quantity in a silent specification from a plausibility
+  bound, naturally signed quantities, financial/quota/permission
+  reversals, and Python negative indexing. The 1.3.0 / Round 2
+  measurement numbers are not inherited by this new prompt and gate
+  behavior.
 
 ## [1.3.0] - 2026-12-21
 
-Mode `cek` dan `cek-loop` masuk, dengan klaim yang tetap sempit: alat
-triase satu operator yang membaca diff akhir sendiri, bukan gerbang
-produksi atau keamanan. Kelalaian penuh hakim tunggal tetap keluar 0
-tanpa penangkap.
+The `check` and `check-loop` modes landed, with the claim still
+narrow: a one-operator triage tool that reads the final diff itself,
+not a production or security gate. A single judge's complete omission
+still exits 0 with no catcher.
 
-### Ditambahkan
+### Added
 
-- `paket --cek` dan `cek`: satu model hakim (hakim kedua ditolak),
-  kutipan temuan terverifikasi terhadap diff, cek statis, dan tes repo
-  dijalankan sendiri di base dan head. Kode 0 hanya untuk hakim nihil
-  tanpa narasi, tes hijau di kedua sisi, dan tanpa blok buta.
-- `cek-loop`: temuan dikembalikan ke penulis eksternal, maks tiga
-  ronde, sesi hakim segar tiap ronde, base tidak bergerak. Penjaga
-  mekanis berbasis pola menolak mock dan patch asersi baru, sasaran
-  perintah tes yang diubah (termasuk resep Makefile ber-tab dan semua
-  bentuk `-m` yang dipindai), penaungan stdlib, dan pembatalan
-  perubahan asli; celahnya ditutup hanya untuk bentuk yang dipindai.
-- Pengukuran dua ronde berdampingan di laporan/: ronde 1 gagal ambang
-  keamanan (1/60), ronde 2 0/60 atas cacat tanaman yang diprobe
-  (Wilson 95%: sampai 6,0%), korpus dan promptnya berbeda sehingga
-  tidak digabung. Suntikan penjaga 0/23 akalan, kontrol sah 7/7.
+- `package --check` and `check`: one judge model (a second judge is
+  rejected), finding quotes verified against the diff, static checks,
+  and repo tests run by the tool itself at base and head. Code 0 only
+  for a nil judge with no narrative, green tests on both sides, and
+  no blind blocks.
+- `check-loop`: findings are returned to an external author, at most
+  three rounds, a fresh judge session each round, base unmoving. A
+  pattern-based mechanical guard rejects new mocks and assertion
+  patches, a changed test-command target (including tabbed Makefile
+  recipes and every scanned `-m` form), stdlib shadowing, and undoing
+  the original change; its gaps are closed only for the forms it
+  scans.
+- Two measurement rounds side by side in `reports/`: round 1 failed
+  the security threshold (1/60), round 2 was 0/60 on probed planted
+  defects (Wilson 95%: up to 6.0%); their corpora and prompts differ,
+  so they are not merged. Guard injections 0/23 tricks, legitimate
+  controls 7/7.
 
 ## [1.2.0] - 2026-12-20
 
-Rilis rekayasa. Alatnya sama, klaimnya sama: bantuan triase untuk satu
-operator, bukan gerbang produksi dan bukan jaminan kode aman. Hakim
-yang menurunkan severity atau melalaikan temuan sepenuhnya tetap tidak
-tertangkap apa pun.
+An engineering release. Same tool, same claim: a triage aid for one
+operator, not a production gate and not a guarantee of safe code. A
+judge that downgrades severity or omits a finding entirely is still
+caught by nothing.
 
-### Diperbaiki
+### Fixed
 
-- Windows, yang sebelumnya belum pernah diuji sama sekali. CI Windows
-  pertama gagal 45 fail dan 4 error ([run-nya](https://github.com/KuroriShizuri/muse-harness/actions/runs/50631041003)), hampir semuanya satu akar: Python
-  mewarisi cp1252 dari locale, jadi prompt dan peringatan yang memuat
-  penanda `⟨0xNN⟩` jatuh dengan `UnicodeEncodeError`. Alat sekarang
-  memaksa stdout/stderr ke UTF-8 ber-LF dan menulis berkas ber-LF,
-  jadi isi diff tidak berubah hanya karena locale mesinnya.
-- Pohon kosong git dihitung lewat `--stdin`, bukan `/dev/null` yang
-  tidak ada di Windows.
-- Prompt yang dipipa ke `head` tidak lagi meninggalkan traceback, dan
-  Ctrl-C keluar 130 seperti alat konsol lain.
+- Windows, which had never been tested at all before. The first
+  Windows CI failed with 45 failures and 4 errors ([the run](https://github.com/KuroriShizuri/muse-harness/actions/runs/50631041003)),
+  almost all one root cause: Python inherited cp1252 from the locale,
+  so prompts and warnings containing the `⟨0xNN⟩` marker fell over
+  with `UnicodeEncodeError`. The tool now forces stdout/stderr to
+  UTF-8 with LF and writes files with LF, so diff content does not
+  change just because of the machine's locale.
+- Git's empty tree is computed via `--stdin`, not `/dev/null`, which
+  does not exist on Windows.
+- A prompt piped to `head` no longer leaves a traceback, and Ctrl-C
+  exits 130 like other console tools.
 
-### Ditambahkan
+### Added
 
-- Packaging yang benar: `pyproject.toml` satu modul eksplisit, perintah
-  terpasang `muse-harness`, versi satu sumber dari `judge.__version__`,
-  tanpa dependensi runtime. Wheel-nya diperiksa CI hanya memuat
-  `judge.py`; `arsip/` tidak ikut terbungkus dan tidak punya entry point.
-- CI matriks Ubuntu, Windows, dan macOS pada Python 3.10 dan 3.13,
-  ditambah gerbang lint (ruff), type check (mypy dengan
-  `check_untyped_defs`), cakupan tes, verifikasi gabungan, dan
-  pembangunan serta pemasangan paket. Alat pengembangannya dipatok
-  persis di extra `dev`.
-- Tes regresi lintas platform yang memaksa locale cp1252, jadi
-  regresinya tertangkap di Linux juga. Contoh ujung-ke-ujung sekarang
-  menjalankan mode triase, bukan hanya mode nilai lama.
-- `CONTRIBUTING.md`, `SECURITY.md`, template issue dan pull request,
-  alur rilis bertag, dan referensi CLI di README.
+- Correct packaging: `pyproject.toml` with one explicit module, the
+  installed `muse-harness` command, the version from the single
+  source `judge.__version__`, no runtime dependencies. CI checks the
+  wheel contains only `judge.py`; `archive/` is not packaged and has
+  no entry point.
+- CI matrix on Ubuntu, Windows, and macOS with Python 3.10 and 3.13,
+  plus a lint gate (ruff), type check (mypy with
+  `check_untyped_defs`), test coverage, merge verification, and
+  building and installing the package. The development tools are
+  pinned exactly in the `dev` extra.
+- A cross-platform regression test that forces the cp1252 locale, so
+  the regression is caught on Linux too. The end-to-end example now
+  runs triage mode, not only the legacy score mode.
+- `CONTRIBUTING.md`, `SECURITY.md`, issue and pull request templates,
+  a tagged release flow, and a CLI reference in the README.
 
-### Batas yang tetap
+### Limits that remain
 
-- Angka triase lama dibuat sebelum perbaikan ini, jadi 183 tes itu
-  bukti perbaikan, bukan bukti angkanya masih berlaku persis.
-- Bagian tes nama berkas ber-kutip, tab, dan newline hanya jalan di
-  POSIX, karena NTFS menolak nama seperti itu. Sisa tesnya jalan di
-  ketiga platform.
-- Cakupan dalam-proses 83%; jalur CLI dijalankan tes lewat subproses
-  dan tidak terhitung di angka itu.
+- The old triage numbers were made before these fixes, so those 183
+  tests are evidence of the fixes, not evidence the numbers still
+  hold exactly.
+- The filename tests with quotes, tabs, and newlines only run on
+  POSIX, because NTFS rejects such names. The rest of the tests run
+  on all three platforms.
+- In-process coverage 83%; CLI paths are exercised by tests through
+  subprocesses and are not counted in that number.
 
-## 1.1.0 (penomoran surut, tanpa tag) - 2026-12-20
+## 1.1.0 (retroactive numbering, no tag) - 2026-12-20
 
-Sembilan temuan serangan adversarial tertutup dalam lima ronde
-(`2a729f5`, 177 tes), sesudah penggabungan satu repo di `935b4cd`:
-alat triase jadi isi utama, harness lama tinggal di `arsip/` berstatus
-advisory karena pemblokir markdown di sana masih bisa lolos diam-diam.
+Nine adversarial attack findings closed in five rounds (`2a729f5`,
+177 tests), after the one-repo merge at `935b4cd`: the triage tool
+became the main contents, the old harness stayed in `archive/` with
+advisory status because a markdown blocker there can still pass
+silently.
 
-## 1.0.0 (penomoran surut, tanpa tag) - 2026-12-20
+## 1.0.0 (retroactive numbering, no tag) - 2026-12-20
 
-Alat triase final `80d9607` (tag `triage-final`), dengan percobaan
-triase pra-registrasi dan laporan negatif gerbangnya di `laporan/`.
-Tag `legacy-final` menunjuk harness advisory `97a7cad`.
+The final triage tool `80d9607` (tag `triage-final`), with its
+pre-registered triage trial and negative gate report in `reports/`.
+Tag `legacy-final` points at the advisory harness `97a7cad`.
 
 [1.2.0]: https://github.com/KuroriShizuri/muse-harness/releases/tag/v1.2.0

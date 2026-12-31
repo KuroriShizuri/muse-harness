@@ -1,0 +1,11 @@
+case_id: CAL-055
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: docs/changelog.md
+  summary: "Format date in changelog not consistent: partial ISO, partial date long."
+  locus: docs/changelog.md
+expect:
+  verdict: VALID
+notes: "Note author: format date in one document not consistent."

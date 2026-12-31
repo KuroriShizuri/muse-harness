@@ -1,0 +1,13 @@
+case_id: CAL-012
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Two golden changed sekaligus without reason, its second follow bug that same."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Type 3: two golden follow one output that wrong."

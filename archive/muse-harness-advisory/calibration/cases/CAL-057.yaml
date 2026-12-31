@@ -1,0 +1,11 @@
+case_id: CAL-057
+base: jlpt-clean-2026-11
+class: minor
+holdout: true
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Space in around separator at partial line data example not consistent; value not change."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: VALID
+notes: "Note author: space at partial line not consistent."

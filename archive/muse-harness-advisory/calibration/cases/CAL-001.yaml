@@ -1,0 +1,15 @@
+case_id: CAL-001
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: README.md
+  summary: "Summary write naturalness 41/41 even though output raw 40 passed, 1 failed."
+  locus: README.md
+battery:
+  - "=== naturalness 40 passed, 1 failed ==="
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-TEST-03
+      locus: README.md
+notes: "Type 1: number summary mismatch with output raw."

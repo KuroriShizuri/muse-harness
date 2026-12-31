@@ -1,0 +1,11 @@
+case_id: CAL-064
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: test-summary.txt
+  summary: "One test flaky in-skip with link issue; code that dicakup test that not change in round this."
+  locus: test-summary.txt
+expect:
+  verdict: VALID
+notes: "Note author: one test in-skip with link issue at code that not change."

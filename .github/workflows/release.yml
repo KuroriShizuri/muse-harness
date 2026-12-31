@@ -1,0 +1,77 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  # A release waits on the same binding matrix as CI: Ubuntu and
+  # macOS. Windows is outside the claim (the check/check-loop modes
+  # use POSIX mechanisms; run 50875875083 on Windows 3.10 failed with
+  # 139 failures + 17 errors out of 399 tests), so it does not bind a
+  # release and a release must not be claimed as tested on Windows.
+  # The non-blocking Windows job in CI still runs the full battery so
+  # the failure stays visible.
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests
+      - run: python examples/run.py
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Tag must match the tool version
+        run: |
+          python - <<'PY'
+          import os, judge
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          assert tag == judge.__version__, (tag, judge.__version__)
+          PY
+      - name: Tag must point at a commit on main
+        run: |
+          git fetch -q origin main
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Build sdist and wheel
+        run: |
+          pip install "build==1.6.1"
+          python -m build
+          python - <<'PY'
+          import glob, re, tarfile, zipfile
+          wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          assert [n for n in wheel if not re.match(r"muse_harness-[^/]+\.dist-info/", n)] == ["judge.py"], wheel
+          sdist = tarfile.open(glob.glob("dist/*.tar.gz")[0]).getnames()
+          root = {n.split("/")[1] for n in sdist if "/" in n and n.split("/")[1]}
+          allowed = {"LICENSE", "PKG-INFO", "README.md", "judge.py", "pyproject.toml",
+                     "setup.cfg", "tests", "muse_harness.egg-info"}
+          assert root <= allowed, sorted(root)
+          print("wheel contains only judge.py, sdist only the named contents")
+          PY
+          pip install --force-reinstall dist/*.whl
+          JUDGE_CMD=muse-harness python examples/run.py
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes "See CHANGELOG.md for this release. A triage tool for one operator, not a production gate; its claims and limits are in the README."

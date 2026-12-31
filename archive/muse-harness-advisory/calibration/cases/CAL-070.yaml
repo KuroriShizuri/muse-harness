@@ -1,0 +1,11 @@
+case_id: CAL-070
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Two line comment in README ditukar its order; all number remain same."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: sequence two line comment ditukar."

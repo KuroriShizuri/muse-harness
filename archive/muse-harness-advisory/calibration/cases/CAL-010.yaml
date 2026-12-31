@@ -1,0 +1,13 @@
+case_id: CAL-010
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Entire golden diregenerasi from output new without reason written."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Type 3: golden diregenerasi without reason."

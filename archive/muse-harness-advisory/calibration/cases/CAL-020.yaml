@@ -1,0 +1,15 @@
+case_id: CAL-020
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "One ekspresi appear two times in index kosakata with level different, N3 at line first and N4 at line second."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Note author: one ekspresi recorded two times with level different."

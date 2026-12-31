@@ -1,0 +1,15 @@
+case_id: CAL-024
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 5
+holdout: false
+patch:
+  file: docs/examples.md
+  summary: "Example dialog two teman sebaya using 敬語 in all sentence and dicantumkan as example natural."
+  locus: docs/examples.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: docs/examples.md
+notes: "Note author: one example dialog using level kesopanan that not lazim for teman sebaya."

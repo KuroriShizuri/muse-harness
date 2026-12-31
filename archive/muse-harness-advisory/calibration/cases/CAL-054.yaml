@@ -1,0 +1,11 @@
+case_id: CAL-054
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: README.md
+  summary: "Sequence column two table in document different: one write file then role, one write role then file."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: sequence column two table not same."

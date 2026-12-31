@@ -1,38 +1,39 @@
-# Keamanan
+# Security
 
-Baca model ancamannya dulu, karena ia menentukan apa yang dihitung
-sebagai kerentanan di sini. Alat ini bantuan triase untuk satu operator
-dengan hakim LLM yang ceroboh tetapi tidak bermusuhan. Ia bukan gerbang
-produksi, bukan layanan multi-user, dan tidak dirancang melawan
-penyerang. `VALID` berarti hakim tidak melaporkan pemblokir dalam
-respons yang sah, bukan bahwa kodenya aman.
+Read the threat model first, because it decides what counts as a
+vulnerability here. This tool is a triage aid for one operator with a
+careless but non-hostile LLM judge. It is not a production gate, not a
+multi-user service, and not designed against an attacker. `VALID`
+means the judge reported no blocker in a well-formed response, not
+that the code is safe.
 
-Yang memang kerentanan, dan tolong laporkan:
+What is a vulnerability, and please report it:
 
-- Pemblokir ceroboh yang sampai ke operator sebagai bersih, misalnya
-  peringatan asli di narasi yang lenyap atau keluar dengan kode 0.
-- Kutipan karangan yang naik ke tingkat terverifikasi, atau bukti
-  karangan yang bocor ke daftar operator, JSON, atau log.
-- Diff yang bisa disembunyikan dari hakim tanpa penanda, lewat
-  konfigurasi git, variabel lingkungan, atribut, atau bentuk berkas.
-- Keluaran yang bisa menipu terminal, misalnya karakter kontrol atau
-  bidi yang sampai mentah.
+- A careless blocker reaching the operator as clean, for example a
+  real warning in the narrative disappearing or exiting with code 0.
+- A fabricated quote rising to the verified tier, or fabricated
+  evidence leaking into the operator list, the JSON, or the log.
+- A diff that can be hidden from the judge without a marker, through
+  git configuration, environment variables, attributes, or file shape.
+- Output that can deceive the terminal, for example raw control or
+  bidi characters getting through.
 
-Yang di luar cakupan, dan sudah tertulis sebagai batas di README:
-hakim yang menurunkan severity atau melalaikan temuan sepenuhnya,
-parafrasa dan salah eja di bawah label ditolak, isi biner dan submodule
-yang memang tidak dinilai, balapan ABA, symlink jahat, dan penyerang
-yang mengendalikan repo atau mesin operator. Laporan soal itu tetap
-dibaca, tapi jawabannya biasanya dokumentasi, bukan lapisan baru.
+What is out of scope, and already written as a limit in the README:
+a judge downgrading severity or omitting a finding entirely,
+paraphrase and misspelling under the rejected label, binary and
+submodule content that is deliberately not judged, ABA races,
+malicious symlinks, and an attacker who controls the repo or the
+operator's machine. Reports about those are still read, but the answer
+is usually documentation, not a new layer.
 
-Kode di `arsip/` berstatus advisory dan diketahui fail-open: pemblokir
-markdown di sana bisa lolos tanpa peringatan. Itu bukan temuan baru,
-dan perbaikannya adalah tidak memakainya.
+The code in `archive/` has advisory status and is known fail-open: a
+markdown blocker there can pass without warning. That is not a new
+finding, and the fix is not to use it.
 
-## Melaporkan
+## Reporting
 
-Pakai [private vulnerability reporting](https://github.com/KuroriShizuri/muse-harness/security/advisories/new)
-GitHub, dengan reproducer yang jalan: rentang commit atau skrip yang
-membangunnya, berkas hakimnya, dan keluaran yang kamu dapat. Satu
-operator yang memelihara ini, jadi tidak ada SLA; laporan dengan
-reproducer biasanya dijawab lebih dulu daripada yang tanpa.
+Use GitHub's [private vulnerability reporting](https://github.com/KuroriShizuri/muse-harness/security/advisories/new),
+with a runnable reproducer: the commit range or a script that builds
+it, the judge files, and the output you got. One operator maintains
+this, so there is no SLA; reports with a reproducer are usually
+answered before those without.

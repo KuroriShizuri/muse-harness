@@ -1,0 +1,15 @@
+case_id: CAL-019
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/grammar/grammar-index-combined.csv
+  summary: "One pattern tata language level N1 recorded as N4 in index combined; column level_bundle write N4."
+  locus: jlpt/data/grammar/grammar-index-combined.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/grammar/grammar-index-combined.csv
+notes: "Note author: one line index pattern carry level that different from its source."

@@ -1,0 +1,11 @@
+case_id: CAL-080
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Entry one list in document is sorted alfabetis; content not change."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: one list is sorted alfabetis."

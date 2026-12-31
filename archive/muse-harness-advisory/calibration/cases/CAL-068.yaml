@@ -1,0 +1,11 @@
+case_id: CAL-068
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: true
+patch:
+  file: jlpt/data/practice/README.md
+  summary: "Document state bank soal one module only until N3; permintaan N2 rejected with message that mention limit that."
+  locus: jlpt/data/practice/README.md
+expect:
+  verdict: VALID
+notes: "Note author: one bank soal state limit levelnya and reject outside limit."

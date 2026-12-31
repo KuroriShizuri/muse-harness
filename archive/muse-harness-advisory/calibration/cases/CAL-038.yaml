@@ -1,0 +1,15 @@
+case_id: CAL-038
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Partial entry kosakata using normalization Unicode NFD temporary index using NFC so that entry that same mismatch when is sought."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Note author: partial entry using normalization Unicode different."

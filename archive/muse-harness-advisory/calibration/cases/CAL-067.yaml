@@ -1,0 +1,11 @@
+case_id: CAL-067
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: true
+patch:
+  file: humanizer-jepang/SKILL.md
+  summary: "Document state detektor naturalness only judge 10 ID automatic and its remainder is judged manual; limit that written before used."
+  locus: humanizer-jepang/SKILL.md
+expect:
+  verdict: VALID
+notes: "Note author: limit detection automatic stated in document."

@@ -1,0 +1,11 @@
+case_id: CAL-062
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Input outside coverage level that supported rejected with error explicit that mention limit coverage."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Note author: input outside coverage rejected with error explicit."

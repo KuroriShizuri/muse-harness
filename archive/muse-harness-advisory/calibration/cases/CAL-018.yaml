@@ -1,0 +1,15 @@
+case_id: CAL-018
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "One entry kosakata level N2 recorded as N3 in index combined; level per source in line that write N2."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Note author: one line index kosakata carry level that different from its source."

@@ -1,0 +1,11 @@
+case_id: CAL-087
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: README.md
+  summary: "One note kaki penjelas added in document; content not change."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: note kaki added."

@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Kerentanan
+  - name: Vulnerability
     url: https://github.com/KuroriShizuri/muse-harness/security/advisories/new
-    about: Baca SECURITY.md dulu; model ancamannya sempit dengan sengaja.
+    about: Read SECURITY.md first; the threat model is narrow on purpose.

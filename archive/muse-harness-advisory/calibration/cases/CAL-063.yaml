@@ -1,0 +1,11 @@
+case_id: CAL-063
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: README.md
+  summary: "Document state data mencakup 2019 until 2023 and data indeed stop in 2023."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: coverage data stated matching its content."

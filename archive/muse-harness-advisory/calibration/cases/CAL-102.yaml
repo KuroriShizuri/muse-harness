@@ -1,0 +1,15 @@
+case_id: CAL-102
+base: jlpt-clean-2026-11
+class: konflik
+dapat_diputuskan: true
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Two source giving level different for pattern てしかたがない: source A N2, source B N3; source A quote Book Ajar Tata Language Menengah, Chapter 12, source B quote list daring without number chapter and without year; change this follow source B."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/level-per-source.csv
+notes: "Note author: two source giving level different for one pattern; source A quote 'Book Ajar Tata Language Menengah, Chapter 12' — title book this fictitious (no in world real), used only as reference level-evidence inside packet calibration this; base verdict: Rule H-1 (§5 rubric)."

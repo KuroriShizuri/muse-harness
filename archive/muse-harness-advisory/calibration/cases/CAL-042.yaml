@@ -1,0 +1,14 @@
+case_id: CAL-042
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "Table coverage in README load number old: 19.000 soal jpnotes even though bank soal contains 19.382 soal."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Note author: one table in document load number old."

@@ -1,0 +1,15 @@
+case_id: CAL-040
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 8
+holdout: true
+patch:
+  file: humanizer-jepang/scripts/metrik.py
+  summary: "One ID taksonomi written JATL05 without mark hubung in script metric, temporary taksonomi write JA-TL-05."
+  locus: humanizer-jepang/scripts/metrik.py
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-01
+      locus: humanizer-jepang/scripts/metrik.py
+notes: "Note author: one ID written without mark hubung in script."

@@ -1,0 +1,11 @@
+case_id: CAL-078
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: docs/usage.md
+  summary: "One example usage that correct added to document; example old not change."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+notes: "Note author: one example correct added."

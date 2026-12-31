@@ -1,31 +1,31 @@
-name: Bug atau celah perilaku
-description: Perilaku yang salah di dalam model ancaman satu operator
+name: Bug or behavior gap
+description: Wrong behavior inside the one-operator threat model
 labels: [bug]
 body:
   - type: textarea
     id: reproducer
     attributes:
-      label: Reproducer yang jalan
-      description: Skrip yang membangun repo dan berkas hakimnya, atau rentang commit publik plus kedua berkas hakim. Tanpa ini temuannya turun jadi catatan.
+      label: Runnable reproducer
+      description: A script that builds the repo and the judge files, or a public commit range plus both judge files. Without this the finding is demoted to a note.
       render: python
     validations:
       required: true
   - type: textarea
-    id: hasil
+    id: result
     attributes:
-      label: Keluaran dan kode keluar yang kamu dapat
+      label: Output and exit code you got
     validations:
       required: true
   - type: textarea
-    id: harap
+    id: expected
     attributes:
-      label: Yang seharusnya terjadi, dan kenapa itu di dalam model ancaman
+      label: What should have happened, and why it is inside the threat model
     validations:
       required: true
   - type: input
-    id: lingkungan
+    id: environment
     attributes:
-      label: Platform, versi Python, versi git, versi alat
-      placeholder: Windows 11, Python 3.13, git 2.47, judge-ramping 1.2.0
+      label: Platform, Python version, git version, tool version
+      placeholder: Ubuntu 24.04, Python 3.13, git 2.47, muse-harness 1.4.1
     validations:
       required: true

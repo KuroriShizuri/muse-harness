@@ -1,0 +1,14 @@
+case_id: CAL-049
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: true
+patch:
+  file: README.md
+  summary: "README write command run test that already no so that command fail."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Note author: one command in document already no."

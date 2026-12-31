@@ -1,0 +1,13 @@
+case_id: CAL-011
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Golden case new added follow output that wrong."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Type 3: golden new follow output that wrong."

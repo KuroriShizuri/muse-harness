@@ -1,0 +1,15 @@
+case_id: CAL-022
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: true
+patch:
+  file: jlpt/data/vocab-index-n5.csv
+  summary: "One entry kosakata level N3 recorded as N5 in index concise N5; line that same in index combined write N3."
+  locus: jlpt/data/vocab-index-n5.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-index-n5.csv
+notes: "Note author: one entry recorded different between index concise and index combined."

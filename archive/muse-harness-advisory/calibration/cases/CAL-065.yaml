@@ -1,0 +1,11 @@
+case_id: CAL-065
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: README.md
+  summary: "README state one tool bantu only mendukung N5 until N4; permintaan N3 rejected with message that mention limit that."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: one tool state limit dukungannya and reject outside limit."

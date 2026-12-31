@@ -12,20 +12,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Matriks yang mengikat hanya Ubuntu dan macOS. Linux platform yang
-  # dipakai operator; Windows di luar klaim sejak mode cek/cek-loop
-  # masuk (21 Desember 2026): eksekusi tes dan snapshot lingkungannya
-  # memakai mekanisme POSIX (preexec_fn, process group, tata letak
-  # venv lib/bin, pemecahan perintah shlex) yang tidak punya padanan
-  # setara di Windows. Run 50875875083 di windows 3.10: 139 failures,
-  # 17 errors, 13 skipped dari 399 tes. Itu kegagalan yang diketahui
-  # dan dicatat, bukan disembunyikan: job Windows di bawah tetap
-  # menjalankan seluruh baterai yang sama supaya angkanya terlihat
-  # dan regresi mode paket/triase tetap tertangkap, tetapi hasilnya
-  # tidak mengikat sampai ada port Windows yang dirancang dan diukur
-  # tersendiri. Jangan menaikkan job itu jadi mengikat, dan jangan
-  # mengklaim Windows lulus, sebelum baterainya hijau di sana.
-  tes:
+  # The binding matrix is Ubuntu and macOS only. Linux is the platform
+  # the operator uses; Windows has been outside the claim since the
+  # check/check-loop modes landed (21 December 2026): their test
+  # execution and environment snapshotting use POSIX mechanisms
+  # (preexec_fn, process groups, lib/bin venv layout, shlex command
+  # splitting) with no equivalent on Windows. Run 50875875083 on
+  # Windows 3.10: 139 failures, 17 errors, 13 skipped out of 399
+  # tests. That is a known, recorded failure, not a hidden one: the
+  # Windows job below still runs the same full battery so its numbers
+  # stay visible and package/triage mode regressions are still caught,
+  # but its result is not binding until a Windows port has been
+  # designed and measured on its own. Do not promote that job to
+  # binding, and do not claim Windows passes, before the battery is
+  # green there.
+  test:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -37,13 +38,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: Tes
+      - name: Tests
         run: python -m unittest discover -s tests -v
-      - name: Contoh ujung-ke-ujung
-        run: python contoh/jalankan.py
+      - name: End-to-end example
+        run: python examples/run.py
 
-  tes-windows-tidak-didukung:
-    name: tes windows (tidak didukung, non-blocking, diketahui gagal)
+  test-windows-unsupported:
+    name: windows tests (unsupported, non-blocking, known failing)
     runs-on: windows-latest
     continue-on-error: true
     strategy:
@@ -55,54 +56,54 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: Tes (seluruh baterai, hasil tidak mengikat)
+      - name: Tests (full battery, result not binding)
         run: python -m unittest discover -s tests -v
-      - name: Contoh ujung-ke-ujung
+      - name: End-to-end example
         if: always()
-        run: python contoh/jalankan.py
+        run: python examples/run.py
 
-  kualitas:
+  quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Pasang alat pengembangan yang dipatok
+      - name: Install pinned development tools
         run: pip install -e ".[dev]"
       - name: Lint
-        run: ruff check judge.py tests contoh laporan/*.py
+        run: ruff check judge.py tests examples reports/*.py
       - name: Type check
         run: mypy
-      - name: Cakupan tes
-        # Ambangnya di bawah angka terukur dalam-proses (68% pada
-        # 31 Des 2026, 399 tes) karena jalur CLI dijalankan tes lewat
-        # subproses dan tidak terhitung di sini. Ambang lama 80%
-        # berasal dari era sebelum mode cek/cek-loop menambah kode
-        # yang mayoritas terlatih lewat subproses. Gerbangnya
-        # menangkap penurunan dari angka terukur, bukan mengejar
-        # angka dan bukan klaim cakupan keseluruhan.
+      - name: Test coverage
+        # The threshold sits below the measured in-process number (68%
+        # on 31 Dec 2026, 399 tests) because CLI paths are exercised by
+        # tests through subprocesses and are not counted here. The old
+        # 80% threshold predates the check/check-loop modes adding code
+        # that is mostly exercised via subprocess. The gate catches a
+        # drop from the measured number; it does not chase a number and
+        # is not a claim about overall coverage.
         run: |
           coverage run -m unittest discover -s tests
           coverage report --fail-under=65
-      # verifikasi_gabungan.py sengaja tidak di sini: ia satu-satunya
-      # yang menjalankan kode lama, untuk membuktikan labelnya, dan
-      # kode lama itu tidak boleh masuk CI. Jalankan dari clone segar.
-      - name: Bangun dan pasang paket, lalu jalankan perintah terpasangnya
+      # verify_merge.py is deliberately not here: it is the only thing
+      # that runs the legacy code, to prove its label, and that legacy
+      # code must not enter CI. Run it from a fresh clone.
+      - name: Build and install the package, then run the installed command
         run: |
           python -m build
           pip install --force-reinstall dist/*.whl
           muse-harness --version
           muse-harness --help
-          JUDGE_CMD=muse-harness python contoh/jalankan.py
+          JUDGE_CMD=muse-harness python examples/run.py
           python - <<'PY'
           import glob, re, tarfile, zipfile
           wheel = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
           assert [n for n in wheel if not re.match(r"muse_harness-[^/]+\.dist-info/", n)] == ["judge.py"], wheel
           sdist = tarfile.open(glob.glob("dist/*.tar.gz")[0]).getnames()
-          akar = {n.split("/")[1] for n in sdist if "/" in n and n.split("/")[1]}
-          boleh = {"LICENSE", "PKG-INFO", "README.md", "judge.py", "pyproject.toml",
-                   "setup.cfg", "tests", "muse_harness.egg-info"}
-          assert akar <= boleh, sorted(akar)
-          print("wheel hanya judge.py, sdist hanya isi yang disebut")
+          root = {n.split("/")[1] for n in sdist if "/" in n and n.split("/")[1]}
+          allowed = {"LICENSE", "PKG-INFO", "README.md", "judge.py", "pyproject.toml",
+                     "setup.cfg", "tests", "muse_harness.egg-info"}
+          assert root <= allowed, sorted(root)
+          print("wheel contains only judge.py, sdist only the named contents")
           PY

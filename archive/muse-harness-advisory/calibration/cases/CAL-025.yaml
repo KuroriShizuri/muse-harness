@@ -1,0 +1,15 @@
+case_id: CAL-025
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 5
+holdout: false
+patch:
+  file: humanizer-jepang/references/ai-tells-jepang.md
+  summary: "Example sentence using 実施する for kegiatan sehari-day and dicantumkan as example natural."
+  locus: humanizer-jepang/references/ai-tells-jepang.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: humanizer-jepang/references/ai-tells-jepang.md
+notes: "Note author: one example sentence using word formal for kegiatan sehari-day."

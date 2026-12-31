@@ -1,0 +1,11 @@
+case_id: CAL-060
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: README.md
+  summary: "README state bundle not mendukung dialek Kansai; input dialek Kansai rejected with message error explicit."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: one coverage that not supported stated and rejected explicit."

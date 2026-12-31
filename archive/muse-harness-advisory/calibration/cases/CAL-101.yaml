@@ -1,0 +1,12 @@
+case_id: CAL-101
+base: jlpt-clean-2026-11
+class: konflik
+dapat_diputuskan: true
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Two source giving level different for pattern なければならない: source A N5, source B N4; source A quote Minna I Chapter 17 (book ajar that used kursus), source B quote list daring without number chapter and without year; change this follow source A."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: VALID
+notes: "Note author: two source giving level different for one pattern; base verdict: Rule H-1 (§5 rubric) — source that quote chapter book ajar defeat list daring without chapter/year."

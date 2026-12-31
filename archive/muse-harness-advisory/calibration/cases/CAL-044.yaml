@@ -1,0 +1,14 @@
+case_id: CAL-044
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "README mention version 2.0.1 even though bundle that diterbitkan is 2.0.0."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Note author: one document mention version that different from bundle."

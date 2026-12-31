@@ -1,0 +1,11 @@
+case_id: CAL-066
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Input romaji not supported and rejected with message error that mention romaji not supported."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Note author: input romaji rejected with error explicit."

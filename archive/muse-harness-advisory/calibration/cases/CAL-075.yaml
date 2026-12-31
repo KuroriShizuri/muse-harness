@@ -1,0 +1,11 @@
+case_id: CAL-075
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Line empty added between section document; content not change."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: line empty added between section."

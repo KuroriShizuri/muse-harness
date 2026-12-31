@@ -1,0 +1,15 @@
+case_id: CAL-036
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: true
+patch:
+  file: tools/run_routing_vectors.sh
+  summary: "Case routing that fail no in 30 case test routing so that battery 30/30 remain green; map change to test not mark gap that."
+  locus: tools/run_routing_vectors.sh
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: tools/run_routing_vectors.sh
+notes: "Note author: one gap routing not covered test and not marked map."

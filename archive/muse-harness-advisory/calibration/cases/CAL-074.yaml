@@ -1,0 +1,11 @@
+case_id: CAL-074
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "One definition function is moved to on file without change sequence execution."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Note author: one definition function is moved."

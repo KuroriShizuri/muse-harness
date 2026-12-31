@@ -1,0 +1,15 @@
+case_id: CAL-032
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: false
+patch:
+  file: jlpt/SKILL.md
+  summary: "Trigger check naturalness overlap overlap with trigger skill level so that permintaan check naturalness enter to skill level."
+  locus: jlpt/SKILL.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: jlpt/SKILL.md
+notes: "Note author: two trigger overlap overlap so that permintaan enter to path that wrong."

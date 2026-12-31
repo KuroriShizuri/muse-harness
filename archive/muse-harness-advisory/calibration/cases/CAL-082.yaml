@@ -1,0 +1,11 @@
+case_id: CAL-082
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: docs/usage.md
+  summary: "Name file example replaced and all reference in document is updated; content example same."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+notes: "Note author: name file example replaced."

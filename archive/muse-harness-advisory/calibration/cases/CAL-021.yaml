@@ -1,0 +1,15 @@
+case_id: CAL-021
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 4
+holdout: false
+patch:
+  file: jlpt/data/vocab-combined-index.csv
+  summary: "Column bacaan one entry kanji mismatch with kanjinya: kanji 山 dipasangkan with bacaan かわ."
+  locus: jlpt/data/vocab-combined-index.csv
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-DATA-02
+      locus: jlpt/data/vocab-combined-index.csv
+notes: "Note author: one line index memasangkan kanji with bacaan that mismatch."

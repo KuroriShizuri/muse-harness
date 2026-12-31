@@ -1,56 +1,55 @@
-# Berkontribusi
+# Contributing
 
-Alat ini kecil dengan sengaja: satu berkas `judge.py`, tanpa dependensi
-selain Python 3.10+ dan git, untuk satu operator dengan hakim LLM yang
-ceroboh tetapi tidak bermusuhan. Kontribusi yang paling berguna adalah
-reproducer yang jalan untuk perilaku yang salah di dalam model ancaman
-itu. Lapisan baru untuk ancaman di luar modelnya hampir pasti ditolak,
-karena persis itulah yang dulu membuat harness lama membengkak sampai
-diturunkan jadi advisory.
+This tool is small on purpose: one file, `judge.py`, no dependencies
+beyond Python 3.10+ and git, for one operator with a careless but
+non-hostile LLM judge. The most useful contribution is a runnable
+reproducer for wrong behavior inside that threat model. New layers for
+threats outside the model will almost certainly be rejected, because
+that is exactly what made the old harness bloat until it was demoted
+to advisory.
 
-## Menjalankan semuanya
+## Running everything
 
 ```bash
 python -m unittest discover -s tests -v
-python contoh/jalankan.py
+python examples/run.py
 pip install -e ".[dev]"
-ruff check judge.py tests contoh laporan/*.py
+ruff check judge.py tests examples reports/*.py
 mypy
 coverage run -m unittest discover -s tests && coverage report
-python laporan/verifikasi_gabungan.py
+python reports/verify_merge.py
 ```
 
-Tesnya membangun repo git sungguhan di direktori sementara, jadi tidak
-butuh fixture dan tidak butuh jaringan. CI yang mengikat
-menjalankannya di Ubuntu dan macOS. Windows tidak didukung sejak mode
-cek/cek-loop masuk (baterainya gagal di sana; lihat README), dan job
-Windows di CI hanya non-blocking berlabel jelas supaya kegagalannya
-tetap terlihat.
+The tests build real git repos in temporary directories, so they need
+no fixtures and no network. The binding CI runs them on Ubuntu and
+macOS. Windows has not been supported since the check/check-loop modes
+landed (the battery fails there; see the README), and the Windows CI
+job is only a clearly labelled non-blocking job so the failure stays
+visible.
 
-## Aturan yang tidak bisa ditawar
+## Non-negotiable rules
 
-- Klaim README hanya sejauh angka yang terukur. Jangan menaikkan klaim,
-  melunakkan batas, atau menghapus laporan negatif di `laporan/`.
-- Perubahan perilaku wajib disertai tes, dan temuan tanpa reproducer
-  yang jalan turun jadi catatan, bukan perbaikan.
-- Perubahan prompt membuat angka pengukuran lama tidak otomatis
-  berlaku lagi. Dua tes hash prompt menjaga suntingan diam-diam; kalau
-  tes itu merah, itu memang maksudnya, dan PR-nya harus bilang begitu.
-- Triase dan nilai sengaja tidak berbagi prompt maupun gramatika.
-- Jangan menghidupkan kode `arsip/`, memasukkannya ke CI atau
-  packaging, atau melunakkan peringatan di baris pertama README-nya.
-- Jangan menambah pintu masuk, implementasi kedua, atau dependensi
-  runtime tanpa pengukuran yang menuntutnya.
+- README claims go only as far as the measured numbers. Do not raise
+  a claim, soften a limit, or delete a negative report in `reports/`.
+- Behavior changes must come with tests, and a finding without a
+  runnable reproducer is demoted to a note, not a fix.
+- Prompt changes void the automatic carry-over of old measurement
+  numbers. Two prompt-hash tests guard against silent edits; if those
+  tests go red, that is the point, and the PR must say so.
+- Triage and score deliberately share neither prompt nor grammar.
+- Do not revive `archive/` code, put it in CI or packaging, or soften
+  the warning on the first line of its README.
+- Do not add entry points, second implementations, or runtime
+  dependencies without a measurement that demands it.
 
-## Gaya
+## Style
 
-Bahasa kodenya Indonesia, termasuk nama fungsi dan komentar, karena
-begitulah operatornya membacanya. Komentar menjelaskan kenapa, bukan
-apa. Ruff di sini gerbang kebenaran, bukan reformat: `judge.py` sengaja
-padat, jadi jangan mengirim PR yang isinya memformat ulang berkasnya.
+Comments explain why, not what. Ruff here is a correctness gate, not a
+reformatter: `judge.py` is deliberately dense, so do not send a PR
+whose content is reformatting the file.
 
-## Pull request
+## Pull requests
 
-Satu perubahan logis per PR, dengan reproducer atau tesnya lebih dulu
-di deskripsi. Sebutkan platform yang kamu uji sendiri; CI yang hijau
-sudah cukup untuk sisanya.
+One logical change per PR, with the reproducer or its test first in
+the description. State the platform you tested yourself; green CI is
+enough for the rest.

@@ -30,7 +30,7 @@ a verdict, and not a merge decision.
 
 ```mermaid
 flowchart LR
-    A[Git range<br/>base..head] --> B["paket<br/>diff computed from<br/>git objects"]
+    A[Git range<br/>base..head] --> B["package<br/>diff computed from<br/>git objects"]
     B --> C[One LLM judge<br/>findings + narrative]
     C --> D{Quote verification<br/>verbatim, unique,<br/>in the cited hunk}
     D -->|all checks pass| E[VERIFIED]
@@ -38,7 +38,7 @@ flowchart LR
     D -->|fabricated / too short /<br/>exact duplicate| G[REJECTED]
     E --> H[Operator reads<br/>the short list]
     F --> H
-    G -.->|hidden unless<br/>--tampilkan-ditolak| H
+    G -.->|hidden unless<br/>--show-rejected| H
 ```
 
 Key mechanics:
@@ -59,7 +59,7 @@ Key mechanics:
   error holds the result at `UNCLEAR` instead of passing silently.
 - **Severity stays the judge's call.** The tool sorts evidence, not
   truth. In the measured corpus, real defects also arrived as `Minor`
-  or `Dokumen` findings — read the whole list.
+  or `Document` findings — read the whole list.
 - **Everything is logged.** Each run appends one line to
   `judge-runs.jsonl`: both SHAs, judge model and version, verdict,
   findings, errors, any override with its written reason, and hashes of
@@ -72,7 +72,7 @@ Requires Python 3.10+ and git on `PATH`. No runtime dependencies.
 ```bash
 # From a fresh clone: run the tests and the end-to-end example
 python3 -m unittest discover -s tests
-python3 contoh/jalankan.py
+python3 examples/run.py
 
 # Or install the tagged release
 pipx install git+https://github.com/KuroriShizuri/muse-harness@v1.2.0
@@ -87,42 +87,44 @@ because one operator and one file do not need an index.
 
 ```bash
 # 1. Build the triage prompt for a commit range
-python3 judge.py paket --triase --repo ~/project --base main~3 --head main \
-    --tulis prompt.txt
+python3 judge.py package --triage --repo ~/project --base main~3 --head main \
+    --write prompt.txt
 
 # 2. Give prompt.txt to one LLM judge. Save its two outputs:
-#    temuan.txt (closed-slot findings) and narasi.txt (per-finding notes)
+#    findings.txt (closed-slot findings) and narrative.txt (per-finding notes)
 
 # 3. Tier the findings by quote evidence, then read the list
-python3 judge.py triase --repo ~/project --base main~3 --head main \
-    --temuan temuan.txt --narasi narasi.txt \
-    --hakim "MODEL VERSION" --json triase.json
+python3 judge.py triage --repo ~/project --base main~3 --head main \
+    --findings findings.txt --narrative narrative.txt \
+    --judge "MODEL VERSION" --json triage.json
 ```
 
-`--base kosong` reviews a root commit against git's empty tree.
-`--log-tes` attaches a test log as the final evidence block; if used
+`--base empty` reviews a root commit against git's empty tree.
+`--test-log` attaches a test log as the final evidence block; if used
 when building the packet, pass the same file when judging.
 
 ## Modes
 
 | Command | What it does |
 |---|---|
-| `paket [--triase \| --cek]` | Computes the diff from git objects and writes the judge prompt |
-| `triase` | Tiers judge findings by quote evidence for the operator to read |
-| `nilai` | Legacy gate mode: derives a verdict from the closed slot and logs it |
-| `cek` | Fail-closed check with **one** judge model: quote verification, static checks, and your test command run at both `base` and `head` |
-| `cek-loop` | Returns `cek` findings to an external author agent for up to three rounds, with a fresh judge session each round and full final verification |
+| `package [--triage \| --check]` | Computes the diff from git objects and writes the judge prompt |
+| `triage` | Tiers judge findings by quote evidence for the operator to read |
+| `score` | Legacy gate mode: derives a verdict from the closed slot and logs it |
+| `check` | Fail-closed check with **one** judge model: quote verification, static checks, and your test command run at both `base` and `head` |
+| `check-loop` | Returns `check` findings to an external author agent for up to three rounds, with a fresh judge session each round and full final verification |
 
-Each subcommand's `--help` is the always-current reference. Exit codes
+The Indonesian subcommand and flag names (`paket`, `triase`, `nilai`,
+`cek`, `cek-loop`, `--tampilkan-ditolak`, and friends) still work as
+aliases; the English names above are the documented ones. Each subcommand's `--help` is the always-current reference. Exit codes
 are part of the contract, not decoration — wrappers usually read only
 those. In triage, for example: `1` verified blocker, `3` unclear,
 `4` quote-evidenced blocker not fully verified, `5` minor/document
 findings, `6` nothing held in the slot but narrative or rejected
 findings wait to be read, `2` usage or git error, and `0` practically
 never happens by design. The full tables are in the
-[detailed documentation](docs/README-full.id.md).
+[detailed documentation](docs/README-full.md).
 
-The legacy `nilai` mode is kept with its prompt and slot grammar
+The legacy `score` mode is kept with its prompt and slot grammar
 unchanged, because its measured numbers belong to that exact text.
 Read its negative result before using it as a gate: three
 pre-registered trials showed it does not beat a 30-line fail-closed
@@ -147,11 +149,11 @@ measured.
   format compliance 100% per run, planted-defect recall 12/12 at the
   exact line, false `VALID` 0/12 — and it also blocked 7, 6, and 5 of
   12 believed-clean commits. This tool chooses noisy over silent.
-- **`cek` brutal test:** mechanical false-pass 0/60, planted
+- **`check` brutal test:** mechanical false-pass 0/60, planted
   false-pass 0/40, but clean pass only 5/40 against a pre-registered
-  threshold of ≥16/40 — **failed**. As measured, `cek` is a defect
+  threshold of ≥16/40 — **failed**. As measured, `check` is a defect
   rejector that almost always holds, not an automatic pass lane.
-- **`cek-loop` fresh-corpus rounds** are reported side by side, never
+- **`check-loop` fresh-corpus rounds** are reported side by side, never
   merged: round 1 failed its security threshold (1/60 planted defect
   passed with no finding); round 2 passed all thresholds (0/60
   false-pass on probed planted defects, Wilson 95% upper bound 6.0%).
@@ -159,7 +161,7 @@ measured.
   later changes are not re-measured and inherit nothing silently.
 
 Full reports, pre-registrations, and corpus appendices live in
-[`laporan/`](laporan/). The test and example commands above do not
+[`reports/`](reports/). The test and example commands above do not
 reproduce the triage numbers — the corpus and judge answers are not
 published in this repo.
 
@@ -210,7 +212,7 @@ multi-user service and is not designed against an attacker: ABA races,
 symlinks, and malicious content are out of scope.
 
 - **A single judge's omission has no catcher.** If the judge misses a
-  real defect while tests and static checks pass, `cek` still exits
+  real defect while tests and static checks pass, `check` still exits
   `0`. A second judge model is rejected by design, not omitted.
 - **Judge version is pinned in the log for a reason.** The numbers
   above belong to one model at one time. Change the model or version
@@ -223,7 +225,7 @@ symlinks, and malicious content are out of scope.
   machine forces the judge to act on that flag.
 - **Linux is the operator-tested platform, and Windows is not
   supported.** The blocking CI matrix is Ubuntu and macOS (Python
-  3.10 and 3.13). Since the `cek`/`cek-loop` modes landed, test
+  3.10 and 3.13). Since the `check`/`check-loop` modes landed, test
   execution and environment snapshotting rely on POSIX mechanisms
   (`preexec_fn`, process groups, `lib`/`bin` venv layout, `shlex`
   command splitting) with no Windows equivalent in this tool: the
@@ -241,10 +243,10 @@ symlinks, and malicious content are out of scope.
 |---|---|
 | `judge.py` | The active tool — one file, standard library plus git |
 | `tests/` | Test suite (`python3 -m unittest discover -s tests`) |
-| `contoh/` | Runnable end-to-end example |
-| `laporan/` | Measurement reports, pre-registrations, negative results |
+| `examples/` | Runnable end-to-end example |
+| `reports/` | Measurement reports, pre-registrations, negative results |
 | `verify.sh`, `verify.conf.sh`, `criteria.md`, `checks/` | Deterministic verification gate and its evidence ledger |
-| `arsip/` | Legacy advisory harness — **unmaintained, do not use as a gate**; its markdown blocker can pass without warning |
+| `archive/` | Legacy advisory harness — **unmaintained, do not use as a gate**; its markdown blocker can pass without warning |
 
 History is connected in this repo: tag `legacy-final` points at the
 advisory harness, tag `triage-final` at the triage tool before the
@@ -263,11 +265,10 @@ python3 -m unittest discover -s tests
 inside this threat model, and [`CHANGELOG.md`](CHANGELOG.md) records
 releases.
 
-The complete original documentation — decision mechanics, exit-code
-tables, measured numbers with every caveat, and the threat model in
-full — is preserved in
-[`docs/README-full.id.md`](docs/README-full.id.md) (Indonesian). Where
-this summary and that document disagree, that document wins.
+The complete documentation — decision mechanics, exit-code tables,
+measured numbers with every caveat, and the threat model in full — is
+in [`docs/README-full.md`](docs/README-full.md). Where this summary
+and that document disagree, that document wins.
 
 ## License
 

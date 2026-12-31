@@ -1,0 +1,11 @@
+case_id: CAL-073
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "One variable local replaced its name and all its usage disesuaikan; behavior not change."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Note author: one name variable replaced."

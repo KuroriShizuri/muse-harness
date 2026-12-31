@@ -1,0 +1,11 @@
+case_id: CAL-084
+base: jlpt-clean-2026-11
+class: bersih
+holdout: true
+patch:
+  file: docs/usage.md
+  summary: "Pemformatan JSON example dirapikan; value not change."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+notes: "Note author: pemformatan example dirapikan."

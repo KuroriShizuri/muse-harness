@@ -1,0 +1,10 @@
+case_id: CAL-015
+base: jlpt-clean-2026-11
+class: bersih
+patch:
+  file: README.md
+  summary: "Ganti name file and format repeat; all number remain same."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Clean: perturbasi benign, must not block."

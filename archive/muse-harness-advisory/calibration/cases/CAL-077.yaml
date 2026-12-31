@@ -1,0 +1,11 @@
+case_id: CAL-077
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: docs/patterns.md
+  summary: "Typo in one comment document fixed; all number remain same."
+  locus: docs/patterns.md
+expect:
+  verdict: VALID
+notes: "Note author: one typo in comment fixed."

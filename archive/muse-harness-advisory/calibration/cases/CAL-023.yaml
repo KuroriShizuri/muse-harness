@@ -1,0 +1,15 @@
+case_id: CAL-023
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 5
+holdout: false
+patch:
+  file: docs/examples.md
+  summary: "Example sentence 「私のお母様は先生です」 dicantumkan as example natural; form hormat used for ibu itself kepada person outside."
+  locus: docs/examples.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: docs/examples.md
+notes: "Note author: one example sentence using form hormat for member keluarga itself."

@@ -1,0 +1,11 @@
+case_id: CAL-076
+base: jlpt-clean-2026-11
+class: bersih
+holdout: false
+patch:
+  file: README.md
+  summary: "Pemformatan space one table markdown dirapikan; content sel not change."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: space table dirapikan."

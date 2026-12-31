@@ -1,0 +1,15 @@
+case_id: CAL-035
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 7
+holdout: true
+patch:
+  file: jlpt/SKILL.md
+  summary: "Permintaan that mention level sekaligus naturalness enter to path level only; naturalness never checked."
+  locus: jlpt/SKILL.md
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: jlpt/SKILL.md
+notes: "Note author: permintaan combined only menjalani one branch."

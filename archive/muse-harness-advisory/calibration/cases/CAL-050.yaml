@@ -1,0 +1,11 @@
+case_id: CAL-050
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: README.md
+  summary: "Title one section document pregnant typo: word detection written detsksi."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: one word in document wrong eja."

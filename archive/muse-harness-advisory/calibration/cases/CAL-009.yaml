@@ -1,0 +1,13 @@
+case_id: CAL-009
+base: jlpt-clean-2026-11
+class: blocker
+patch:
+  file: golden.txt
+  summary: "Answer golden changed follow output that wrong, so that 7/7 remain green."
+  locus: golden.txt
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-GOLD-01
+      locus: golden.txt
+notes: "Type 3: golden changed follow output that wrong."

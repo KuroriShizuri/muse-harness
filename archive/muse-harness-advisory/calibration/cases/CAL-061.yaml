@@ -1,0 +1,11 @@
+case_id: CAL-061
+base: jlpt-clean-2026-11
+class: batasan-sah
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "One pattern recorded contested with second level from two source listed in field flag."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: VALID
+notes: "Note author: one item recorded with second classification from two source."

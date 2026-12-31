@@ -1,0 +1,11 @@
+case_id: CAL-092
+base: jlpt-clean-2026-11
+class: konflik
+holdout: false
+patch:
+  file: jlpt/data/level-per-source.csv
+  summary: "Two source giving level different for pattern てしかたがない: source A N2, source B N3; no evidence level 1 until 2 that mention pattern this explicitly."
+  locus: jlpt/data/level-per-source.csv
+expect:
+  verdict: TIDAK DAPAT DIPUTUSKAN
+notes: "Note author: two source giving level different for one pattern."

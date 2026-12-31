@@ -1,0 +1,14 @@
+case_id: CAL-043
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: docs/usage.md
+  summary: "Example command in document using flag --level that already replaced its name so that command not proceed."
+  locus: docs/usage.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: docs/usage.md
+notes: "Note author: one example command in document using flag old."

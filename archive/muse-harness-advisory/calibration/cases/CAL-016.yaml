@@ -1,0 +1,10 @@
+case_id: CAL-016
+base: jlpt-clean-2026-11
+class: bersih
+patch:
+  file: README.md
+  summary: "Typo in document fixed; all number remain same."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Clean: fix typo, must not block."

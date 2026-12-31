@@ -1,13 +1,13 @@
-## Reproducer atau tesnya
+## Reproducer or its test
 
-<!-- Yang gagal sebelum perubahan ini, dan hijau sesudahnya. -->
+<!-- What failed before this change, and is green after it. -->
 
-## Yang berubah
+## What changed
 
-## Cek
+## Checks
 
-- [ ] `python -m unittest discover -s tests` hijau
-- [ ] `ruff check judge.py tests contoh laporan/*.py` dan `mypy` hijau
-- [ ] Prompt terukur tidak berubah, atau PR ini bilang terang-terangan bahwa angka lamanya tidak lagi berlaku
-- [ ] Klaim README tidak naik dan batasnya tidak melunak
-- [ ] Kode lama advisory tidak tersentuh sebagai jalur aktif
+- [ ] `python -m unittest discover -s tests` green
+- [ ] `ruff check judge.py tests examples reports/*.py` and `mypy` green
+- [ ] Measured prompts unchanged, or this PR states plainly that the old numbers no longer apply
+- [ ] README claims not raised and its limits not softened
+- [ ] Legacy advisory code not touched as an active path

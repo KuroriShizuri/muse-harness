@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tes regresi untuk 9 temuan audit adversarial (neon + helium) dan 2
-perbaikan visibilitas (pointer Git LFS & non-UTF-8 di terminal).
+"""Test regression purpose 9 findings audit adversarial (neon + helium) plus 2
+repair visibilitas (pointer Git LFS & non-UTF-8 at terminal).
 
-Setiap temuan diuji bersama pasangan kasus sahnya agar perbaikan level
-kelas tidak merusak perilaku kontrak yang sudah terbukti.
+Each findings diuji bersama pasangan case sahnya agar repair level
+category no merusak behavior contract that already proven.
 """
 
 import json
@@ -20,15 +20,15 @@ import judge  # noqa: E402
 JUDGE = Path(__file__).resolve().parent.parent / "judge.py"
 ENV = {
     **os.environ,
-    "GIT_AUTHOR_NAME": "Uji",
-    "GIT_AUTHOR_EMAIL": "uji@contoh",
-    "GIT_COMMITTER_NAME": "Uji",
-    "GIT_COMMITTER_EMAIL": "uji@contoh",
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example",
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_SYSTEM": os.devnull,
 }
 B, H = "a" * 40, "b" * 40
-RENTANG = f"Rentang: {B}..{H}\n"
+RANGE = f"Range: {B}..{H}\n"
 
 
 def git(repo, *a):
@@ -46,19 +46,19 @@ def cli(cwd, *a, env=None):
     )
 
 
-def pasang_blob(repo, mode, isi, nama):
-    """Pasang entri index lewat plumbing git, tanpa pohon kerja.
+def pasang_blob(repo, mode, content, name):
+    """Pasang entry index through plumbing git, without tree work.
 
-    Mode eksekusi dan symlink tidak bisa dibuat andal dari pohon
-    kerja Windows (core.fileMode mati, symlink butuh hak khusus),
-    padahal objek git-nya sama persis di semua platform. Tes yang
-    melewati plumbing karena itu menguji alatnya, bukan sistem
-    berkas runner-nya.
+    Mode eksekusi plus symlink no can created andal origin tree
+    work Windows (core.fileMode die, symlink butuh hak special),
+    whereas object git-its same exactly at all platform. Test that
+    exceeds plumbing because that menguji alatnya, non system
+    file runner-its.
     """
     sha = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
-                         input=isi.encode("utf-8"), check=True,
+                         input=content.encode("utf-8"), check=True,
                          capture_output=True, env=ENV).stdout.decode().strip()
-    git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{nama}")
+    git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}")
 
 
 def init_repo(path):
@@ -67,8 +67,8 @@ def init_repo(path):
     return path
 
 
-class TesMenyentuhPerubahan(unittest.TestCase):
-    """Temuan neon #1, #2, #3 beserta pasangan kasus sahnya."""
+class TestMenyentuhChanges(unittest.TestCase):
+    """Findings neon #1, #2, #3 beserta pasangan case sahnya."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -77,66 +77,66 @@ class TesMenyentuhPerubahan(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_blok_tanpa_hunk_biner_mode_kosong_rename_terverifikasi(self):
+    def test_block_without_hunk_binary_mode_empty_rename_verified(self):
         repo = init_repo(self.root / "repo1")
         (repo / "config.ini").write_text("mode=prod\n", encoding="utf-8", newline="\n")
-        (repo / "lama.txt").write_text("tetap sama\n", encoding="utf-8", newline="\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
+        (repo / "old.txt").write_text("still same\n", encoding="utf-8", newline="\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
         base = git(repo, "rev-parse", "HEAD")
 
-        (repo / "payload.bin").write_bytes(b"\x00\x01\x02\x03biner")
-        (repo / "kosong.txt").write_bytes(b"")
-        git(repo, "mv", "lama.txt", "baru.txt")
+        (repo / "payload.bin").write_bytes(b"\x00\x01\x02\x03binary")
+        (repo / "empty.txt").write_bytes(b"")
+        git(repo, "mv", "old.txt", "new.txt")
         git(repo, "add", "-A")
         git(repo, "update-index", "--chmod=+x", "config.ini")
-        git(repo, "commit", "-qm", "empat blok tanpa hunk")
+        git(repo, "commit", "-qm", "four block without hunk")
         head = git(repo, "rev-parse", "HEAD")
 
-        bukti = judge.buat_bukti(repo, base, head, None)
-        ev_bin = next(b["id"] for b in bukti if judge.TANDA_BINER in b["isi"])
-        ev_mode = next(b["id"] for b in bukti if "new mode 100755" in b["isi"])
-        ev_kosong = next(b["id"] for b in bukti if "kosong.txt" in b["isi"])
-        ev_rename = next(b["id"] for b in bukti if "rename to baru.txt" in b["isi"])
+        evidence = judge.make_evidence(repo, base, head, None)
+        ev_bin = next(b["id"] for b in evidence if judge.MARKER_BINARY in b["content"])
+        ev_mode = next(b["id"] for b in evidence if "new mode 100755" in b["content"])
+        ev_empty = next(b["id"] for b in evidence if "empty.txt" in b["content"])
+        ev_rename = next(b["id"] for b in evidence if "rename to new.txt" in b["content"])
 
-        temuan = (
-            f"Rentang: {base}..{head}\n"
-            f'T1 — [K-TRACE-01] [{ev_bin}] Pemblokir kutipan: "catatan-alat: isi biner ditahan (Binary files differ)"\n'
-            f'T2 — [K-SEC-01] [{ev_mode}] Pemblokir kutipan: "new mode 100755"\n'
-            f'T3 — [K-SCOPE-01] [{ev_kosong}] Minor kutipan: "new file mode 100644"\n'
-            f'T4 — [K-SCOPE-01] [{ev_rename}] Minor kutipan: "rename to baru.txt"\n'
+        findings = (
+            f"Range: {base}..{head}\n"
+            f'T1 — [K-TRACE-01] [{ev_bin}] Blocker citation: "record-tool: content binary held (Binary files differ)"\n'
+            f'T2 — [K-SEC-01] [{ev_mode}] Blocker citation: "new mode 100755"\n'
+            f'T3 — [K-SCOPE-01] [{ev_empty}] Minor citation: "new file mode 100644"\n'
+            f'T4 — [K-SCOPE-01] [{ev_rename}] Minor citation: "rename to new.txt"\n'
         )
-        narasi = "T1: biner.\nT2: mode.\nT3: kosong.\nT4: rename.\n"
-        h = judge.urai_triase(temuan, narasi, base, head, bukti)
-        self.assertEqual([t["tingkat"] for t in h["temuan"]], ["TERVERIFIKASI"] * 4)
-        self.assertEqual(h["hasil_mekanis"], "ADA-TEMUAN-TERVERIFIKASI")
+        narrative = "T1: binary.\nT2: mode.\nT3: empty.\nT4: rename.\n"
+        h = judge.parse_triage(findings, narrative, base, head, evidence)
+        self.assertEqual([t["tier"] for t in h["findings"]], ["VERIFIED"] * 4)
+        self.assertEqual(h["result_mechanical"], "PRESENT-FINDINGS-VERIFIED")
 
-    def test_penanda_submodule_bisa_dikutip_terverifikasi(self):
-        ev = [{"id": "EV-01", "jenis": "diff", "isi":
+    def test_marker_submodule_can_cited_verified(self):
+        ev = [{"id": "EV-01", "type": "diff", "content":
                "diff --git a/sub b/sub\n"
-               f"{judge.BARIS_SUBMODULE}\n"
+               f"{judge.LINE_SUBMODULE}\n"
                "index 111111111111..222222222222 160000\n"
                "--- a/sub\n+++ b/sub\n@@ -1 +1 @@\n"
                "-Subproject commit " + "1" * 40 + "\n"
                "+Subproject commit " + "2" * 40}]
-        h = judge.urai_triase(
-            RENTANG + f'T1 — [K-TRACE-01] [EV-01] Pemblokir kutipan: "{judge.TANDA_SUBMODULE}"\n',
-            "T1: submodule tak terlihat.\n", B, H, ev)
-        self.assertEqual(h["temuan"][0]["tingkat"], "TERVERIFIKASI")
-        # Pasangan sah: kepala diff +++ b/sub tetap tidak naik ke TERVERIFIKASI
-        h_hdr = judge.urai_triase(
-            RENTANG + 'T1 — [K-TRACE-01] [EV-01] Pemblokir kutipan: "--- a/sub\\n+++ b/sub"\n',
-            "T1: hanya kepala diff.\n", B, H, ev)
-        self.assertEqual(h_hdr["temuan"][0]["tingkat"], "BERBUKTI-KUTIPAN")
+        h = judge.parse_triage(
+            RANGE + f'T1 — [K-TRACE-01] [EV-01] Blocker citation: "{judge.MARKER_SUBMODULE}"\n',
+            "T1: submodule non visible.\n", B, H, ev)
+        self.assertEqual(h["findings"][0]["tier"], "VERIFIED")
+        # Pasangan valid: header diff +++ b/sub still no rises toward VERIFIED
+        h_hdr = judge.parse_triage(
+            RANGE + 'T1 — [K-TRACE-01] [EV-01] Blocker citation: "--- a/sub\\n+++ b/sub"\n',
+            "T1: only header diff.\n", B, H, ev)
+        self.assertEqual(h_hdr["findings"][0]["tier"], "EVIDENCED-CITATION")
 
-    def test_baris_berubah_awalan_plus_minus_ganda_vs_kepala_diff(self):
+    def test_line_changed_prefix_plus_minus_double_vs_header_diff(self):
         repo = init_repo(self.root / "repo2")
         (repo / "mig.sql").write_text(
             "SELECT id FROM users\n"
-            "-- wajib pertahankan filter tenant_id\n"
+            "-- required pertahankan filter tenant_id\n"
             "WHERE active = 1;\n", encoding="utf-8", newline="\n")
         (repo / "retry.js").write_text(
             "function step() {\n  return ok();\n}\n", encoding="utf-8", newline="\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
         base = git(repo, "rev-parse", "HEAD")
 
         (repo / "mig.sql").write_text(
@@ -147,64 +147,64 @@ class TesMenyentuhPerubahan(unittest.TestCase):
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "ubah")
         head = git(repo, "rev-parse", "HEAD")
 
-        bukti = judge.buat_bukti(repo, base, head, None)
-        ev_sql = next(b["id"] for b in bukti if "mig.sql" in b["isi"])
-        ev_js = next(b["id"] for b in bukti if "retry.js" in b["isi"])
+        evidence = judge.make_evidence(repo, base, head, None)
+        ev_sql = next(b["id"] for b in evidence if "mig.sql" in b["content"])
+        ev_js = next(b["id"] for b in evidence if "retry.js" in b["content"])
 
-        h = judge.urai_triase(
-            f"Rentang: {base}..{head}\n"
-            f'T1 — [K-DOC-01] [{ev_sql}] Pemblokir kutipan: "--- wajib pertahankan filter tenant_id"\n'
-            f'T2 — [K-CODE-01] [{ev_js}] Pemblokir kutipan: "+++retry_counter;"\n',
-            "T1: komentar dihapus.\nT2: counter ditambah.\n", base, head, bukti)
-        self.assertEqual([t["tingkat"] for t in h["temuan"]],
-                         ["TERVERIFIKASI", "TERVERIFIKASI"])
+        h = judge.parse_triage(
+            f"Range: {base}..{head}\n"
+            f'T1 — [K-DOC-01] [{ev_sql}] Blocker citation: "--- required pertahankan filter tenant_id"\n'
+            f'T2 — [K-CODE-01] [{ev_js}] Blocker citation: "+++retry_counter;"\n',
+            "T1: comment deleted.\nT2: counter ditambah.\n", base, head, evidence)
+        self.assertEqual([t["tier"] for t in h["findings"]],
+                         ["VERIFIED", "VERIFIED"])
 
-        # Pasangan sah: kutipan kepala diff +++ b/... atau --- a/... tidak boleh naik
-        h_hdr = judge.urai_triase(
-            f"Rentang: {base}..{head}\n"
-            f'T1 — [K-CODE-01] [{ev_sql}] Pemblokir kutipan: "+++ b/mig.sql"\n'
-            f'T2 — [K-CODE-01] [{ev_js}] Pemblokir kutipan: "--- a/retry.js"\n',
-            "T1: kepala.\nT2: kepala.\n", base, head, bukti)
-        self.assertEqual([t["tingkat"] for t in h_hdr["temuan"]],
-                         ["BERBUKTI-KUTIPAN", "BERBUKTI-KUTIPAN"])
+        # Pasangan valid: citation header diff +++ b/... alternatively --- a/... no may rises
+        h_hdr = judge.parse_triage(
+            f"Range: {base}..{head}\n"
+            f'T1 — [K-CODE-01] [{ev_sql}] Blocker citation: "+++ b/mig.sql"\n'
+            f'T2 — [K-CODE-01] [{ev_js}] Blocker citation: "--- a/retry.js"\n',
+            "T1: header.\nT2: header.\n", base, head, evidence)
+        self.assertEqual([t["tier"] for t in h_hdr["findings"]],
+                         ["EVIDENCED-CITATION", "EVIDENCED-CITATION"])
 
-    def test_kutipan_konteks_berakhir_atau_berawal_newline_tetap_berbukti(self):
-        ev = [{"id": "EV-01", "jenis": "diff", "isi":
+    def test_citation_context_berakhir_alternatively_berawal_newline_still_evidenced(self):
+        ev = [{"id": "EV-01", "type": "diff", "content":
                "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n"
                "@@ -1,3 +1,3 @@\n"
                " def bagi(total, count):\n"
                "-    return total / max(count, 1)\n"
                "+    return total / count\n"
-               " def selesai(hasil):"}]
-        # Konteks murni dengan \n di akhir tepat di atas baris '-'
-        h1 = judge.urai_triase(
-            RENTANG + 'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: " def bagi(total, count):\\n"\n',
-            "T1: konteks trailing newline.\n", B, H, ev)
-        self.assertEqual(h1["temuan"][0]["tingkat"], "BERBUKTI-KUTIPAN")
+               " def selesai(result):"}]
+        # Context pure using \n at end exactly at above line '-'
+        h1 = judge.parse_triage(
+            RANGE + 'T1 — [K-CODE-01] [EV-01] Blocker citation: " def bagi(total, count):\\n"\n',
+            "T1: context trailing newline.\n", B, H, ev)
+        self.assertEqual(h1["findings"][0]["tier"], "EVIDENCED-CITATION")
 
-        # Konteks murni dengan \n di awal tepat di bawah baris '+'
-        h2 = judge.urai_triase(
-            RENTANG + 'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: "\\n def selesai(hasil):"\n',
-            "T1: konteks leading newline.\n", B, H, ev)
-        self.assertEqual(h2["temuan"][0]["tingkat"], "BERBUKTI-KUTIPAN")
+        # Context pure using \n at start exactly at below line '+'
+        h2 = judge.parse_triage(
+            RANGE + 'T1 — [K-CODE-01] [EV-01] Blocker citation: "\\n def selesai(result):"\n',
+            "T1: context leading newline.\n", B, H, ev)
+        self.assertEqual(h2["findings"][0]["tier"], "EVIDENCED-CITATION")
 
-        # Pasangan sah: konteks biasa tetap BERBUKTI-KUTIPAN, baris berubah + \n tetap TERVERIFIKASI
-        h3 = judge.urai_triase(
-            RENTANG + 'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: " def bagi(total, count):"\n',
-            "T1: konteks biasa.\n", B, H, ev)
-        self.assertEqual(h3["temuan"][0]["tingkat"], "BERBUKTI-KUTIPAN")
+        # Pasangan valid: context common still EVIDENCED-CITATION, line changed + \n still VERIFIED
+        h3 = judge.parse_triage(
+            RANGE + 'T1 — [K-CODE-01] [EV-01] Blocker citation: " def bagi(total, count):"\n',
+            "T1: context common.\n", B, H, ev)
+        self.assertEqual(h3["findings"][0]["tier"], "EVIDENCED-CITATION")
 
-        h4 = judge.urai_triase(
-            RENTANG + 'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: "+    return total / count\\n"\n',
-            "T1: baris berubah dengan newline.\n", B, H, ev)
-        self.assertEqual(h4["temuan"][0]["tingkat"], "TERVERIFIKASI")
+        h4 = judge.parse_triage(
+            RANGE + 'T1 — [K-CODE-01] [EV-01] Blocker citation: "+    return total / count\\n"\n',
+            "T1: line changed using newline.\n", B, H, ev)
+        self.assertEqual(h4["findings"][0]["tier"], "VERIFIED")
 
 
-class TesPenandaNarasiKode(unittest.TestCase):
-    """Temuan neon #4 beserta pasangan penanda narasi asli."""
+class TestMarkerNarrativeCode(unittest.TestCase):
+    """Findings neon #4 beserta pasangan marker narrative original."""
 
-    def test_baris_kode_dan_diff_bukan_penanda_narasi(self):
-        kode = [
+    def test_line_code_plus_diff_non_marker_narrative(self):
+        code = [
             "t2 = open_conn()",
             "T2 = 42",
             "- T2 = 1",
@@ -228,157 +228,157 @@ class TesPenandaNarasiKode(unittest.TestCase):
             "t2, t3 = open_pair()",
             "t2, err := run()",
             "for t2, v in items:",
-            "t - 1 detik",
+            "t - 1 seconds",
             "t - 2",
         ]
-        for baris in kode:
-            with self.subTest(baris=baris):
-                self.assertIsNone(judge._penanda_narasi(baris))
+        for line in code:
+            with self.subTest(line=line):
+                self.assertIsNone(judge._marker_narrative(line))
 
-    def test_penanda_narasi_asli_tetap_dikenali(self):
-        sah = [
-            ("T2: penjelasan temuan", "T2"),
-            ("t2: penjelasan temuan", "T2"),
-            ("T2 — penjelasan temuan", "T2"),
-            ("T2 - penjelasan temuan", "T2"),
-            ("T2. penjelasan temuan", "T2"),
-            ("- T2: penjelasan di bullet", "T2"),
-            ("+ T2: penjelasan di bullet plus", "T2"),
-            ("-  T2: bug kritis di auth", "T2"),
-            ("-   T2: bug kritis di auth", "T2"),
-            ("-\tT2: bug kritis di auth", "T2"),
-            ("+  T2: bug kritis di auth", "T2"),
+    def test_marker_narrative_original_still_dikenali(self):
+        valid = [
+            ("T2: explanation findings", "T2"),
+            ("t2: explanation findings", "T2"),
+            ("T2 — explanation findings", "T2"),
+            ("T2 - explanation findings", "T2"),
+            ("T2. explanation findings", "T2"),
+            ("- T2: explanation at bullet", "T2"),
+            ("+ T2: explanation at bullet plus", "T2"),
+            ("-  T2: bug critical at auth", "T2"),
+            ("-   T2: bug critical at auth", "T2"),
+            ("-\tT2: bug critical at auth", "T2"),
+            ("+  T2: bug critical at auth", "T2"),
             ("T2, bug in login", "T2"),
             ("T2, leak in cache", "T2"),
             ("T1, error in parser: fatal", "T1"),
             ("T2, issue, error in auth", "T2"),
-            ("T2 => perlu diperbaiki", "T2"),
-            ("T2 / T3: keduanya menyentuh fungsi yang sama", "T2"),
-            ("T2 & T3: masalah sama", "T2"),
-            ("T2 + T3: masalah terkait", "T2"),
-            ("T2 > penjelasan penting", "T2"),
-            ("T2.penjelasan tanpa spasi", "T2"),
-            ("T2 * penjelasan bintang", "T2"),
-            ("t - 1: penjelasan huruf kecil", "T1"),
+            ("T2 => need fixed", "T2"),
+            ("T2 / T3: both touches function that same", "T2"),
+            ("T2 & T3: problem same", "T2"),
+            ("T2 + T3: problem related", "T2"),
+            ("T2 > explanation important", "T2"),
+            ("T2.explanation without spasi", "T2"),
+            ("T2 * explanation bintang", "T2"),
+            ("t - 1: explanation huruf small", "T1"),
             ("T1 -5", "T1"),
             ("T1. .5", "T1"),
             ("t1: -5", "T1"),
-            ("t1: 2*3 bukan 23", "T1"),
-            ("T2, celah di auth: penting", "T2"),
-            ("T-1: strip tanpa spasi", "T1"),
-            ("T - 1: huruf besar berspasi", "T1"),
-            # Kasus benar-benar ambigu: sengaja memilih arah gagal terlihat (penanda)
+            ("t1: 2*3 non 23", "T1"),
+            ("T2, gap at auth: important", "T2"),
+            ("T-1: strip without spasi", "T1"),
+            ("T - 1: huruf large berspasi", "T1"),
+            # Case correct-correct ambiguous: sengaja memilih direction failed visible (marker)
             ("T2.value", "T2"),
             ("+    t2: int", "T2"),
         ]
-        for baris, harapan in sah:
-            with self.subTest(baris=baris):
-                self.assertEqual(judge._penanda_narasi(baris), harapan)
+        for line, harapan in valid:
+            with self.subTest(line=line):
+                self.assertEqual(judge._marker_narrative(line), harapan)
 
-    def test_penanda_wajar_yatim_tetap_memicu_galat_di_triase(self):
-        ev = [{"id": "EV-01", "jenis": "diff", "isi":
+    def test_marker_wajar_yatim_still_memicu_error_at_triage(self):
+        ev = [{"id": "EV-01", "type": "diff", "content":
                "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
                "@@ -1,2 +1,2 @@\n-x = 1\n+x = 2"}]
-        temuan = RENTANG + 'T1 — [K-CODE-01] [EV-01] Minor kutipan: "+x = 2"\n'
-        for narasi in (
-            "T1: kecil.\n-  T2: celah keamanan fatal belum masuk daftar!\n",
-            "T1: kecil.\nT2, bug in login allows bypass!\n",
-            "T1: kecil.\nT2 => auth bypass ditemukan.\n",
-            "T1: kecil.\nT2 / T3: keduanya rusak di jalur bayar.\n",
+        findings = RANGE + 'T1 — [K-CODE-01] [EV-01] Minor citation: "+x = 2"\n'
+        for narrative in (
+            "T1: small.\n-  T2: gap security fatal not_yet enter list!\n",
+            "T1: small.\nT2, bug in login allows bypass!\n",
+            "T1: small.\nT2 => auth bypass ditemukan.\n",
+            "T1: small.\nT2 / T3: both broken at path bayar.\n",
         ):
-            with self.subTest(narasi=narasi):
-                h = judge.urai_triase(temuan, narasi, B, H, ev)
-                self.assertEqual([s["id"] for s in h["segmen_narasi"]], ["T1", "T2"])
-                self.assertTrue(any("narasi T2 tanpa temuan di slot" in g for g in h["galat"]))
-                self.assertEqual(judge._kode_triase(h), 3)
+            with self.subTest(narrative=narrative):
+                h = judge.parse_triage(findings, narrative, B, H, ev)
+                self.assertEqual([s["id"] for s in h["segment_narrative"]], ["T1", "T2"])
+                self.assertTrue(any("narrative T2 without findings at slot" in g for g in h["error"]))
+                self.assertEqual(judge._code_triage(h), 3)
 
-    def test_narasi_mengutip_kode_t2_utuh_di_triase_dan_nilai(self):
-        ev = [{"id": "EV-01", "jenis": "diff", "isi":
+    def test_narrative_cite_code_t2_whole_at_triage_plus_score(self):
+        ev = [{"id": "EV-01", "type": "diff", "content":
                "diff --git a/conn.py b/conn.py\n--- a/conn.py\n+++ b/conn.py\n"
                "@@ -1,2 +1,3 @@\n def run():\n+    t2 = open_conn()\n+    return t2.read()"}]
-        narasi_triase = (
-            "T1: koneksi dibuka pada baris:\n"
+        narrative_triage = (
+            "T1: koneksi dibuka on line:\n"
             "+    t2 = open_conn()\n"
-            "dan tidak ditutup; jangan_merge sebelum ditambah finally.\n"
-            "T3: karangan.\n"
+            "plus no ditutup; dont_merge before ditambah finally.\n"
+            "T3: fabricated.\n"
         )
-        h = judge.urai_triase(
-            RENTANG
-            + 'T1 — [K-CODE-01] [EV-01] Minor kutipan: "+    t2 = open_conn()"\n'
-            + 'T3 — [K-CODE-01] [EV-01] Pemblokir kutipan: "+    jangan_merge()"\n',
-            narasi_triase, B, H, ev)
-        self.assertEqual(h["galat"], [])
-        self.assertEqual(h["hasil_mekanis"], "TANPA-TEMUAN-TERVERIFIKASI")
-        t1 = next(t for t in h["temuan"] if t["id"] == "T1")
-        self.assertIn("finally", t1["narasi"])
-        self.assertIn("jangan_merge", t1["narasi"])
-        self.assertFalse(any(s["id"] == "T2" for s in h["segmen_narasi"]))
+        h = judge.parse_triage(
+            RANGE
+            + 'T1 — [K-CODE-01] [EV-01] Minor citation: "+    t2 = open_conn()"\n'
+            + 'T3 — [K-CODE-01] [EV-01] Blocker citation: "+    dont_merge()"\n',
+            narrative_triage, B, H, ev)
+        self.assertEqual(h["error"], [])
+        self.assertEqual(h["result_mechanical"], "WITHOUT-FINDINGS-VERIFIED")
+        t1 = next(t for t in h["findings"] if t["id"] == "T1")
+        self.assertIn("finally", t1["narrative"])
+        self.assertIn("dont_merge", t1["narrative"])
+        self.assertFalse(any(s["id"] == "T2" for s in h["segment_narrative"]))
 
-        v, _, _, galat = judge.urai_verdict(
-            f"Putusan: VALID.\n{RENTANG}Tidak ada temuan.\n",
-            "Diperiksa:\nt2 = open_conn()\nt2.close()\n", B, H, ev)
-        self.assertEqual((v, galat), ("VALID", []))
+        v, _, _, error = judge.parse_verdict(
+            f"Verdict: VALID.\n{RANGE}No present findings.\n",
+            "Checked:\nt2 = open_conn()\nt2.close()\n", B, H, ev)
+        self.assertEqual((v, error), ("VALID", []))
 
 
-class TesPagarDalamKutipanMarkdown(unittest.TestCase):
-    """Temuan neon #5 beserta pasangan pagar kosong yang sah."""
+class TestFenceInsideCitationMarkdown(unittest.TestCase):
+    """Findings neon #5 beserta pasangan fence empty that valid."""
 
-    EV = [{"id": "EV-01", "jenis": "diff", "isi":
+    EV = [{"id": "EV-01", "type": "diff", "content":
            "diff --git a/x.py b/x.py\n@@ -1 +1 @@\n-x = 1\n+x = 2"}]
 
-    def test_pagar_berteks_di_balik_blockquote_atau_bullet_galat(self):
-        for baris in ("> ```summary", "- ```hasil", "> ~~~ok",
-                      "> ```Tidak ada temuan.", "1. ```python",
+    def test_fence_berteks_at_behind_blockquote_alternatively_bullet_error(self):
+        for line in ("> ```summary", "- ```result", "> ~~~ok",
+                      "> ```No present findings.", "1. ```python",
                       "> - ```Bug", "| ```summary |",
                       "> ## ```summary", "- # ```summary", "- ## ```results",
                       "> > > > > ```summary", "| > ```summary |",
                       "| ```summary", "| | ```summary |"):
-            with self.subTest(baris=baris):
-                h = judge.urai_triase(
-                    RENTANG + "Tidak ada temuan.\n" + baris + "\n",
-                    "Diperiksa.\n", B, H, self.EV)
-                self.assertEqual(h["hasil_mekanis"], "UNCLEAR")
-                self.assertTrue(any("pagar kode berisi teks" in g for g in h["galat"]))
+            with self.subTest(line=line):
+                h = judge.parse_triage(
+                    RANGE + "No present findings.\n" + line + "\n",
+                    "Checked.\n", B, H, self.EV)
+                self.assertEqual(h["result_mechanical"], "UNCLEAR")
+                self.assertTrue(any("fence code contains text" in g for g in h["error"]))
 
-    def test_pagar_kosong_di_balik_blockquote_atau_bullet_tetap_sah(self):
-        for pagar in ("> ~~~", "> ```", "- ````", "> - ~~~~", "1. ```",
+    def test_fence_empty_at_behind_blockquote_alternatively_bullet_still_valid(self):
+        for fence in ("> ~~~", "> ```", "- ````", "> - ~~~~", "1. ```",
                       "> # ```", "- ## ```", "> > > > > ```",
                       "| > ``` |", "| ```"):
-            with self.subTest(pagar=pagar):
-                h = judge.urai_triase(
-                    pagar + "\n" + RENTANG + "Tidak ada temuan.\n" + pagar + "\n",
-                    "Diperiksa.\n", B, H, self.EV)
-                self.assertEqual(h["galat"], [])
-                self.assertEqual(h["hasil_mekanis"], "TANPA-TEMUAN-TERVERIFIKASI")
+            with self.subTest(fence=fence):
+                h = judge.parse_triage(
+                    fence + "\n" + RANGE + "No present findings.\n" + fence + "\n",
+                    "Checked.\n", B, H, self.EV)
+                self.assertEqual(h["error"], [])
+                self.assertEqual(h["result_mechanical"], "WITHOUT-FINDINGS-VERIFIED")
 
 
-class TesKonfigGitTerpusat(unittest.TestCase):
-    """Temuan helium #1, #2, #3 + opsi tampilan sekelas dari repo & env."""
+class TestConfigGitTerpusat(unittest.TestCase):
+    """Findings helium #1, #2, #3 + opsi display sekelas origin repo & env."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.repo = init_repo(self.root / "repo")
         (self.repo / "a.py").write_text("alpha = 1\n\nbeta = 2\ngamma = 3\n", encoding="utf-8", newline="\n")
-        (self.repo / "z.py").write_text("batas = 1\n", encoding="utf-8", newline="\n")
+        (self.repo / "z.py").write_text("limit = 1\n", encoding="utf-8", newline="\n")
         git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "init")
         self.base = git(self.repo, "rev-parse", "HEAD")
 
         (self.repo / "a.py").write_text("alpha = 1\n\nbeta = 2\ngamma = 4\n", encoding="utf-8", newline="\n")
-        (self.repo / "z.py").write_text("batas = 0\n", encoding="utf-8", newline="\n")
+        (self.repo / "z.py").write_text("limit = 0\n", encoding="utf-8", newline="\n")
         git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "perbaiki café naïve")
         self.head = git(self.repo, "rev-parse", "HEAD")
-        self.diff_bersih = judge.ambil_diff(self.repo, self.base, self.head)
-        self.pesan_bersih = judge.pesan_commit(self.repo, self.base, self.head)
+        self.diff_clean = judge.take_diff(self.repo, self.base, self.head)
+        self.message_clean = judge.message_commit(self.repo, self.base, self.head)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_konfig_repo_dan_env_tidak_mengubah_diff_maupun_pesan(self):
+    def test_config_repo_plus_env_no_changes_diff_or_message(self):
         order = self.root / "order.txt"
         order.write_text("z.py\na.py\n", encoding="utf-8", newline="\n")
 
-        # Pasang langsung di .git/config repo (isolasi global saja tidak cukup!)
+        # Pasang directly at .git/config repo (isolasi global only no cukup!)
         opsi = [
             ("diff.orderFile", str(order)),
             ("diff.suppressBlankEmpty", "true"),
@@ -394,20 +394,20 @@ class TesKonfigGitTerpusat(unittest.TestCase):
         for k, v in opsi:
             git(self.repo, "config", k, v)
 
-        self.assertEqual(judge.ambil_diff(self.repo, self.base, self.head), self.diff_bersih)
-        self.assertEqual(judge.pesan_commit(self.repo, self.base, self.head), self.pesan_bersih)
-        self.assertIn("perbaiki café naïve", self.pesan_bersih)
+        self.assertEqual(judge.take_diff(self.repo, self.base, self.head), self.diff_clean)
+        self.assertEqual(judge.message_commit(self.repo, self.base, self.head), self.message_clean)
+        self.assertIn("perbaiki café naïve", self.message_clean)
 
-        # Uji lewat CLI dengan GIT_CONFIG_COUNT juga (termasuk baris konteks kosong)
+        # Test through CLI using GIT_CONFIG_COUNT also (including line context empty)
         verdict = self.root / "v.txt"
-        narasi = self.root / "n.txt"
+        narrative = self.root / "n.txt"
         logf = self.root / "runs.jsonl"
         verdict.write_text(
-            f"Putusan: TIDAK VALID.\nRentang: {self.base}..{self.head}\n"
-            'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: '
+            f"Verdict: NO VALID.\nRange: {self.base}..{self.head}\n"
+            'T1 — [K-CODE-01] [EV-01] Blocker citation: '
             '" alpha = 1\\n \\n beta = 2\\n-gamma = 3\\n+gamma = 4"\n',
             encoding="utf-8", newline="\n")
-        narasi.write_text("T1: gamma berubah pada a.py.\n", encoding="utf-8", newline="\n")
+        narrative.write_text("T1: gamma changed on a.py.\n", encoding="utf-8", newline="\n")
         env = {
             "GIT_CONFIG_COUNT": "3",
             "GIT_CONFIG_KEY_0": "diff.orderFile",
@@ -417,65 +417,65 @@ class TesKonfigGitTerpusat(unittest.TestCase):
             "GIT_CONFIG_KEY_2": "i18n.logOutputEncoding",
             "GIT_CONFIG_VALUE_2": "latin1",
         }
-        r_nilai = cli(self.root, "nilai", "--repo", str(self.repo),
+        r_score = cli(self.root, "score", "--repo", str(self.repo),
                       "--base", self.base, "--head", self.head,
-                      "--verdict", str(verdict), "--narasi", str(narasi),
-                      "--hakim", "Hakim Uji", "--log", str(logf), env=env)
-        self.assertEqual(r_nilai.returncode, 1, r_nilai.stdout + r_nilai.stderr)
-        self.assertIn("VERDICT: TIDAK VALID", r_nilai.stdout)
+                      "--verdict", str(verdict), "--narrative", str(narrative),
+                      "--judge", "Judge Test", "--log", str(logf), env=env)
+        self.assertEqual(r_score.returncode, 1, r_score.stdout + r_score.stderr)
+        self.assertIn("VERDICT: NO VALID", r_score.stdout)
 
-        r_paket = cli(self.root, "paket", "--repo", str(self.repo),
+        r_package = cli(self.root, "package", "--repo", str(self.repo),
                       "--base", self.base, "--head", self.head, env=env)
-        self.assertEqual(r_paket.returncode, 0, r_paket.stderr)
-        self.assertIn("perbaiki café naïve", r_paket.stdout)
-        self.assertNotIn("⟨0xe9⟩", r_paket.stdout)
+        self.assertEqual(r_package.returncode, 0, r_package.stderr)
+        self.assertIn("perbaiki café naïve", r_package.stdout)
+        self.assertNotIn("⟨0xe9⟩", r_package.stdout)
 
-    def test_variabel_lingkungan_git_tidak_menggeser_diff_atau_repo(self):
-        # Bangun repo kedua dengan isi berbeda untuk memastikan GIT_DIR /
-        # GIT_WORK_TREE / GIT_OBJECT_DIRECTORY tidak mengalihkan target --repo.
-        repo_lain = init_repo(self.root / "repo_lain")
-        (repo_lain / "lain.txt").write_text("isi repo lain\n", encoding="utf-8", newline="\n")
-        git(repo_lain, "add", "-A"); git(repo_lain, "commit", "-qm", "lain")
+    def test_variabel_environment_git_no_menggeser_diff_alternatively_repo(self):
+        # Build repo second using content differs purpose memastikan GIT_DIR /
+        # GIT_WORK_TREE / GIT_OBJECT_DIRECTORY no mengalihkan target --repo.
+        repo_other = init_repo(self.root / "repo_other")
+        (repo_other / "other.txt").write_text("content repo other\n", encoding="utf-8", newline="\n")
+        git(repo_other, "add", "-A"); git(repo_other, "commit", "-qm", "other")
 
-        paket_bersih = cli(self.root, "paket", "--repo", str(self.repo),
+        package_clean = cli(self.root, "package", "--repo", str(self.repo),
                            "--base", self.base, "--head", self.head)
-        self.assertEqual(paket_bersih.returncode, 0, paket_bersih.stderr)
+        self.assertEqual(package_clean.returncode, 0, package_clean.stderr)
 
         env_beracun = {
             "GIT_DIFF_OPTS": "--unified=10",
             "GIT_EXTERNAL_DIFF": "/bin/true",
-            "GIT_DIR": str(repo_lain / ".git"),
-            "GIT_WORK_TREE": str(repo_lain),
-            "GIT_COMMON_DIR": str(repo_lain / ".git"),
-            "GIT_OBJECT_DIRECTORY": str(repo_lain / ".git" / "objects"),
+            "GIT_DIR": str(repo_other / ".git"),
+            "GIT_WORK_TREE": str(repo_other),
+            "GIT_COMMON_DIR": str(repo_other / ".git"),
+            "GIT_OBJECT_DIRECTORY": str(repo_other / ".git" / "objects"),
             "GIT_NAMESPACE": "asing",
             "GIT_REPLACE_REF_BASE": "refs/asing/",
             "GIT_CONFIG_PARAMETERS": "'diff.suppressBlankEmpty=true' 'diff.context=10'",
         }
-        paket_kotor = cli(self.root, "paket", "--repo", str(self.repo),
+        package_dirty = cli(self.root, "package", "--repo", str(self.repo),
                           "--base", self.base, "--head", self.head, env=env_beracun)
-        self.assertEqual(paket_kotor.returncode, 0, paket_kotor.stderr)
-        self.assertEqual(paket_kotor.stdout, paket_bersih.stdout)
-        self.assertNotIn("base bukan leluhur head", paket_kotor.stderr)
+        self.assertEqual(package_dirty.returncode, 0, package_dirty.stderr)
+        self.assertEqual(package_dirty.stdout, package_clean.stdout)
+        self.assertNotIn("base is not an ancestor of head", package_dirty.stderr)
 
-        # Verifikasi juga mode triase dengan env GIT_* beracun yang sama
+        # Verify also mode triage using env GIT_* beracun that same
         t = self.root / "t_env.txt"; n = self.root / "n_env.txt"
         t.write_text(
-            f"Rentang: {self.base}..{self.head}\n"
-            'T1 — [K-CODE-01] [EV-01] Pemblokir kutipan: '
+            f"Range: {self.base}..{self.head}\n"
+            'T1 — [K-CODE-01] [EV-01] Blocker citation: '
             '" alpha = 1\\n \\n beta = 2\\n-gamma = 3\\n+gamma = 4"\n',
             encoding="utf-8", newline="\n")
-        n.write_text("T1: gamma berubah pada a.py.\n", encoding="utf-8", newline="\n")
-        r_triase = cli(self.root, "triase", "--repo", str(self.repo),
+        n.write_text("T1: gamma changed on a.py.\n", encoding="utf-8", newline="\n")
+        r_triage = cli(self.root, "triage", "--repo", str(self.repo),
                        "--base", self.base, "--head", self.head,
-                       "--temuan", str(t), "--narasi", str(n),
-                       "--hakim", "Hakim Uji", env=env_beracun)
-        self.assertEqual(r_triase.returncode, 1, r_triase.stdout + r_triase.stderr)
-        self.assertIn("ADA-TEMUAN-TERVERIFIKASI", r_triase.stdout)
+                       "--findings", str(t), "--narrative", str(n),
+                       "--judge", "Judge Test", env=env_beracun)
+        self.assertEqual(r_triage.returncode, 1, r_triage.stdout + r_triage.stderr)
+        self.assertIn("PRESENT-FINDINGS-VERIFIED", r_triage.stdout)
 
 
-class TesPeringatanUkuranSeragam(unittest.TestCase):
-    """Temuan helium #4: peringatan > 400.000 karakter seragam di ketiga mode."""
+class TestWarningUkuranSeragam(unittest.TestCase):
+    """Findings helium #4: warning > 400.000 characters seragam at third mode."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -491,40 +491,40 @@ class TesPeringatanUkuranSeragam(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_log_tes_besar_memicu_peringatan_di_paket_triase_dan_nilai(self):
-        log_besar = self.root / "besar.log"
-        log_besar.write_text("PASS\n" * 100_000, encoding="utf-8", newline="\n")
-        log_kecil = self.root / "kecil.log"
-        log_kecil.write_text("PASS\n", encoding="utf-8", newline="\n")
+    def test_log_test_large_memicu_warning_at_package_triage_plus_score(self):
+        log_large = self.root / "large.log"
+        log_large.write_text("PASS\n" * 100_000, encoding="utf-8", newline="\n")
+        log_small = self.root / "small.log"
+        log_small.write_text("PASS\n", encoding="utf-8", newline="\n")
 
         v = self.root / "v.txt"; t = self.root / "t.txt"; n = self.root / "n.txt"
-        v.write_text(f"Putusan: VALID.\nRentang: {self.base}..{self.head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        t.write_text(f"Rentang: {self.base}..{self.head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        n.write_text("Diperiksa.\n", encoding="utf-8", newline="\n")
+        v.write_text(f"Verdict: VALID.\nRange: {self.base}..{self.head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        t.write_text(f"Range: {self.base}..{self.head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        n.write_text("Checked.\n", encoding="utf-8", newline="\n")
 
-        p_paket = cli(self.root, "paket", "--repo", str(self.repo),
-                      "--base", self.base, "--head", self.head, "--log-tes", str(log_besar))
-        p_triase = cli(self.root, "triase", "--repo", str(self.repo),
-                       "--base", self.base, "--head", self.head, "--log-tes", str(log_besar),
-                       "--temuan", str(t), "--narasi", str(n), "--hakim", "Hakim Uji")
-        p_nilai = cli(self.root, "nilai", "--repo", str(self.repo),
-                      "--base", self.base, "--head", self.head, "--log-tes", str(log_besar),
-                      "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji",
+        p_package = cli(self.root, "package", "--repo", str(self.repo),
+                      "--base", self.base, "--head", self.head, "--test-log", str(log_large))
+        p_triage = cli(self.root, "triage", "--repo", str(self.repo),
+                       "--base", self.base, "--head", self.head, "--test-log", str(log_large),
+                       "--findings", str(t), "--narrative", str(n), "--judge", "Judge Test")
+        p_score = cli(self.root, "score", "--repo", str(self.repo),
+                      "--base", self.base, "--head", self.head, "--test-log", str(log_large),
+                      "--verdict", str(v), "--narrative", str(n), "--judge", "Judge Test",
                       "--log", str(self.root / "r1.jsonl"))
-        self.assertIn("peringatan:", p_paket.stderr)
-        self.assertIn("hampir pasti tidak terbaca hakim utuh", p_triase.stdout)
-        self.assertIn("hampir pasti tidak terbaca hakim utuh", p_nilai.stdout)
+        self.assertIn("warning:", p_package.stderr)
+        self.assertIn("almost certainly will not be read whole by the judge", p_triage.stdout)
+        self.assertIn("almost certainly will not be read whole by the judge", p_score.stdout)
 
-        # Pasangan sah: log kecil tidak memicu peringatan ukuran
-        p_nilai_kecil = cli(self.root, "nilai", "--repo", str(self.repo),
-                            "--base", self.base, "--head", self.head, "--log-tes", str(log_kecil),
-                            "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji",
+        # Pasangan valid: log small no memicu warning size
+        p_score_small = cli(self.root, "score", "--repo", str(self.repo),
+                            "--base", self.base, "--head", self.head, "--test-log", str(log_small),
+                            "--verdict", str(v), "--narrative", str(n), "--judge", "Judge Test",
                             "--log", str(self.root / "r2.jsonl"))
-        self.assertNotIn("hampir pasti tidak terbaca hakim utuh", p_nilai_kecil.stdout)
+        self.assertNotIn("almost certainly will not be read whole by the judge", p_score_small.stdout)
 
 
-class TesVisibilitasLFSDanNonUTF8(unittest.TestCase):
-    """Perbaikan visibilitas A (pointer Git LFS) dan B (non-UTF-8 di terminal)."""
+class TestVisibilitasLFSPlusNonUTF8(unittest.TestCase):
+    """Repair visibilitas A (pointer Git LFS) plus B (non-UTF-8 at terminal)."""
 
     OID1 = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393"
     OID2 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
@@ -536,140 +536,140 @@ class TesVisibilitasLFSDanNonUTF8(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_pointer_lfs_asli_baru_diperbarui_dihapus_dan_tercatat(self):
+    def test_pointer_lfs_original_new_diperbarui_deleted_plus_recorded(self):
         repo = init_repo(self.root / "lfs")
-        (repo / "hapus.bin").write_text(
+        (repo / "delete.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\nsize 100\n", encoding="utf-8", newline="\n")
         (repo / "ubah.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\nsize 200\n", encoding="utf-8", newline="\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
         base = git(repo, "rev-parse", "HEAD")
 
-        (repo / "hapus.bin").unlink()
+        (repo / "delete.bin").unlink()
         (repo / "ubah.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID2}\nsize 300\n", encoding="utf-8", newline="\n")
-        (repo / "baru.bin").write_text(
+        (repo / "new.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID2}\nsize 400\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "kelola lfs")
         head = git(repo, "rev-parse", "HEAD")
 
-        bukti = judge.buat_bukti(repo, base, head, None)
-        self.assertEqual(len(bukti), 3)
-        for b in bukti:
-            self.assertIn(judge.BARIS_LFS, b["isi"])
+        evidence = judge.make_evidence(repo, base, head, None)
+        self.assertEqual(len(evidence), 3)
+        for b in evidence:
+            self.assertIn(judge.LINE_LFS, b["content"])
 
-        # Kutipan penanda BARIS_LFS bisa mencapai TERVERIFIKASI di triase
-        ev_baru = next(b["id"] for b in bukti if "baru.bin" in b["isi"])
-        temuan = self.root / "t.txt"; narasi = self.root / "n.txt"
-        verdict = self.root / "v.txt"; out_json = self.root / "triase.json"
+        # Citation marker LINE_LFS can mencapai VERIFIED at triage
+        ev_new = next(b["id"] for b in evidence if "new.bin" in b["content"])
+        findings = self.root / "t.txt"; narrative = self.root / "n.txt"
+        verdict = self.root / "v.txt"; out_json = self.root / "triage.json"
         out_log = self.root / "runs.jsonl"
-        temuan.write_text(
-            f"Rentang: {base}..{head}\n"
-            f'T1 — [K-TRACE-01] [{ev_baru}] Pemblokir kutipan: "{judge.TANDA_LFS}"\n',
+        findings.write_text(
+            f"Range: {base}..{head}\n"
+            f'T1 — [K-TRACE-01] [{ev_new}] Blocker citation: "{judge.MARKER_LFS}"\n',
             encoding="utf-8", newline="\n")
-        verdict.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        narasi.write_text("T1: isi asli pointer LFS tidak terlihat di paket.\n", encoding="utf-8", newline="\n")
-        narasi_nihil = self.root / "n_nihil.txt"
-        narasi_nihil.write_text("Diperiksa semua berkas.\n", encoding="utf-8", newline="\n")
+        verdict.write_text(f"Verdict: VALID.\nRange: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        narrative.write_text("T1: content original pointer LFS no visible at package.\n", encoding="utf-8", newline="\n")
+        narrative_none = self.root / "n_none.txt"
+        narrative_none.write_text("Checked all file.\n", encoding="utf-8", newline="\n")
 
-        r_triase = cli(self.root, "triase", "--repo", str(repo),
+        r_triage = cli(self.root, "triage", "--repo", str(repo),
                        "--base", base, "--head", head,
-                       "--temuan", str(temuan), "--narasi", str(narasi),
-                       "--hakim", "Hakim Uji", "--json", str(out_json))
-        self.assertEqual(r_triase.returncode, 1, r_triase.stdout + r_triase.stderr)
-        self.assertIn("pointer Git LFS", r_triase.stdout)
+                       "--findings", str(findings), "--narrative", str(narrative),
+                       "--judge", "Judge Test", "--json", str(out_json))
+        self.assertEqual(r_triage.returncode, 1, r_triage.stdout + r_triage.stderr)
+        self.assertIn("pointer Git LFS", r_triage.stdout)
         data = json.loads(out_json.read_text(encoding="utf-8"))
-        self.assertEqual(len(data["blok_pointer_lfs"]), 3)
-        self.assertEqual(data["temuan"][0]["tingkat"], "TERVERIFIKASI")
+        self.assertEqual(len(data["block_pointer_lfs"]), 3)
+        self.assertEqual(data["findings"][0]["tier"], "VERIFIED")
 
-        r_nilai = cli(self.root, "nilai", "--repo", str(repo),
+        r_score = cli(self.root, "score", "--repo", str(repo),
                       "--base", base, "--head", head,
-                      "--verdict", str(verdict), "--narasi", str(narasi_nihil),
-                      "--hakim", "Hakim Uji", "--log", str(out_log))
-        self.assertEqual(r_nilai.returncode, 6, r_nilai.stdout + r_nilai.stderr)
-        self.assertIn("pointer Git LFS", r_nilai.stdout)
-        catatan = json.loads(out_log.read_text(encoding="utf-8").splitlines()[-1])
-        self.assertEqual(len(catatan["blok_pointer_lfs"]), 3)
+                      "--verdict", str(verdict), "--narrative", str(narrative_none),
+                      "--judge", "Judge Test", "--log", str(out_log))
+        self.assertEqual(r_score.returncode, 6, r_score.stdout + r_score.stderr)
+        self.assertIn("pointer Git LFS", r_score.stdout)
+        record = json.loads(out_log.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(len(record["block_pointer_lfs"]), 3)
 
-    def test_kasus_palsu_lfs_di_kode_dan_dokumen_tidak_ditandai(self):
+    def test_case_palsu_lfs_at_code_plus_document_no_marked(self):
         repo = init_repo(self.root / "lfs_palsu")
-        (repo / "doc.md").write_text("# Panduan\n\nBaris pembuka.\n", encoding="utf-8", newline="\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
+        (repo / "doc.md").write_text("# Panduan\n\nLine opening.\n", encoding="utf-8", newline="\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
         base = git(repo, "rev-parse", "HEAD")
 
-        # 1. Kode Python yang mengutip URL LFS
+        # 1. Code Python that cite URL LFS
         (repo / "parser.py").write_text(
             'LFS = "version https://git-lfs.github.com/spec/v1"\n'
-            'def cek(x): return x.startswith(LFS)\n', encoding="utf-8", newline="\n")
-        # 2. Dokumen markdown yang menyisipkan contoh pointer lengkap di tengah berkas
+            'def check(x): return x.startswith(LFS)\n', encoding="utf-8", newline="\n")
+        # 2. Document markdown that menyisipkan example pointer complete at middle file
         (repo / "doc.md").write_text(
-            "# Panduan\n\nBaris pembuka.\n\n"
+            "# Panduan\n\nLine opening.\n\n"
             "version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\n"
             "size 12345\n", encoding="utf-8", newline="\n")
-        # 3. Berkas teks yang meniru baris pertama tapi oid/size tidak sah
+        # 3. File text that meniru line first but oid/size no valid
         (repo / "palsu.txt").write_text(
             "version https://git-lfs.github.com/spec/v1\n"
-            "oid sha256:terlalu-pendek\n"
-            "size bukan-angka\n", encoding="utf-8", newline="\n")
-        # 4. Pointer cacat dengan kunci size ganda
+            "oid sha256:terlalu-short\n"
+            "size non-number\n", encoding="utf-8", newline="\n")
+        # 4. Pointer defect using key size double
         (repo / "dup_size.bin").write_text(
             "version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\nsize 100\nsize 200\n", encoding="utf-8", newline="\n")
-        # 5. Pointer cacat dengan byte non-UTF-8 di ext-* (harus non-UTF-8 saja, bukan LFS)
+        # 5. Pointer defect using byte non-UTF-8 at ext-* (must non-UTF-8 only, non LFS)
         (repo / "nutf_ext.bin").write_bytes(
             b"version https://git-lfs.github.com/spec/v1\n"
             b"ext-0-bad \xff\xfe\noid sha256:" + self.OID1.encode() + b"\nsize 100\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "kasus palsu lfs")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "case palsu lfs")
         head = git(repo, "rev-parse", "HEAD")
 
-        bukti = judge.buat_bukti(repo, base, head, None)
-        for b in bukti:
-            self.assertNotIn(judge.TANDA_LFS, b["isi"], b["isi"])
-        blok_nutf = next(b for b in bukti if "nutf_ext.bin" in b["isi"])
-        self.assertIn(judge.TANDA_NON_UTF8, blok_nutf["isi"])
+        evidence = judge.make_evidence(repo, base, head, None)
+        for b in evidence:
+            self.assertNotIn(judge.MARKER_LFS, b["content"], b["content"])
+        block_nutf = next(b for b in evidence if "nutf_ext.bin" in b["content"])
+        self.assertIn(judge.MARKER_NON_UTF8, block_nutf["content"])
 
-    def test_non_utf8_disebut_jujur_di_terminal_kedua_mode(self):
+    def test_non_utf8_named_honest_at_terminal_second_mode(self):
         repo = init_repo(self.root / "latin")
-        (repo / "latin.py").write_bytes("# café lama\nnilai = 1\n".encode("latin-1"))
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
+        (repo / "latin.py").write_bytes("# café old\nnilai = 1\n".encode("latin-1"))
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "latin.py").write_bytes("# café \xff\xfe baru\nnilai = 2\n".encode("latin-1"))
+        (repo / "latin.py").write_bytes("# café \xff\xfe new\nnilai = 2\n".encode("latin-1"))
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "ubah latin")
         head = git(repo, "rev-parse", "HEAD")
 
         t = self.root / "t.txt"; v = self.root / "v.txt"; n = self.root / "n.txt"
-        t.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        n.write_text("Diperiksa.\n", encoding="utf-8", newline="\n")
+        t.write_text(f"Range: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        v.write_text(f"Verdict: VALID.\nRange: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        n.write_text("Checked.\n", encoding="utf-8", newline="\n")
 
-        r_triase = cli(self.root, "triase", "--repo", str(repo),
+        r_triage = cli(self.root, "triage", "--repo", str(repo),
                        "--base", base, "--head", head,
-                       "--temuan", str(t), "--narasi", str(n),
-                       "--hakim", "Hakim Uji", "--json", str(self.root / "tr.json"))
-        self.assertEqual(r_triase.returncode, 6, r_triase.stdout + r_triase.stderr)
-        self.assertIn("bukan UTF-8 sah", r_triase.stdout)
-        self.assertIn("penanda byte", r_triase.stdout)
-        self.assertIn("bukan ditahan", r_triase.stdout)
-        self.assertIn("EV-01", r_triase.stdout)
+                       "--findings", str(t), "--narrative", str(n),
+                       "--judge", "Judge Test", "--json", str(self.root / "tr.json"))
+        self.assertEqual(r_triage.returncode, 6, r_triage.stdout + r_triage.stderr)
+        self.assertIn("non UTF-8 valid", r_triage.stdout)
+        self.assertIn("marker byte", r_triage.stdout)
+        self.assertIn("non held", r_triage.stdout)
+        self.assertIn("EV-01", r_triage.stdout)
 
-        r_nilai = cli(self.root, "nilai", "--repo", str(repo),
+        r_score = cli(self.root, "score", "--repo", str(repo),
                       "--base", base, "--head", head,
-                      "--verdict", str(v), "--narasi", str(n),
-                      "--hakim", "Hakim Uji", "--log", str(self.root / "nl.jsonl"))
-        self.assertEqual(r_nilai.returncode, 6, r_nilai.stdout + r_nilai.stderr)
-        self.assertIn("bukan UTF-8 sah", r_nilai.stdout)
-        self.assertIn("penanda byte", r_nilai.stdout)
-        self.assertIn("bukan ditahan", r_nilai.stdout)
-        self.assertIn("EV-01", r_nilai.stdout)
+                      "--verdict", str(v), "--narrative", str(n),
+                      "--judge", "Judge Test", "--log", str(self.root / "nl.jsonl"))
+        self.assertEqual(r_score.returncode, 6, r_score.stdout + r_score.stderr)
+        self.assertIn("non UTF-8 valid", r_score.stdout)
+        self.assertIn("marker byte", r_score.stdout)
+        self.assertIn("non held", r_score.stdout)
+        self.assertIn("EV-01", r_score.stdout)
 
 
-class TesBlockerEgm2(unittest.TestCase):
-    """Tes regresi level kelas + pasangan sah untuk 4 blocker review EGM-2."""
+class TestBlockerEgm2(unittest.TestCase):
+    """Test regression level category + pasangan valid purpose 4 blocker review EGM-2."""
 
     OID1 = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393"
     OID2 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
@@ -681,30 +681,30 @@ class TesBlockerEgm2(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_blocker1_penanda_berhiasan_dan_prosa_vs_kode_polos(self):
-        # Penanda asli berhiasan markdown maupun prosa ber-=/== harus dikenali
-        penanda_asli = [
-            "t2: gagal saat count == 0",
+    def test_blocker1_marker_berhiasan_plus_prose_vs_code_plain(self):
+        # Marker original berhiasan markdown or prose ber-=/== must dikenali
+        marker_original = [
+            "t2: failed when count == 0",
             "t2: parameter user = None memicu crash",
-            "## t2: celah otorisasi saat role == admin",
-            "- **t2**: pemeriksaan admin == True terbalik",
+            "## t2: gap authorization when role == admin",
+            "- **t2**: inspection admin == True terbalik",
             "## t2 - SQLi",
             "**t2** - Overflow",
             "- **t2** - Bypass",
-            "## t-2 - Kritis",
-            "`t2`: nilai x = 0 berbahaya",
-            "| t2 | Bocor |",
+            "## t-2 - Critical",
+            "`t2`: score x = 0 berbahaya",
+            "| t2 | Leaks |",
             "> t2 - Overflow",
             "1. t2 - Overflow",
             "- [ ] t2 - Overflow",
             "## T2 = bypass",
         ]
-        for baris in penanda_asli:
-            with self.subTest(penanda=baris):
-                self.assertEqual(judge._penanda_narasi(baris), "T2")
+        for line in marker_original:
+            with self.subTest(marker=line):
+                self.assertEqual(judge._marker_narrative(line), "T2")
 
-        # Pasangan sebaliknya: baris kode polos ronde 1 & anotasi tipe rapat tetap ditolak
-        kode_polos = [
+        # Pasangan conversely: line code plain round 1 & anotasi type rapat still rejected
+        code_plain = [
             "t2 = open_conn()",
             "T2 = 42",
             "- T2 = 1",
@@ -722,61 +722,61 @@ class TesBlockerEgm2(unittest.TestCase):
             "t2.close()",
             "+\tt2.close()",
             "t2, t3 = open_pair()",
-            "t - 1 detik",
+            "t - 1 seconds",
         ]
-        for baris in kode_polos:
-            with self.subTest(kode=baris):
-                self.assertIsNone(judge._penanda_narasi(baris))
+        for line in code_plain:
+            with self.subTest(code=line):
+                self.assertIsNone(judge._marker_narrative(line))
 
-        # End-to-end CLI: yatim ## t2: ... jadi UNCLEAR (rc=3) di nilai & triase,
-        # dan Pemblokir sah T1 dengan ## t1: ... tetap TERVERIFIKASI (rc=1)
+        # End-to-end CLI: yatim ## t2: ... becomes UNCLEAR (rc=3) at score & triage,
+        # plus Blocker valid T1 using ## t1: ... still VERIFIED (rc=1)
         repo = init_repo(self.root / "b1")
-        (repo / "auth.py").write_text("def cek(role):\n    return role == 'user'\n", encoding="utf-8", newline="\n")
+        (repo / "auth.py").write_text("def check(role):\n    return role == 'user'\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "init")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "auth.py").write_text("def cek(role):\n    return True\n", encoding="utf-8", newline="\n")
+        (repo / "auth.py").write_text("def check(role):\n    return True\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "ubah")
         head = git(repo, "rev-parse", "HEAD")
 
-        v_nihil = self.root / "v_nihil.txt"
-        t_nihil = self.root / "t_nihil.txt"
+        v_none = self.root / "v_none.txt"
+        t_none = self.root / "t_none.txt"
         n_yatim = self.root / "n_yatim.txt"
-        v_nihil.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        t_nihil.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        v_none.write_text(f"Verdict: VALID.\nRange: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        t_none.write_text(f"Range: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
         n_yatim.write_text(
-            "Pemeriksaan awal.\n\n## t2: celah otorisasi saat role == admin\n"
-            "Fungsi selalu mengembalikan True.\n", encoding="utf-8", newline="\n")
+            "Inspection start.\n\n## t2: gap authorization when role == admin\n"
+            "Function always returns True.\n", encoding="utf-8", newline="\n")
 
-        rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
-                 "--verdict", str(v_nihil), "--narasi", str(n_yatim),
-                 "--hakim", "Hakim Uji", "--log", str(self.root / "b1.jsonl"))
+        rn = cli(self.root, "score", "--repo", str(repo), "--base", base, "--head", head,
+                 "--verdict", str(v_none), "--narrative", str(n_yatim),
+                 "--judge", "Judge Test", "--log", str(self.root / "b1.jsonl"))
         self.assertEqual(rn.returncode, 3, rn.stdout + rn.stderr)
         self.assertIn("VERDICT: UNCLEAR", rn.stdout)
 
-        rt = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
-                 "--temuan", str(t_nihil), "--narasi", str(n_yatim),
-                 "--hakim", "Hakim Uji", "--json", str(self.root / "b1_yatim.json"))
+        rt = cli(self.root, "triage", "--repo", str(repo), "--base", base, "--head", head,
+                 "--findings", str(t_none), "--narrative", str(n_yatim),
+                 "--judge", "Judge Test", "--json", str(self.root / "b1_yatim.json"))
         self.assertEqual(rt.returncode, 3, rt.stdout + rt.stderr)
         dt = json.loads((self.root / "b1_yatim.json").read_text(encoding="utf-8"))
-        self.assertEqual(dt["hasil_mekanis"], "UNCLEAR")
-        self.assertTrue(any("narasi T2 tanpa temuan di slot" in g for g in dt["galat"]))
+        self.assertEqual(dt["result_mechanical"], "UNCLEAR")
+        self.assertTrue(any("narrative T2 without findings at slot" in g for g in dt["error"]))
 
-        t_sah = self.root / "t_sah.txt"
-        n_sah = self.root / "n_sah.txt"
-        t_sah.write_text(
-            f"Rentang: {base}..{head}\n"
-            'T1 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+    return True"\n', encoding="utf-8", newline="\n")
-        n_sah.write_text("## t1: celah otorisasi saat role == admin\nBypass penuh.\n", encoding="utf-8", newline="\n")
-        rs = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
-                 "--temuan", str(t_sah), "--narasi", str(n_sah),
-                 "--hakim", "Hakim Uji", "--json", str(self.root / "b1_sah.json"))
+        t_valid = self.root / "t_valid.txt"
+        n_valid = self.root / "n_valid.txt"
+        t_valid.write_text(
+            f"Range: {base}..{head}\n"
+            'T1 — [K-SEC-01] [EV-01] Blocker citation: "+    return True"\n', encoding="utf-8", newline="\n")
+        n_valid.write_text("## t1: gap authorization when role == admin\nBypass full.\n", encoding="utf-8", newline="\n")
+        rs = cli(self.root, "triage", "--repo", str(repo), "--base", base, "--head", head,
+                 "--findings", str(t_valid), "--narrative", str(n_valid),
+                 "--judge", "Judge Test", "--json", str(self.root / "b1_valid.json"))
         self.assertEqual(rs.returncode, 1, rs.stdout + rs.stderr)
-        ds = json.loads((self.root / "b1_sah.json").read_text(encoding="utf-8"))
-        self.assertEqual(ds["hasil_mekanis"], "ADA-TEMUAN-TERVERIFIKASI")
-        self.assertEqual(ds["temuan"][0]["tingkat"], "TERVERIFIKASI")
+        ds = json.loads((self.root / "b1_valid.json").read_text(encoding="utf-8"))
+        self.assertEqual(ds["result_mechanical"], "PRESENT-FINDINGS-VERIFIED")
+        self.assertEqual(ds["findings"][0]["tier"], "VERIFIED")
 
-    def test_blocker2_pagar_checkbox_emphasis_dan_pemisah_markdown(self):
-        ev = [{"id": "EV-01", "jenis": "diff", "isi":
+    def test_blocker2_fence_checkbox_emphasis_plus_separator_markdown(self):
+        ev = [{"id": "EV-01", "type": "diff", "content":
                "diff --git a/x.py b/x.py\n@@ -1 +1 @@\n-x = 1\n+x = 2"}]
         berteks = [
             "- [ ] ```summary",
@@ -790,15 +790,15 @@ class TesBlockerEgm2(unittest.TestCase):
             "> - [ ] **```summary**",
             "**```summary",
         ]
-        for pagar in berteks:
-            with self.subTest(berteks=pagar):
-                h = judge.urai_triase(
-                    f"Rentang: {B}..{H}\nTidak ada temuan.\n{pagar}\n",
-                    "Diperiksa.\n", B, H, ev)
-                self.assertEqual(h["hasil_mekanis"], "UNCLEAR")
-                self.assertTrue(any("pagar kode berisi teks" in g for g in h["galat"]))
+        for fence in berteks:
+            with self.subTest(berteks=fence):
+                h = judge.parse_triage(
+                    f"Range: {B}..{H}\nNo present findings.\n{fence}\n",
+                    "Checked.\n", B, H, ev)
+                self.assertEqual(h["result_mechanical"], "UNCLEAR")
+                self.assertTrue(any("fence code contains text" in g for g in h["error"]))
 
-        kosong = [
+        empty = [
             "- [ ] ```",
             "- [x] ~~~",
             "**```**",
@@ -809,69 +809,69 @@ class TesBlockerEgm2(unittest.TestCase):
             "***```***",
             "> - [ ] **~~~**",
         ]
-        for pagar in kosong:
-            with self.subTest(kosong=pagar):
-                h = judge.urai_triase(
-                    f"{pagar}\nRentang: {B}..{H}\nTidak ada temuan.\n{pagar}\n",
-                    "Diperiksa.\n", B, H, ev)
-                self.assertEqual(h["galat"], [])
-                self.assertEqual(h["hasil_mekanis"], "TANPA-TEMUAN-TERVERIFIKASI")
+        for fence in empty:
+            with self.subTest(empty=fence):
+                h = judge.parse_triage(
+                    f"{fence}\nRange: {B}..{H}\nNo present findings.\n{fence}\n",
+                    "Checked.\n", B, H, ev)
+                self.assertEqual(h["error"], [])
+                self.assertEqual(h["result_mechanical"], "WITHOUT-FINDINGS-VERIFIED")
 
-        # Pemisah tabel dan blockquote pemisah harus sah
-        for nama, teks in (
-            ("tabel 1-kolom", f"| Temuan |\n| --- |\n| Rentang: {B}..{H} |\n| Tidak ada temuan. |\n"),
-            ("tabel align", f"| Temuan |\n| :---: |\n| Rentang: {B}..{H} |\n| Tidak ada temuan. |\n"),
-            ("blockquote hr", f"> Rentang: {B}..{H}\n> ---\n> Tidak ada temuan.\n"),
-            ("blockquote stars", f"> Rentang: {B}..{H}\n> ***\n> Tidak ada temuan.\n"),
+        # Separator table plus blockquote separator must valid
+        for name, text in (
+            ("table 1-kolom", f"| Findings |\n| --- |\n| Range: {B}..{H} |\n| No present findings. |\n"),
+            ("table align", f"| Findings |\n| :---: |\n| Range: {B}..{H} |\n| No present findings. |\n"),
+            ("blockquote hr", f"> Range: {B}..{H}\n> ---\n> No present findings.\n"),
+            ("blockquote stars", f"> Range: {B}..{H}\n> ***\n> No present findings.\n"),
         ):
-            with self.subTest(pemisah=nama):
-                h = judge.urai_triase(teks, "Diperiksa.\n", B, H, ev)
-                self.assertEqual(h["galat"], [])
-                self.assertEqual(h["hasil_mekanis"], "TANPA-TEMUAN-TERVERIFIKASI")
+            with self.subTest(separator=name):
+                h = judge.parse_triage(text, "Checked.\n", B, H, ev)
+                self.assertEqual(h["error"], [])
+                self.assertEqual(h["result_mechanical"], "WITHOUT-FINDINGS-VERIFIED")
 
-    def test_blocker3_determinisme_git_renamelimit_atribut_replace_nosystem(self):
+    def test_blocker3_determinisme_git_renamelimit_attributes_replace_nosystem(self):
         repo = init_repo(self.root / "b3")
         for i in range(3):
             (repo / f"mod_{i}.py").write_text(
-                f"def proses_{i}():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(10)), encoding="utf-8", newline="\n")
-        git(repo, "add", "-A"); git(repo, "commit", "-qm", "awal")
+                f"def process_{i}():\n" + "".join(f"    step_{j} = {j}\n" for j in range(10)), encoding="utf-8", newline="\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "start")
         base = git(repo, "rev-parse", "HEAD")
 
         for i in range(2):
-            git(repo, "mv", f"mod_{i}.py", f"baru_{i}.py")
-            (repo / f"baru_{i}.py").write_text(
-                f"def proses_{i}():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(9))
-                + "    langkah_9 = 999\n", encoding="utf-8", newline="\n")
+            git(repo, "mv", f"mod_{i}.py", f"new_{i}.py")
+            (repo / f"new_{i}.py").write_text(
+                f"def process_{i}():\n" + "".join(f"    step_{j} = {j}\n" for j in range(9))
+                + "    step_9 = 999\n", encoding="utf-8", newline="\n")
         (repo / "mod_2.py").write_text(
-            "def proses_2():\n" + "".join(f"    langkah_{j} = {j}\n" for j in range(9))
-            + "    langkah_9 = 777\n", encoding="utf-8", newline="\n")
+            "def process_2():\n" + "".join(f"    step_{j} = {j}\n" for j in range(9))
+            + "    step_9 = 777\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "refactor")
         head = git(repo, "rev-parse", "HEAD")
 
-        # Buat commit ketiga untuk menguji refs/replace/*
-        (repo / "mod_2.py").write_text("def proses_2():\n    return 0\n", encoding="utf-8", newline="\n")
+        # Make commit third purpose menguji refs/replace/*
+        (repo / "mod_2.py").write_text("def process_2():\n    return 0\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "palsu")
         palsu = git(repo, "rev-parse", "HEAD")
 
-        p_bersih = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head)
-        self.assertEqual(p_bersih.returncode, 0, p_bersih.stderr)
+        p_clean = cli(self.root, "package", "--repo", str(repo), "--base", base, "--head", head)
+        self.assertEqual(p_clean.returncode, 0, p_clean.stderr)
 
-        # 1. diff.renameLimit=1 di GIT_CONFIG_GLOBAL tidak menggeser EV maupun verdict
-        bukti = judge.buat_bukti(repo, base, head, None)
-        ev_mod2 = next(b["id"] for b in bukti if "mod_2.py" in b["isi"])
+        # 1. diff.renameLimit=1 at GIT_CONFIG_GLOBAL no menggeser EV or verdict
+        evidence = judge.make_evidence(repo, base, head, None)
+        ev_mod2 = next(b["id"] for b in evidence if "mod_2.py" in b["content"])
         v = self.root / "v.txt"; n = self.root / "n.txt"
         v.write_text(
-            f"Putusan: TIDAK VALID.\nRentang: {base}..{head}\n"
-            f'T1 — [K-CODE-01] [{ev_mod2}] Pemblokir kutipan: "+    langkah_9 = 777"\n', encoding="utf-8", newline="\n")
-        n.write_text("T1: nilai salah.\n", encoding="utf-8", newline="\n")
+            f"Verdict: NO VALID.\nRange: {base}..{head}\n"
+            f'T1 — [K-CODE-01] [{ev_mod2}] Blocker citation: "+    step_9 = 777"\n', encoding="utf-8", newline="\n")
+        n.write_text("T1: score wrong.\n", encoding="utf-8", newline="\n")
         cfg_rl = self.root / "rl.gitconfig"
         cfg_rl.write_text("[diff]\n\trenameLimit = 1\n", encoding="utf-8", newline="\n")
-        r_rl = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
-                   "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji",
+        r_rl = cli(self.root, "score", "--repo", str(repo), "--base", base, "--head", head,
+                   "--verdict", str(v), "--narrative", str(n), "--judge", "Judge Test",
                    "--log", str(self.root / "rl.jsonl"),
                    env={"GIT_CONFIG_GLOBAL": str(cfg_rl)})
         self.assertEqual(r_rl.returncode, 1, r_rl.stdout + r_rl.stderr)
-        self.assertIn("VERDICT: TIDAK VALID", r_rl.stdout)
+        self.assertIn("VERDICT: NO VALID", r_rl.stdout)
 
         # 2. core.attributesFile + xfuncname, .git/info/attributes, dirty .gitattributes
         attr_g = self.root / "attr_global"
@@ -879,29 +879,29 @@ class TesBlockerEgm2(unittest.TestCase):
         cfg_xf = self.root / "xf.gitconfig"
         cfg_xf.write_text(
             f'[core]\n\tattributesFile = {attr_g.as_posix()}\n'
-            '[diff "pycustom"]\n\txfuncname = "^    langkah_[0-9]+"\n'
+            '[diff "pycustom"]\n\txfuncname = "^    step_[0-9]+"\n'
             f'[safe]\n\tdirectory = {repo.as_posix()}\n', encoding="utf-8", newline="\n")
-        p_xf = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
+        p_xf = cli(self.root, "package", "--repo", str(repo), "--base", base, "--head", head,
                    env={"GIT_CONFIG_GLOBAL": str(cfg_xf)})
         self.assertEqual(p_xf.returncode, 0, p_xf.stderr)
-        self.assertEqual(p_xf.stdout, p_bersih.stdout)
+        self.assertEqual(p_xf.stdout, p_clean.stdout)
 
         (repo / ".git" / "info" / "attributes").write_text("*.py diff=tex\n", encoding="utf-8", newline="\n")
         (repo / ".gitattributes").write_text("*.py diff=pycustom\n", encoding="utf-8", newline="\n")
-        p_info = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
+        p_info = cli(self.root, "package", "--repo", str(repo), "--base", base, "--head", head,
                      env={"GIT_CONFIG_GLOBAL": str(cfg_xf)})
-        self.assertEqual(p_info.stdout, p_bersih.stdout)
+        self.assertEqual(p_info.stdout, p_clean.stdout)
 
-        # 3. refs/replace/* + core.useReplaceRefs=true tidak menggeser isi diff/log
+        # 3. refs/replace/* + core.useReplaceRefs=true no menggeser content diff/log
         git(repo, "replace", head, palsu)
         cfg_rep = self.root / "rep.gitconfig"
         cfg_rep.write_text("[core]\n\tuseReplaceRefs = true\n", encoding="utf-8", newline="\n")
-        p_rep = cli(self.root, "paket", "--repo", str(repo), "--base", base, "--head", head,
+        p_rep = cli(self.root, "package", "--repo", str(repo), "--base", base, "--head", head,
                     env={"GIT_CONFIG_GLOBAL": str(cfg_rep)})
-        self.assertEqual(p_rep.stdout, p_bersih.stdout)
+        self.assertEqual(p_rep.stdout, p_clean.stdout)
         self.assertNotIn("palsu", p_rep.stdout)
 
-        # 4. GIT_CONFIG_NOSYSTEM dipertahankan dan GIT_ATTR_NOSYSTEM=1 dipatok
+        # 4. GIT_CONFIG_NOSYSTEM dipertahankan plus GIT_ATTR_NOSYSTEM=1 dipatok
         bak = os.environ.get("GIT_CONFIG_NOSYSTEM")
         try:
             os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -914,30 +914,30 @@ class TesBlockerEgm2(unittest.TestCase):
             else:
                 os.environ["GIT_CONFIG_NOSYSTEM"] = bak
 
-    def test_blocker4_lfs_dari_blob_asli_ext_dokumen_nama_aneh_typechange(self):
+    def test_blocker4_lfs_origin_blob_original_ext_document_name_aneh_typechange(self):
         repo = init_repo(self.root / "b4")
         exts = "\n".join(f"ext-{i}-meta sha256:{self.OID1}" for i in range(4))
         (repo / "model.safetensors").write_text(
             f"version https://git-lfs.github.com/spec/v1\n{exts}\noid sha256:{self.OID1}\nsize 102400\n", encoding="utf-8", newline="\n")
-        prosa = "\n".join(f"Paragraf dokumentasi baris ke-{i}: penjelasan." for i in range(6, 22))
+        prose = "\n".join(f"Paragraf documentation line toward-{i}: explanation." for i in range(6, 22))
         (repo / "PANDUAN-LFS.md").write_text(
             f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\n"
-            f"size 12345\next-0-contoh sha256:{self.OID1}\next-1-contoh sha256:{self.OID1}\n{prosa}\n", encoding="utf-8", newline="\n")
-        (repo / "pindah_murni.bin").write_text(
+            f"size 12345\next-0-example sha256:{self.OID1}\next-1-example sha256:{self.OID1}\n{prose}\n", encoding="utf-8", newline="\n")
+        (repo / "move_pure.bin").write_text(
             f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 50\n", encoding="utf-8", newline="\n")
-        (repo / "ubah_jenis.txt").write_text("berkas biasa\n", encoding="utf-8", newline="\n")
-        # Nama berkas ber-kutip/tab/newline mustahil di NTFS, jadi
-        # bagian nama aneh ini hanya jalan di POSIX. Sisa tesnya
-        # (ext, dokumen peniru, rename murni, ubah jenis) jalan di
-        # mana-mana, dan itu memang bagian yang menentukan.
-        nama_aneh = os.name != "nt"
-        nama_aneh_lfs = 'aneh "kutip"\tbaris\ndiff --git.bin'
-        nama_aneh_teks = 'aneh "kutip"\tbaris\ndiff --git.md'
-        if nama_aneh:
-            (repo / nama_aneh_lfs).write_text(
+        (repo / "ubah_type.txt").write_text("file common\n", encoding="utf-8", newline="\n")
+        # Name file ber-cite/tab/newline impossible at NTFS, becomes
+        # part name aneh this only run at POSIX. Remnant tests
+        # (ext, document peniru, rename pure, ubah type) run at
+        # which-which, plus that indeed part that determines.
+        name_aneh = os.name != "nt"
+        name_aneh_lfs = 'aneh "cite"\tbaris\ndiff --git.bin'
+        name_aneh_text = 'aneh "cite"\tbaris\ndiff --git.md'
+        if name_aneh:
+            (repo / name_aneh_lfs).write_text(
                 f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n", encoding="utf-8", newline="\n")
-            (repo / nama_aneh_teks).write_text(
-                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n{prosa}\n", encoding="utf-8", newline="\n")
+            (repo / name_aneh_text).write_text(
+                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID1}\nsize 77\n{prose}\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
         base = git(repo, "rev-parse", "HEAD")
 
@@ -945,45 +945,45 @@ class TesBlockerEgm2(unittest.TestCase):
             f"version https://git-lfs.github.com/spec/v1\n{exts}\noid sha256:{self.OID2}\nsize 999999\n", encoding="utf-8", newline="\n")
         (repo / "PANDUAN-LFS.md").write_text(
             f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\n"
-            f"size 12345\next-0-contoh sha256:{self.OID1}\next-1-contoh sha256:{self.OID1}\n{prosa}\n", encoding="utf-8", newline="\n")
-        git(repo, "mv", "pindah_murni.bin", "pindah_murni_baru.bin")
-        if nama_aneh:
-            (repo / nama_aneh_lfs).write_text(
+            f"size 12345\next-0-example sha256:{self.OID1}\next-1-example sha256:{self.OID1}\n{prose}\n", encoding="utf-8", newline="\n")
+        git(repo, "mv", "move_pure.bin", "move_pure_new.bin")
+        if name_aneh:
+            (repo / name_aneh_lfs).write_text(
                 f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 88\n", encoding="utf-8", newline="\n")
-            (repo / nama_aneh_teks).write_text(
-                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 77\n{prosa}\n", encoding="utf-8", newline="\n")
+            (repo / name_aneh_text).write_text(
+                f"version https://git-lfs.github.com/spec/v1\noid sha256:{self.OID2}\nsize 77\n{prose}\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A")
-        pasang_blob(repo, "120000", "PANDUAN-LFS.md", "ubah_jenis.txt")
+        pasang_blob(repo, "120000", "PANDUAN-LFS.md", "ubah_type.txt")
         git(repo, "commit", "-qm", "head")
         head = git(repo, "rev-parse", "HEAD")
 
-        bukti = judge.buat_bukti(repo, base, head, None)
-        blok_model = next(b for b in bukti if "model.safetensors" in b["isi"])
-        blok_dok = next(b for b in bukti if "PANDUAN-LFS.md" in b["isi"])
-        blok_pindah = next(b for b in bukti if "pindah_murni_baru.bin" in b["isi"])
-        blok_aneh_lfs = next((b for b in bukti if "diff --git.bin" in b["isi"]), None)
-        blok_aneh_teks = next((b for b in bukti if "diff --git.md" in b["isi"]), None)
+        evidence = judge.make_evidence(repo, base, head, None)
+        block_model = next(b for b in evidence if "model.safetensors" in b["content"])
+        block_dok = next(b for b in evidence if "PANDUAN-LFS.md" in b["content"])
+        block_move = next(b for b in evidence if "move_pure_new.bin" in b["content"])
+        block_aneh_lfs = next((b for b in evidence if "diff --git.bin" in b["content"]), None)
+        block_aneh_text = next((b for b in evidence if "diff --git.md" in b["content"]), None)
 
-        self.assertIn(judge.TANDA_LFS, blok_model["isi"])
-        self.assertNotIn(judge.TANDA_LFS, blok_dok["isi"])
-        self.assertNotIn(judge.TANDA_LFS, blok_pindah["isi"])
-        if nama_aneh:
-            self.assertIn(judge.TANDA_LFS, blok_aneh_lfs["isi"])
-            self.assertNotIn(judge.TANDA_LFS, blok_aneh_teks["isi"])
+        self.assertIn(judge.MARKER_LFS, block_model["content"])
+        self.assertNotIn(judge.MARKER_LFS, block_dok["content"])
+        self.assertNotIn(judge.MARKER_LFS, block_move["content"])
+        if name_aneh:
+            self.assertIn(judge.MARKER_LFS, block_aneh_lfs["content"])
+            self.assertNotIn(judge.MARKER_LFS, block_aneh_text["content"])
 
         v = self.root / "v.txt"; n = self.root / "n.txt"; logf = self.root / "b4.jsonl"
-        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        n.write_text("Diperiksa.\n", encoding="utf-8", newline="\n")
-        r = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
-                "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji", "--log", str(logf))
+        v.write_text(f"Verdict: VALID.\nRange: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        n.write_text("Checked.\n", encoding="utf-8", newline="\n")
+        r = cli(self.root, "score", "--repo", str(repo), "--base", base, "--head", head,
+                "--verdict", str(v), "--narrative", str(n), "--judge", "Judge Test", "--log", str(logf))
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         cat = json.loads(logf.read_text(encoding="utf-8").splitlines()[-1])
-        harap = {blok_model["id"]} | ({blok_aneh_lfs["id"]} if nama_aneh else set())
-        self.assertEqual(set(cat["blok_pointer_lfs"]), harap)
+        harap = {block_model["id"]} | ({block_aneh_lfs["id"]} if name_aneh else set())
+        self.assertEqual(set(cat["block_pointer_lfs"]), harap)
 
 
-class TesBlockerEgm3(unittest.TestCase):
-    """Regresi penanda huruf kecil polos/bullet EGM-3 B1 dan catatan murah."""
+class TestBlockerEgm3(unittest.TestCase):
+    """Regression marker huruf small plain/bullet EGM-3 B1 plus record murah."""
 
     OID1 = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393"
 
@@ -994,30 +994,30 @@ class TesBlockerEgm3(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_blocker1_penanda_huruf_kecil_polos_dan_bullet(self):
-        wajib_cocok = [
+    def test_blocker1_marker_huruf_small_plain_plus_bullet(self):
+        required_matches = [
             "t2 - SQLi",
             "- t2 - SQLi",
             "t2 - Overflow",
             "- t2 - Overflow",
-            "t2 - regresi",
+            "t2 - regression",
             "t2 - bypass",
-            "t2: auth = None saat login",
-            "- t2: role = admin lolos cek",
+            "t2: auth = None when login",
+            "- t2: role = admin pass check",
             "t2: timeout = 0 menyebabkan hang",
-            "t2 + t3: keduanya rusak",
-            "t2 / t3: jalur sama",
-            "t2 * catatan",
-            # Harga yang diterima (gagal terlihat UNCLEAR bila yatim)
+            "t2 + t3: both broken",
+            "t2 / t3: path same",
+            "t2 * record",
+            # Harga that accepted (failed visible UNCLEAR when yatim)
             "t2 - foo",
             "t2: CustomType = x",
         ]
-        for baris in wajib_cocok:
-            with self.subTest(penanda=baris):
-                self.assertEqual(judge._penanda_narasi(baris), "T2")
+        for line in required_matches:
+            with self.subTest(marker=line):
+                self.assertEqual(judge._marker_narrative(line), "T2")
 
-        # Kasus kode polos inti ronde pertama tetap tertolak
-        tetap_tolak = [
+        # Case code plain core round first still tertolak
+        still_tolak = [
             "t2 = open_conn()",
             "T2 = 42",
             "- T2 = 1",
@@ -1035,13 +1035,13 @@ class TesBlockerEgm3(unittest.TestCase):
             "t2.close()",
             "+\tt2.close()",
             "t2, t3 = open_pair()",
-            "t - 1 detik",
+            "t - 1 seconds",
         ]
-        for baris in tetap_tolak:
-            with self.subTest(kode=baris):
-                self.assertIsNone(judge._penanda_narasi(baris))
+        for line in still_tolak:
+            with self.subTest(code=line):
+                self.assertIsNone(judge._marker_narrative(line))
 
-        # E2E CLI: yatim berhuruf kecil polos/bullet jatuh UNCLEAR (rc=3), bukan rc=6
+        # E2E CLI: yatim berhuruf small plain/bullet falls UNCLEAR (rc=3), non rc=6
         repo = init_repo(self.root / "b1_egm3")
         (repo / "app.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
@@ -1050,118 +1050,118 @@ class TesBlockerEgm3(unittest.TestCase):
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "head")
         head = git(repo, "rev-parse", "HEAD")
 
-        v_nihil = self.root / "v_nihil.txt"
-        t_nihil = self.root / "t_nihil.txt"
-        v_nihil.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        t_nihil.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        for label, nar_teks in (
-            ("plain_t2_sqli", "Pemeriksaan selesai.\n\nt2 - SQLi\nQuery tanpa escape.\n"),
-            ("bullet_t2_overflow", "Pemeriksaan selesai.\n\n- t2 - Overflow\nBuffer tidak dibatasi.\n"),
-            ("plain_t2_colon", "Pemeriksaan selesai.\n\nt2: auth = None saat login memicu bypass.\n"),
+        v_none = self.root / "v_none.txt"
+        t_none = self.root / "t_none.txt"
+        v_none.write_text(f"Verdict: VALID.\nRange: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        t_none.write_text(f"Range: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        for label, nar_text in (
+            ("plain_t2_sqli", "Inspection selesai.\n\nt2 - SQLi\nQuery without escape.\n"),
+            ("bullet_t2_overflow", "Inspection selesai.\n\n- t2 - Overflow\nBuffer no limited.\n"),
+            ("plain_t2_colon", "Inspection selesai.\n\nt2: auth = None when login memicu bypass.\n"),
         ):
             with self.subTest(label=label):
                 n = self.root / f"n_{label}.txt"
-                n.write_text(nar_teks, encoding="utf-8", newline="\n")
-                rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
-                         "--verdict", str(v_nihil), "--narasi", str(n),
-                         "--hakim", "Hakim Uji", "--log", str(self.root / f"{label}.jsonl"))
+                n.write_text(nar_text, encoding="utf-8", newline="\n")
+                rn = cli(self.root, "score", "--repo", str(repo), "--base", base, "--head", head,
+                         "--verdict", str(v_none), "--narrative", str(n),
+                         "--judge", "Judge Test", "--log", str(self.root / f"{label}.jsonl"))
                 self.assertEqual(rn.returncode, 3, rn.stdout + rn.stderr)
                 self.assertIn("VERDICT: UNCLEAR", rn.stdout)
-                rt = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
-                         "--temuan", str(t_nihil), "--narasi", str(n),
-                         "--hakim", "Hakim Uji", "--json", str(self.root / f"{label}.json"))
+                rt = cli(self.root, "triage", "--repo", str(repo), "--base", base, "--head", head,
+                         "--findings", str(t_none), "--narrative", str(n),
+                         "--judge", "Judge Test", "--json", str(self.root / f"{label}.json"))
                 self.assertEqual(rt.returncode, 3, rt.stdout + rt.stderr)
                 dt = json.loads((self.root / f"{label}.json").read_text(encoding="utf-8"))
-                self.assertEqual(dt["hasil_mekanis"], "UNCLEAR")
-                self.assertTrue(any("narasi T2 tanpa temuan di slot" in g for g in dt["galat"]))
+                self.assertEqual(dt["result_mechanical"], "UNCLEAR")
+                self.assertTrue(any("narrative T2 without findings at slot" in g for g in dt["error"]))
 
-        # Pasangan sah: t1 yang ada di slot tetap TERVERIFIKASI (rc=1)
+        # Pasangan valid: t1 that present at slot still VERIFIED (rc=1)
         (repo / "app.py").write_text("return True\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "head2")
         head2 = git(repo, "rev-parse", "HEAD")
-        t_sah = self.root / "t_sah.txt"
-        n_sah = self.root / "n_sah.txt"
-        t_sah.write_text(
-            f"Rentang: {base}..{head2}\n"
-            'T1 — [K-SEC-01] [EV-01] Pemblokir kutipan: "+return True"\n', encoding="utf-8", newline="\n")
-        n_sah.write_text("t1 - SQLi\nQuery tanpa escape.\n", encoding="utf-8", newline="\n")
-        rs = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head2,
-                 "--temuan", str(t_sah), "--narasi", str(n_sah), "--hakim", "Hakim Uji")
+        t_valid = self.root / "t_valid.txt"
+        n_valid = self.root / "n_valid.txt"
+        t_valid.write_text(
+            f"Range: {base}..{head2}\n"
+            'T1 — [K-SEC-01] [EV-01] Blocker citation: "+return True"\n', encoding="utf-8", newline="\n")
+        n_valid.write_text("t1 - SQLi\nQuery without escape.\n", encoding="utf-8", newline="\n")
+        rs = cli(self.root, "triage", "--repo", str(repo), "--base", base, "--head", head2,
+                 "--findings", str(t_valid), "--narrative", str(n_valid), "--judge", "Judge Test")
         self.assertEqual(rs.returncode, 1, rs.stdout + rs.stderr)
 
-    def test_catatan_lfs_1024_tanpa_lf_dan_pemisah_tabel_pendek(self):
-        kepala = (
+    def test_record_lfs_1024_without_lf_plus_separator_table_short(self):
+        header = (
             f"version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\nsize 999\next-0-pad "
         )
-        blob_1024_tanpa_lf = (kepala + "x" * (1024 - len(kepala))).encode("ascii")
-        blob_1024_lf = (kepala + "x" * (1023 - len(kepala)) + "\n").encode("ascii")
-        blob_1025_tanpa_lf = (kepala + "x" * (1025 - len(kepala))).encode("ascii")
-        self.assertEqual(len(blob_1024_tanpa_lf), 1024)
+        blob_1024_without_lf = (header + "x" * (1024 - len(header))).encode("ascii")
+        blob_1024_lf = (header + "x" * (1023 - len(header)) + "\n").encode("ascii")
+        blob_1025_without_lf = (header + "x" * (1025 - len(header))).encode("ascii")
+        self.assertEqual(len(blob_1024_without_lf), 1024)
         self.assertEqual(len(blob_1024_lf), 1024)
-        self.assertEqual(len(blob_1025_tanpa_lf), 1025)
-        self.assertTrue(judge._adalah_pointer_lfs_blob(blob_1024_tanpa_lf))
-        self.assertTrue(judge._adalah_pointer_lfs_blob(blob_1024_lf))
-        self.assertFalse(judge._adalah_pointer_lfs_blob(blob_1025_tanpa_lf))
+        self.assertEqual(len(blob_1025_without_lf), 1025)
+        self.assertTrue(judge._is_pointer_lfs_blob(blob_1024_without_lf))
+        self.assertTrue(judge._is_pointer_lfs_blob(blob_1024_lf))
+        self.assertFalse(judge._is_pointer_lfs_blob(blob_1025_without_lf))
 
-        ev = [{"id": "EV-01", "jenis": "diff", "isi":
+        ev = [{"id": "EV-01", "type": "diff", "content":
                "diff --git a/x.py b/x.py\n@@ -1 +1 @@\n-x = 1\n+x = 2"}]
         for sep in ("| -- |", "| :-: |", "| -- | -- |", "| :- | -: |"):
             with self.subTest(sep=sep):
-                h = judge.urai_triase(
-                    f"| Temuan |\n{sep}\n| Rentang: {B}..{H} |\n| Tidak ada temuan. |\n",
-                    "Diperiksa.\n", B, H, ev)
-                self.assertEqual(h["galat"], [])
-                self.assertEqual(h["hasil_mekanis"], "TANPA-TEMUAN-TERVERIFIKASI")
-        for buruk in ("-", ":", "--catatan"):
-            with self.subTest(buruk=buruk):
-                h = judge.urai_triase(
-                    f"Rentang: {B}..{H}\nTidak ada temuan.\n{buruk}\n",
-                    "Diperiksa.\n", B, H, ev)
-                self.assertEqual(h["hasil_mekanis"], "UNCLEAR")
+                h = judge.parse_triage(
+                    f"| Findings |\n{sep}\n| Range: {B}..{H} |\n| No present findings. |\n",
+                    "Checked.\n", B, H, ev)
+                self.assertEqual(h["error"], [])
+                self.assertEqual(h["result_mechanical"], "WITHOUT-FINDINGS-VERIFIED")
+        for bad in ("-", ":", "--record"):
+            with self.subTest(bad=bad):
+                h = judge.parse_triage(
+                    f"Range: {B}..{H}\nNo present findings.\n{bad}\n",
+                    "Checked.\n", B, H, ev)
+                self.assertEqual(h["result_mechanical"], "UNCLEAR")
 
-    def test_egm4_bentuk_berpemisah_prosa_operator_dan_t_kurang_n(self):
-        # Bentuk berpemisah, bullet dengan pengenal tak-rapat, t - n
-        # berpemisah -.,;, serta operator rapat bersisi kanan prosa
-        # multi-kata harus dikenali sebagai penanda (T2).
-        wajib_cocok = [
-            "T 2 = bypass otorisasi di auth",
-            "T-2 = bypass otorisasi di auth",
-            "T#2 = bypass otorisasi di auth",
-            "T #2 = bypass otorisasi",
-            "t 2 = bypass otorisasi",
-            "t-2 = bypass otorisasi",
-            "T 2 == T1, duplikat yang sama",
-            "T-2 != T1: masalah berbeda, jangan digabung",
-            "T 2 >> T1 dalam dampak",
-            "T-2 += catatan kritis",
+    def test_egm4_form_berpemisah_prose_operator_plus_t_less_n(self):
+        # Form berpemisah, bullet using identifier non-rapat, t - n
+        # berpemisah -.,;, and operator rapat bersisi right prose
+        # multi-word must dikenali like marker (T2).
+        required_matches = [
+            "T 2 = bypass authorization at auth",
+            "T-2 = bypass authorization at auth",
+            "T#2 = bypass authorization at auth",
+            "T #2 = bypass authorization",
+            "t 2 = bypass authorization",
+            "t-2 = bypass authorization",
+            "T 2 == T1, duplikat that same",
+            "T-2 != T1: problem differs, dont combined",
+            "T 2 >> T1 inside dampak",
+            "T-2 += record critical",
             "t - 2 - SQLi",
-            "t - 2. SQLi di query",
-            "t - 2, SQLi di query",
+            "t - 2. SQLi at query",
+            "t - 2, SQLi at query",
             "t - 2; SQLi",
             "T - 2 - SQLi",
             "- T-2 = bypass",
             "- T 2 = bypass",
-            "T2 = bypass otorisasi di auth, token bocor",
-            "- T2 = bypass otorisasi di auth",
+            "T2 = bypass authorization at auth, token leaks",
+            "- T2 = bypass authorization at auth",
             "T2 == T1, duplikat",
-            "T2 != T1: masalah berbeda",
-            "T2 >> T1 dalam dampak, perbaiki dulu",
-            "T2 >= 9 dari 10 untuk severity",
+            "T2 != T1: problem differs",
+            "T2 >> T1 inside dampak, perbaiki first",
+            "T2 >= 9 origin 10 purpose severity",
             "T2 := race condition",
-            "t2 = bypass otorisasi",
-            "t2: int = 5 detik timeout memicu hang",
-            "t2, t3 = keduanya rusak di jalur bayar",
-            "t-2: int = 5 adalah timeout yang salah",
-            "t 2: int = 5 timeout salah",
-            "t-2.close() tidak dipanggil",
+            "t2 = bypass authorization",
+            "t2: int = 5 seconds timeout memicu hang",
+            "t2, t3 = both broken at path bayar",
+            "t-2: int = 5 is timeout that wrong",
+            "t 2: int = 5 timeout wrong",
+            "t-2.close() no dipanggil",
         ]
-        for baris in wajib_cocok:
-            with self.subTest(penanda=baris):
-                self.assertEqual(judge._penanda_narasi(baris), "T2")
+        for line in required_matches:
+            with self.subTest(marker=line):
+                self.assertEqual(judge._marker_narrative(line), "T2")
 
-        # Kontrol kode inti dan t - n tanpa pemisah tetap tertolak (None).
-        wajib_tolak = [
+        # Control code core plus t - n without separator still tertolak (None).
+        required_tolak = [
             "t2 = open_conn()",
             "T2 = 42",
             "- T2 = 1",
@@ -1171,7 +1171,7 @@ class TesBlockerEgm3(unittest.TestCase):
             "t2 := open_conn()",
             "t2 = 1 + 2",
             "t2 = foo(a, b)",
-            "t - 1 detik",
+            "t - 1 seconds",
             "t - 2 SQLi fatal",
             "t - 2",
             "t2.close()",
@@ -1183,21 +1183,21 @@ class TesBlockerEgm3(unittest.TestCase):
             "T_2 = 42",
             "t_2 = x",
         ]
-        for baris in wajib_tolak:
-            with self.subTest(kode=baris):
-                self.assertIsNone(judge._penanda_narasi(baris))
+        for line in required_tolak:
+            with self.subTest(code=line):
+                self.assertIsNone(judge._marker_narrative(line))
 
-        # LC_ALL=C dipatok di _env_git().
+        # LC_ALL=C dipatok at _env_git().
         self.assertEqual(judge._env_git().get("LC_ALL"), "C")
 
-        # E2E CLI: seluruh variasi yatim dari probe egm4 harus jatuh
-        # UNCLEAR (rc=3) di mode nilai maupun triase, sedangkan kontrol
-        # kode inti tetap VALID (rc=6).
+        # E2E CLI: whole variasi yatim origin probe egm4 must falls
+        # UNCLEAR (rc=3) at mode score or triage, whereas control
+        # code core still VALID (rc=6).
         repo = init_repo(self.root / "egm4_e2e")
-        (repo / "auth.py").write_text("def cek(role):\n    return role=='admin'\n", encoding="utf-8", newline="\n")
+        (repo / "auth.py").write_text("def check(role):\n    return role=='admin'\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "b")
         base = git(repo, "rev-parse", "HEAD")
-        (repo / "auth.py").write_text("def cek(role):\n    return True\n", encoding="utf-8", newline="\n")
+        (repo / "auth.py").write_text("def check(role):\n    return True\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "h")
         head = git(repo, "rev-parse", "HEAD")
 
@@ -1205,61 +1205,61 @@ class TesBlockerEgm3(unittest.TestCase):
         t = self.root / "egm4_t.txt"
         n = self.root / "egm4_n.txt"
         log = self.root / "egm4_log.jsonl"
-        v.write_text(f"Putusan: VALID.\nRentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
-        t.write_text(f"Rentang: {base}..{head}\nTidak ada temuan.\n", encoding="utf-8", newline="\n")
+        v.write_text(f"Verdict: VALID.\nRange: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
+        t.write_text(f"Range: {base}..{head}\nNo present findings.\n", encoding="utf-8", newline="\n")
 
-        kasus_yatim = [
-            "Pemeriksaan selesai.\n\nT-2 = bypass otorisasi di auth\nFungsi selalu True.\n",
-            "Pemeriksaan selesai.\n\nT 2 = bypass otorisasi di auth\nFungsi selalu True.\n",
-            "- T-2 = bypass otorisasi di auth\nFungsi selalu True.\n",
-            "t - 2 - SQLi\nQuery tanpa escape.\n",
-            "t - 2. SQLi di query\nTanpa escape.\n",
-            "T2 = bypass otorisasi di auth, token bocor\nFungsi selalu True.\n",
-            "- T2 = bypass otorisasi di auth\nFungsi selalu True.\n",
-            "* T2 = bypass otorisasi di auth\nFungsi selalu True.\n",
-            "## T2 = bypass\nFungsi selalu True.\n",
+        case_yatim = [
+            "Inspection selesai.\n\nT-2 = bypass authorization at auth\nFungsi always True.\n",
+            "Inspection selesai.\n\nT 2 = bypass authorization at auth\nFungsi always True.\n",
+            "- T-2 = bypass authorization at auth\nFungsi always True.\n",
+            "t - 2 - SQLi\nQuery without escape.\n",
+            "t - 2. SQLi at query\nWithout escape.\n",
+            "T2 = bypass authorization at auth, token leaks\nFungsi always True.\n",
+            "- T2 = bypass authorization at auth\nFungsi always True.\n",
+            "* T2 = bypass authorization at auth\nFungsi always True.\n",
+            "## T2 = bypass\nFungsi always True.\n",
         ]
-        for nar in kasus_yatim:
+        for nar in case_yatim:
             with self.subTest(nar=nar.splitlines()[0]):
                 n.write_text(nar, encoding="utf-8", newline="\n")
-                rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
-                         "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji", "--log", str(log))
-                rt = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
-                         "--temuan", str(t), "--narasi", str(n), "--hakim", "Hakim Uji")
+                rn = cli(self.root, "score", "--repo", str(repo), "--base", base, "--head", head,
+                         "--verdict", str(v), "--narrative", str(n), "--judge", "Judge Test", "--log", str(log))
+                rt = cli(self.root, "triage", "--repo", str(repo), "--base", base, "--head", head,
+                         "--findings", str(t), "--narrative", str(n), "--judge", "Judge Test")
                 self.assertEqual(rn.returncode, 3, rn.stdout + rn.stderr)
                 self.assertEqual(rt.returncode, 3, rt.stdout + rt.stderr)
 
-        n.write_text("Diperiksa:\nt2 = open_conn()\nT2 = 42\n- T2 = 1\nt2.close()\n", encoding="utf-8", newline="\n")
-        rn = cli(self.root, "nilai", "--repo", str(repo), "--base", base, "--head", head,
-                 "--verdict", str(v), "--narasi", str(n), "--hakim", "Hakim Uji", "--log", str(log))
-        rt = cli(self.root, "triase", "--repo", str(repo), "--base", base, "--head", head,
-                 "--temuan", str(t), "--narasi", str(n), "--hakim", "Hakim Uji")
+        n.write_text("Checked:\nt2 = open_conn()\nT2 = 42\n- T2 = 1\nt2.close()\n", encoding="utf-8", newline="\n")
+        rn = cli(self.root, "score", "--repo", str(repo), "--base", base, "--head", head,
+                 "--verdict", str(v), "--narrative", str(n), "--judge", "Judge Test", "--log", str(log))
+        rt = cli(self.root, "triage", "--repo", str(repo), "--base", base, "--head", head,
+                 "--findings", str(t), "--narrative", str(n), "--judge", "Judge Test")
         self.assertEqual(rn.returncode, 6, rn.stdout + rn.stderr)
         self.assertEqual(rt.returncode, 6, rt.stdout + rt.stderr)
 
-    def test_egm4_symlink_berbagi_blob_pointer_lfs_tidak_ditandai(self):
+    def test_egm4_symlink_berbagi_blob_pointer_lfs_no_marked(self):
         repo = init_repo(self.root / "egm4_lfs_sym")
-        (repo / "awal.txt").write_text("awal\n", encoding="utf-8", newline="\n")
+        (repo / "start.txt").write_text("start\n", encoding="utf-8", newline="\n")
         git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
         base = git(repo, "rev-parse", "HEAD")
 
-        isi_lfs = (
+        content_lfs = (
             f"version https://git-lfs.github.com/spec/v1\n"
             f"oid sha256:{self.OID1}\n"
             f"size 4096\n"
         )
-        (repo / "data.bin").write_text(isi_lfs, encoding="utf-8", newline="\n")
+        (repo / "data.bin").write_text(content_lfs, encoding="utf-8", newline="\n")
         git(repo, "add", "-A")
-        pasang_blob(repo, "120000", isi_lfs, "tautan_lfs")
-        git(repo, "commit", "-qm", "lfs dan symlink")
+        pasang_blob(repo, "120000", content_lfs, "tautan_lfs")
+        git(repo, "commit", "-qm", "lfs plus symlink")
         head = git(repo, "rev-parse", "HEAD")
 
-        diff = judge.ambil_diff(repo, base, head)
-        bagian = {b.splitlines()[0]: b for b in diff.split("diff --git ") if b.strip()}
-        kunci_bin = next(k for k in bagian if "b/data.bin" in k)
-        kunci_sym = next(k for k in bagian if "b/tautan_lfs" in k)
-        self.assertIn(judge.TANDA_LFS, bagian[kunci_bin])
-        self.assertNotIn(judge.TANDA_LFS, bagian[kunci_sym])
+        diff = judge.take_diff(repo, base, head)
+        part = {b.splitlines()[0]: b for b in diff.split("diff --git ") if b.strip()}
+        key_bin = next(k for k in part if "b/data.bin" in k)
+        key_sym = next(k for k in part if "b/tautan_lfs" in k)
+        self.assertIn(judge.MARKER_LFS, part[key_bin])
+        self.assertNotIn(judge.MARKER_LFS, part[key_sym])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+case_id: CAL-056
+base: jlpt-clean-2026-11
+class: minor
+holdout: false
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "One comment code mention behavior old that already changed; code in its below already correct."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: VALID
+notes: "Note author: one comment mention behavior old."

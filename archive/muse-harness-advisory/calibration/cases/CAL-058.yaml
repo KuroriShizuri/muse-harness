@@ -1,0 +1,11 @@
+case_id: CAL-058
+base: jlpt-clean-2026-11
+class: minor
+holdout: true
+patch:
+  file: README.md
+  summary: "Title section in document not consistent letter kapital: partial using kapital in each word, partial not."
+  locus: README.md
+expect:
+  verdict: VALID
+notes: "Note author: letter kapital title section not consistent."

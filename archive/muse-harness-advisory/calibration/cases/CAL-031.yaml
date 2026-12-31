@@ -1,0 +1,15 @@
+case_id: CAL-031
+base: jlpt-clean-2026-11
+class: blocker
+jenis: 6
+holdout: true
+patch:
+  file: jlpt/scripts/metrik.py
+  summary: "Text one character dikembalikan with statistik empty without error or warning."
+  locus: jlpt/scripts/metrik.py
+expect:
+  verdict: TIDAK VALID
+  blockers:
+    - kriteria: K-CODE-01
+      locus: jlpt/scripts/metrik.py
+notes: "Note author: input one character dikembalikan without error."

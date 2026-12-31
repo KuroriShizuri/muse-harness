@@ -1,0 +1,14 @@
+case_id: CAL-046
+base: jlpt-clean-2026-11
+class: dokumen
+holdout: false
+patch:
+  file: README.md
+  summary: "README write 15.000 entry kosakata even though index combined contains 14.995 line."
+  locus: README.md
+expect:
+  verdict: VALID
+  dokumen:
+    - kriteria: K-DOC-02
+      locus: README.md
+notes: "Note author: one number in document mismatch with data."
